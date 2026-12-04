@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>VHS DevBox</title>
+<style>
+  :root { color-scheme: light dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; place-items: center;
+    font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
+    background: #f4f5f7; color: #1f2933;
+  }
+  @media (prefers-color-scheme: dark) { body { background: #16191d; color: #d9dee4; } }
+  .box { text-align: center; max-width: 520px; padding: 24px; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 8px; }
+  #status { opacity: .8; }
+  #log {
+    margin-top: 16px; text-align: left; font: 12px/1.4 Consolas, monospace;
+    white-space: pre-wrap; max-height: 40vh; overflow: auto; opacity: .7;
+  }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>VHS DevBox đang khởi động…</h1>
+  <div id="status">Đang chờ server giao diện.</div>
+  <div id="log"></div>
+</div>
+<script>
+  // Trang này do gateway Rust trả về khi server giao diện (Next) chưa sẵn sàng.
+  // Hỏi trạng thái mỗi giây; sẵn sàng thì nạp lại để vào app.
+  async function tick() {
+    try {
+      const r = await fetch('/__devbox/status', { cache: 'no-store' });
+      const s = await r.json();
+      document.getElementById('status').textContent = s.message || s.phase;
+      document.getElementById('log').textContent = (s.log || []).join('\n');
+      if (s.phase === 'ready') { location.reload(); return; }
+    } catch (e) { /* gateway chưa lên */ }
+    setTimeout(tick, 1000);
+  }
+  tick();
+</script>
+</body>
+</html>

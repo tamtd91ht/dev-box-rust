@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ws-focus-host"
+description = "Enables the ws_focus_host command without any pre-configured scope."
+commands.allow = ["ws_focus_host"]
+
+[[permission]]
+identifier = "deny-ws-focus-host"
+description = "Denies the ws_focus_host command without any pre-configured scope."
+commands.deny = ["ws_focus_host"]

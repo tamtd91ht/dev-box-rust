@@ -1,0 +1,44 @@
+[package]
+name = "vhs-devbox"
+version = "0.2.0"
+description = "VHS DevBox — vỏ desktop Tauri (Rust) thay cho Electron"
+edition = "2021"
+rust-version = "1.92"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# unstable: Window::add_child — webview con (thay thẻ <webview> của Electron).
+# devtools: mở DevTools cho guest ở cả bản release (nút ⚙ của Workspace/Browser).
+tauri = { version = "2", features = ["unstable", "devtools"] }
+url = "2"
+base64 = "0.22"
+aes-gcm = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "process", "fs", "io-util"] }
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+http-body-util = "0.1"
+redis = { version = "1", default-features = false, features = ["tokio-comp", "cluster-async", "aio"] }
+dotenvy = "0.15"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+regex = "1"
+futures = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
+# Cùng phiên bản với bản tauri/wry đang dùng (xem Cargo.lock) để kiểu COM khớp.
+webview2-com = "0.39"
+windows-core = "0.62"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_UI_Input_KeyboardAndMouse"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

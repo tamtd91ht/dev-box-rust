@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wv-cmd"
+description = "Enables the wv_cmd command without any pre-configured scope."
+commands.allow = ["wv_cmd"]
+
+[[permission]]
+identifier = "deny-wv-cmd"
+description = "Denies the wv_cmd command without any pre-configured scope."
+commands.deny = ["wv_cmd"]

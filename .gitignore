@@ -1,0 +1,5 @@
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# web/ có .gitignore riêng (node_modules, .next, configs/*, .env*.local…)

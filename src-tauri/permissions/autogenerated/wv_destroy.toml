@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wv-destroy"
+description = "Enables the wv_destroy command without any pre-configured scope."
+commands.allow = ["wv_destroy"]
+
+[[permission]]
+identifier = "deny-wv-destroy"
+description = "Denies the wv_destroy command without any pre-configured scope."
+commands.deny = ["wv_destroy"]

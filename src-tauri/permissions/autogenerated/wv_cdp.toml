@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wv-cdp"
+description = "Enables the wv_cdp command without any pre-configured scope."
+commands.allow = ["wv_cdp"]
+
+[[permission]]
+identifier = "deny-wv-cdp"
+description = "Denies the wv_cdp command without any pre-configured scope."
+commands.deny = ["wv_cdp"]

@@ -1,0 +1,38 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-gateway",
+  "description": "Cửa sổ chính nạp UI từ gateway Rust (127.0.0.1). Chỉ origin này được gọi lệnh của app.",
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*/*",
+      "http://127.0.0.1:*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "allow-api-fetch",
+    "allow-wv-create",
+    "allow-wv-destroy",
+    "allow-wv-bounds",
+    "allow-wv-cdp",
+    "allow-wv-cmd",
+    "allow-ws-clear-session",
+    "allow-ws-send-key",
+    "allow-ws-cookies",
+    "allow-ws-open-external",
+    "allow-ws-encrypt",
+    "allow-ws-decrypt",
+    "allow-ws-focus-host",
+    "allow-ext-list",
+    "allow-ext-pick-dir",
+    "allow-ext-add",
+    "allow-ext-toggle",
+    "allow-ext-remove",
+    "allow-ext-reload",
+    "allow-ext-open-dir",
+    "allow-ext-cookies"
+  ]
+}

@@ -1,0 +1,136 @@
+# VHS DevBox v2 — vỏ Rust (Tauri) thay cho Electron
+
+Bản v2 của `../vhs-dev-box`, mục tiêu là **tốn ít RAM/CPU hơn**, để máy bớt treo và lag.
+
+```
+vhs-dev-box-v2/
+├── src-tauri/   vỏ desktop Rust: cửa sổ WebView2 + gateway HTTP + các /api đã port
+└── web/         Next app chép từ v1 (UI React + các /api chưa port)
+```
+
+## Kiến trúc
+
+```
+ Cửa sổ Tauri (WebView2 có sẵn trong Windows)
+        │  http://127.0.0.1:3210  (origin cố định)
+        ▼
+ Gateway Rust (axum, cùng tiến trình với cửa sổ)
+   ├─ /api/redis, /api/redis-connections   → Rust trả lời thẳng
+   ├─ /__devbox/status, /__devbox/logs     → trạng thái vỏ desktop
+   └─ mọi đường khác                       → Next sidecar 127.0.0.1:3211
+                                              (UI + /api chưa port)
+```
+
+- **UI không phải sửa.** React vẫn gọi `/api/*` cùng origin như trước. Route nào
+  port xong thì gateway tự trả lời, route chưa port thì chuyển sang Next.
+- **`window.desktopApi.fetch`** (cầu dùng trong `lib/apiFetch.ts`) đi qua IPC
+  Tauri vào thẳng router trong cùng tiến trình. Cầu này không mở socket, nên
+  không bị giới hạn 6 socket/host của Chromium.
+- **Next sidecar chạy bằng Node hệ thống**, ở chế độ `next start` (prod). Node
+  nằm trong Job Object của app: app chết kiểu gì thì Node cũng chết theo.
+- **Thu nhỏ cửa sổ thì WebView2 hạ bộ nhớ** (`MemoryUsageTargetLevel=Low`), nhưng
+  script vẫn chạy, nên automation và Monitor không bị dừng.
+
+## Chạy
+
+Cần: Rust (MSVC), Node 20+, WebView2 Runtime (Windows 11 có sẵn).
+
+```bash
+cd web && npm install && npm run build   # lần đầu (app tự build nếu thiếu .next)
+cd ../src-tauri && cargo run             # bản debug, có console log
+cargo build --release                    # → src-tauri/target/release/vhs-devbox.exe
+```
+
+File `.exe` tự tìm thư mục `web/` bằng cách đi ngược lên từ chỗ nó nằm. Có thể
+đặt `DEVBOX_ROOT` để chỉ định thẳng.
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `DEVBOX_PORT` | 3210 | Cổng gateway = origin của UI. Đổi cổng thì mất localStorage của UI. |
+| `DEVBOX_NEXT_PORT` | 3211 | Cổng nội bộ của Next |
+| `DEVBOX_NEXT_MODE` | `prod` | `dev` để chạy `next dev` (hot reload, tốn RAM hơn nhiều) |
+| `DEVBOX_NODE` | `node` | Đường dẫn node.exe |
+| `DEVBOX_ROOT` | tự tìm | Thư mục chứa `web/` |
+| `DEVBOX_SUSPEND_SECS` | 300 | Webview tab Browser/Links bị ẩn quá số giây này thì cho ngủ (`TrySuspend`). `0` = không bao giờ. Không áp cho Workspace. |
+| `DEVBOX_V1_LOCAL_STATE` | tự tìm | File `Local State` của v1, dùng để lấy khoá giải mã mật khẩu đã lưu ở v1 |
+| `DEVBOX_V1_EXTENSIONS` | tự tìm | `extensions.json` của v1, chép sang v2 ở lần chạy đầu |
+
+Cờ của từng tab (`REDIS_TOOL_ENABLED`, …) vẫn đặt trong `web/.env.local`. Rust và
+Next đọc chung file này. Registry kết nối nằm ở `web/configs/`, cùng định dạng
+với v1.
+
+## Tiến độ port
+
+| Phần | Trạng thái |
+|---|---|
+| Vỏ desktop: cửa sổ, Job Object, trang chờ, cầu `desktopApi` | ✅ Rust |
+| Redis: connections CRUD, test/ping/stats/scan/lookup/value/setTtl/set/del | ✅ Rust |
+| Redis: chạy lệnh, các bộ chẩn đoán Monitor, cờ key-miss | ↪ Next (chuyển tiếp) |
+| Kafka, Mongo, PG, ES, Rabbit, Git, … | ↪ Next |
+| Tab Workspace (Zalo/Telegram…), Browser, Links: `<webview>` giả lập trên WebView2 con | ✅ Rust |
+| Niêm phong mật khẩu (tương thích safeStorage v1), phím tắt trong guest | ✅ Rust |
+| Extension trình duyệt: danh sách, nạp/tắt/gỡ/nạp lại, popup, `chrome.tabs`/`chrome.cookies` | ✅ Rust |
+| DevTools dock (hiện mở cửa sổ DevTools rời) | ❌ chưa có |
+| fetchImage (avatar), xuất Google Doc, htmlToPdf, tắt thông báo, openRemote | ❌ chưa có |
+| Cửa sổ terminal rời, dịch nổi, mở file từ Explorer, tự cập nhật | ❌ chưa có |
+| Ctrl+click trong Links mở tab trong app (hiện mở trình duyệt ngoài) | ❌ chưa có |
+| Chụp màn hình cửa sổ chính cho trợ lý AI | ❌ chưa có |
+
+### `<webview>` trên WebView2
+
+v1 dùng thẻ `<webview>` của Electron. WebView2 không có thẻ này, nên v2 giả lập nó:
+
+- `src-tauri/shim/webview.js` được nạp vào trang chính, cho `document.createElement(webview)`
+  trả về phần tử có đủ API mà UI dùng (`executeJavaScript`, `loadURL`, `getWebContentsId`,
+  sự kiện `did-navigate`, `page-title-updated`, `found-in-page`…). Mỗi khung hình phần tử
+  báo vị trí của nó, Rust đặt một **WebView2 con** (`Window::add_child`) đè đúng chỗ đó.
+  Component React không phải sửa. CSS đẩy webview ra khỏi màn hình khi mở modal vẫn chạy như cũ.
+- **Mỗi partition là một profile WebView2**, cùng một browser process: cookie tách
+  riêng, nhưng không tốn thêm một Chromium cho mỗi tài khoản. Partition không có `persist:` thì dùng incognito.
+- **Tiết kiệm RAM khi ẩn**: webview bị ẩn được hạ `MemoryUsageTargetLevel=Low`. Tab Browser/Links
+  ẩn quá `DEVBOX_SUSPEND_SECS` thì cho ngủ hẳn. **Workspace (`ws-*`, `zaloapi-*`) chỉ bị đẩy
+  ra khỏi màn hình**, không bị giảm tốc và không bị cho ngủ, vì automation chạy trong trang.
+- Chạy JS trong frame, chụp màn hình, gửi phím, lấy cookie: dùng DevTools Protocol
+  (`CallDevToolsProtocolMethod`). Sự kiện từ Rust về trang đi qua `window.__dvbxWv`.
+- **Profile v2 là profile mới.** Zalo, Telegram… phải đăng nhập lại một lần. Mật khẩu
+  đã niêm phong ở v1 vẫn giải mã được (khoá lấy từ `Local State` của v1, bọc DPAPI).
+
+### Extension trình duyệt (tab Browser)
+
+- Chỉ nạp vào profile `browser-*`. Workspace, Links, Google viewer không bao giờ có extension.
+- **Danh sách** nằm ở `%LOCALAPPDATA%\com.vihat.vhs-devbox\extensions\extensions.json`, cùng
+  định dạng v1, thêm trường `wv2Id`. Lần đầu chạy, danh sách được **chép từ v1** nếu có.
+  Nếu file này hỏng, app báo lỗi và không bao giờ ghi đè.
+- WebView2 nạp extension **vào profile** (`ICoreWebView2Profile7::AddBrowserExtension`), và
+  profile nhớ extension qua các lần mở app. Vì vậy `extensions.rs` không nạp lại mỗi lần khởi
+  động mà **đồng bộ** profile với danh sách: thiếu thì thêm, tắt thì `Enable(false)` (giữ dữ
+  liệu), gỡ khỏi danh sách thì gỡ khỏi profile. "Nạp lại" gỡ hết rồi thêm lại để đọc code mới.
+- Đây là bộ extension Chromium thật: content script, `chrome.storage` (cả `sync`),
+  `chrome.runtime`, service worker MV3, `chrome.cookies` đều là hàng thật.
+- **Popup** (nút trên thanh công cụ) là một guest mở `chrome-extension://<id>/popup.html`.
+  `extensions::POPUP_JS` được tiêm vào trước script của popup qua `initialization_script`:
+  - `chrome.tabs` được thay bằng tab giả lập mang URL của tab đang xem, vì `chrome.tabs`
+    thật sẽ coi chính popup là tab.
+  - `chrome.cookies` chỉ được vá khi extension không xin quyền `cookies`.
+  - `tabs.update` / `tabs.create` / bấm link trong popup đều không điều hướng chính popup:
+    URL http(s) được đẩy ra tab Browser, mọi thứ khác bị chặn.
+  - Cầu về Rust là binding CDP `__dvbxExt`. Binding này được gắn lúc `DOMContentLoaded`,
+    vì trang extension chạy ở tiến trình khác với lúc guest còn ở about:blank.
+- Bật extension là tuỳ chọn môi trường WebView2, nên cửa sổ chính và mọi guest đều phải bật
+  (cùng thư mục dữ liệu thì phải cùng tuỳ chọn). Bật chỉ *cho phép* extension, không tốn gì
+  khi profile chưa nạp extension nào.
+
+### Tab Browser khôi phục phiên kiểu "lazy"
+
+Mở lại app thì thanh tab hiện đủ các tab cũ, nhưng **chỉ tab đang xem được tạo webview**.
+Tab nào được bấm vào thì mới tải (giống Chrome). Trước đây 15 tab khôi phục là 15 tiến trình
+renderer chạy ngay lúc mở app.
+
+## Cách port tiếp một nhóm route
+
+1. Đọc `web/app/api/<x>/route.ts` và `web/lib/<x>*.ts`. Giữ **nguyên hợp đồng
+   JSON** (tên field, mã HTTP, thông báo lỗi).
+2. Viết `src-tauri/src/<x>/`, rồi gắn `routes()` vào `gateway::build`.
+3. Action nào chưa kịp port thì gọi `forward_bytes` sang Next, như `redis/mod.rs`.
+4. Response của Rust có header `x-devbox-backend: rust`, response từ Next có
+   `x-devbox-backend: next`. Dùng header này để kiểm tra route đang chạy ở đâu.

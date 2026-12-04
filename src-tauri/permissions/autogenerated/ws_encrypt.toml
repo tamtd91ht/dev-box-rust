@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ws-encrypt"
+description = "Enables the ws_encrypt command without any pre-configured scope."
+commands.allow = ["ws_encrypt"]
+
+[[permission]]
+identifier = "deny-ws-encrypt"
+description = "Denies the ws_encrypt command without any pre-configured scope."
+commands.deny = ["ws_encrypt"]

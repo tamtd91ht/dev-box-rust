@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ws-open-external"
+description = "Enables the ws_open_external command without any pre-configured scope."
+commands.allow = ["ws_open_external"]
+
+[[permission]]
+identifier = "deny-ws-open-external"
+description = "Denies the ws_open_external command without any pre-configured scope."
+commands.deny = ["ws_open_external"]
