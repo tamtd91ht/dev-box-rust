@@ -1167,6 +1167,7 @@ function BrowserViewInner({
           db={selected.db}
           coll={selected.coll}
           filter={sentFilter}
+          queryText={filter}
           // Sort người dùng đang gõ ở ô Sort — file xuất theo đúng thứ tự đó.
           sort={sort}
           sortSummary={sort.trim()}

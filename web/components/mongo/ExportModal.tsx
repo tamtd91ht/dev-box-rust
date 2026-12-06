@@ -24,6 +24,8 @@ export interface ExportModalProps {
   sort?: string;
   /** Mô tả sort cho hộp thoại xác nhận, vd "created_at ↓ · name ↑". */
   sortSummary?: string;
+  /** Filter người dùng GÕ, còn nguyên `{{biến}}` (khác `filter` đã thay biến) — để đề nghị "lấy cột từ biến". */
+  queryText?: string;
   /** Tóm tắt ngắn hiện ở phụ đề sheet, vd `{domain:alice}`. */
   querySummary: string;
   /** Gợi ý tên field (đã phát hiện + path của preset) cho bảng khai cột. */
@@ -45,6 +47,7 @@ export default function ExportModal(props: ExportModalProps) {
       placeholder="field code (vd. deviceInfos.deviceId)"
       allowExplode
       allowJoin
+      queryText={props.queryText}
       countRows={async () => (await countMongo(connectionId, db, coll, filter)).count}
       fetchRows={async ({ paths, max, onProgress }) => {
         // Projection: chỉ field cấp 1 được nhắc tới mới đi qua đường truyền.

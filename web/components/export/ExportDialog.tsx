@@ -5,7 +5,9 @@
 // Từng loại chỉ cung cấp: đếm (countRows) và cách tải hết các dòng (fetchRows) — phân trang tuỳ backend.
 
 import { useCallback, useMemo, useState } from 'react';
-import { buildReportXlsx, downloadBlob, explodeRows, reportFilename, MAX_EXPORT_ROWS, NO_COLUMN_PATH } from '@/lib/mongoReport';
+import { buildReportXlsx, explodeRows, reportFilename, MAX_EXPORT_ROWS, NO_COLUMN_PATH } from '@/lib/mongoReport';
+import { pickSaveTarget } from '@/lib/saveFile';
+import { loadQueryVars } from '@/lib/esQueryVars';
 import {
   loadExportConfigs,
   removeExportConfig,
@@ -44,6 +46,11 @@ export interface ExportDialogProps {
   extra?: React.ReactNode;
   /** true = khối `extra` đang không hợp lệ, chặn nút Xuất. */
   blocked?: boolean;
+  /**
+   * Query đang xuất, nguyên văn CÒN `{{biến}}` (filter Mongo / body ES) — để phần "lấy thêm cột" đề nghị sẵn các biến
+   * mà query dùng. Không truyền = vẫn lấy cột từ biến được, chỉ là phải tự chọn biến và cặp field.
+   */
+  queryText?: string;
   onClose: () => void;
   onDone: (rows: number, filename: string) => void;
 }
@@ -51,7 +58,7 @@ export interface ExportDialogProps {
 const withKeys = (cols: MongoExportConfig['columns']): ColumnDraft[] => cols.map((c, i) => ({ ...c, key: i }));
 
 export default function ExportDialog(props: ExportDialogProps) {
-  const { target, querySummary, sortSummary, fieldSuggestions, defaultTitle, countRows, fetchRows, placeholder, allowExplode, allowJoin, extra, blocked, onClose, onDone } = props;
+  const { target, querySummary, sortSummary, fieldSuggestions, defaultTitle, countRows, fetchRows, placeholder, allowExplode, allowJoin, extra, blocked, queryText, onClose, onDone } = props;
 
   const [title, setTitle] = useState(defaultTitle);
   const [columns, setColumns] = useState<ColumnDraft[]>(initialColumns);
@@ -66,6 +73,8 @@ export default function ExportDialog(props: ExportDialogProps) {
 
   // Nối cột: các phép nối + field của bên nối (để gợi ý "~alias.field" ở bảng cột).
   const [joins, setJoins] = useState<JoinDraft[]>([]);
+  /** Biến truy vấn đã khai — đọc một lần khi mở hộp thoại (hộp Biến không mở chồng lên được). */
+  const [vars] = useState(() => loadQueryVars());
   const [joinFields, setJoinFields] = useState<Record<string, SuggestOption[]>>({});
   const onTargetFields = useCallback((id: string, f: SuggestOption[]) => setJoinFields((m) => (m[id] === f ? m : { ...m, [id]: f })), []);
 
@@ -129,8 +138,12 @@ export default function ExportDialog(props: ExportDialogProps) {
 
   const doExport = async () => {
     setConfirming(false);
-    setBusy(true);
     setError(null);
+    // HỎI NƠI LƯU TRƯỚC, ngay trong cú bấm xác nhận: hộp lưu chỉ mở được trong vài giây sau cú bấm, và bấm Huỷ ở
+    // đây thì chưa request nào bị bắn đi (xem lib/saveFile).
+    const save = await pickSaveTarget(reportFilename(title));
+    if (!save) return;
+    setBusy(true);
     try {
       // __no là số thứ tự dựng ở client, không phải field của dữ liệu.
       // Field list cần tách cũng phải được tải về dù không có cột nào trỏ vào nó.
@@ -154,7 +167,7 @@ export default function ExportDialog(props: ExportDialogProps) {
           const mine = validColumns.map((c) => splitJoinPath(c.path.trim())).filter((s) => s && s.alias === j.alias);
           need[j.alias] = mine.some((s) => s && !s.rest) ? null : [...new Set(mine.map((s) => s!.rest.split('.')[0]))];
         }
-        const stats = await enrichRows(fetched.rows, usedJoins, need, { onProgress: setProgress });
+        const stats = await enrichRows(fetched.rows, usedJoins, need, { onProgress: setProgress, vars });
         joinNote = stats.map((s) => `nối ${s.alias}: ${s.matched.toLocaleString('en-US')}/${fetched.rows.length.toLocaleString('en-US')} dòng khớp${s.truncated ? ' (có khoá khớp quá nhiều, đã cắt)' : ''}`).join(' · ');
       }
 
@@ -182,9 +195,9 @@ export default function ExportDialog(props: ExportDialogProps) {
         toReportColumns(columns),
         rows,
       );
-      const filename = reportFilename(title);
-      downloadBlob(blob, filename);
-      onDone(rows.length, filename);
+      setProgress(`Đang ghi file ${save.name}…`);
+      await save.write(blob);
+      onDone(rows.length, save.picked ? save.name : `${save.name} (thư mục Downloads)`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -251,7 +264,7 @@ export default function ExportDialog(props: ExportDialogProps) {
 
           {allowJoin && (
             <JoinEditor joins={joins} setJoins={setJoins} srcSuggestions={fieldSuggestions} onTargetFields={onTargetFields} onAddColumn={addJoinColumn}
-              columnPaths={validColumns.map((c) => c.path.trim())} disabled={busy} />
+              columnPaths={validColumns.map((c) => c.path.trim())} disabled={busy} vars={vars} queryText={queryText} />
           )}
           {joinError && <span className="xerr">{joinError}</span>}
 
@@ -287,7 +300,7 @@ export default function ExportDialog(props: ExportDialogProps) {
             {progress && <span className="badge"><span className="spinner" aria-hidden /> {progress}</span>}
             <button className="ghost sm" onClick={onClose} disabled={busy}>Huỷ</button>
             <button className="sm" disabled={!canExport} onClick={() => setConfirming(true)}
-              title={canExport ? 'Xem số lượng rồi xác nhận' : 'Cần tiêu đề + ít nhất 1 cột có field code (+ field list nếu bật tách dòng)'}>
+              title={canExport ? 'Xem số lượng → xác nhận → chọn nơi lưu file' : 'Cần tiêu đề + ít nhất 1 cột có field code (+ field list nếu bật tách dòng)'}>
               {busy ? <span className="spinner" aria-hidden /> : '⬇'} Xuất .xlsx
             </button>
           </div>

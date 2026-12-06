@@ -700,6 +700,7 @@ function BrowserSession({
           // sort/_source/size kiểu Dev Tools, tách lấy mỗi `query` sẽ xuất ra
           // một tập kết quả KHÁC với cái người dùng đang nhìn.
           body={resolved?.from === body ? resolved.text : body}
+          queryText={body}
           querySummary={body.trim() ? (resolved?.from === body ? 'body _search đang gõ (đã thay biến)' : 'body _search đang gõ') : 'match_all'}
           // Gợi ý field: mapping (đầy đủ) + tên field có thật trong kết quả.
           fieldSuggestions={[

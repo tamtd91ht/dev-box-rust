@@ -12,12 +12,20 @@
 // BATCH_KEYS khoá/lần (Mongo `$in`, ES `terms`, PG `IN`), vài lô chạy song song. 100.000 dòng A mà chỉ có 3.000 khoá
 // khác nhau thì chỉ tốn 15 request. Chỉ kéo về đúng các field B mà cột đang dùng (projection / _source).
 // Chỉ nối khi có cột thật sự dùng `~alias.…` — khai nối mà không dùng thì không tốn request nào.
+//
+// NỐI TỪ BIẾN (`varName`): bên B không phải một bảng tự khai mà là KẾT QUẢ CỦA MỘT BIẾN TRUY VẤN (lib/esQueryVars) —
+// đúng tập dữ liệu mà biến đã lọc, kể cả khi biến là pipeline / câu SQL tuỳ ý. Ca điển hình: đang xuất `tenants` lọc
+// theo `{"_id": {"$in": {{q1.tenant_id | oid}}}}` và muốn thêm cột `apiKey` của chính các dòng q1 đã trả về. Cách
+// làm khác hẳn nối thường: chạy query của biến MỘT lần, giữ các dòng trong RAM rồi so khoá phía client (không hỏi B
+// theo lô) — vì tập của biến đã nhỏ sẵn (trần 200.000 dòng) và không phải nguồn nào cũng nhận thêm được điều kiện
+// `IN`. So khoá dạng chuỗi nên ObjectId ↔ chuỗi hex, số ↔ chuỗi số tự khớp, không cần chọn kiểu khoá.
 
 import { findMongo, type FindParams } from '@/lib/mongo';
 import { scrollStartEs, scrollNextEs, scrollClearEs } from '@/lib/es';
 import { queryPg } from '@/lib/pg';
 import { parseRows } from '@/components/export/exportRun';
 import { collectByPath } from './mongoReport';
+import { fetchVarRows, loadQueryVars, type QueryVar } from './esQueryVars';
 
 /** Trang tải mỗi lượt — Mongo find trần 200/lần (FIND_LIMIT_MAX), ES scroll và PG dùng cùng cỡ cho đơn giản. */
 const PAGE = 200;
@@ -98,6 +106,11 @@ export interface JoinDraft {
   maxPerRow?: number;
   /** Thứ tự các document bên nối trong một ô (nối theo thứ tự này; kết hợp với maxPerRow = "N dòng đầu theo sắp xếp"). */
   sort?: JoinSort[];
+  /**
+   * Nối từ KẾT QUẢ CỦA BIẾN tên này thay vì một bảng tự khai. Khi có: connectionId / kind / db / object chỉ là bản
+   * chép để gợi ý field — nguồn thật luôn là biến lúc chạy (đổi query của biến thì file xuất đổi theo).
+   */
+  varName?: string;
 }
 
 export interface JoinSort {
@@ -160,15 +173,28 @@ export function newJoin(existing: JoinDraft[]): JoinDraft {
   };
 }
 
+/** Phép nối lấy cột từ biến `v`: tên ngắn = tên biến (trùng thì thêm số), khoá bên biến = field mặc định của biến. */
+export function newVarJoin(existing: JoinDraft[], v: QueryVar, guess: { sourceField?: string; targetField?: string } = {}): JoinDraft {
+  let alias = ALIAS_RE.test(v.name) ? v.name : 'v';
+  for (let n = 2; existing.some((j) => j.alias === alias); n++) alias = `${v.name}${n}`;
+  return {
+    ...newJoin(existing), alias, varName: v.name,
+    connectionId: v.connectionId, kind: v.kind, db: v.db, object: v.object,
+    sourceField: guess.sourceField ?? '', targetField: (guess.targetField ?? v.field).trim().replace(/\.keyword$/i, ''),
+  };
+}
+
 /** Lỗi cấu hình của một phép nối (null = hợp lệ). `all` để kiểm tra trùng alias. */
 export function joinProblem(j: JoinDraft, all: JoinDraft[]): string | null {
   if (!ALIAS_RE.test(j.alias)) return 'tên ngắn (alias) chỉ gồm chữ, số, gạch dưới';
   if (all.some((x) => x.id !== j.id && x.alias === j.alias)) return `trùng tên ngắn "${j.alias}"`;
-  if (!j.connectionId) return 'chưa chọn kết nối đích';
-  if ((j.kind === 'mongo' || j.kind === 'pg') && !j.db.trim()) return 'chưa chọn database';
-  if (!j.object.trim()) return j.kind === 'es' ? 'chưa chọn index' : j.kind === 'mongo' ? 'chưa chọn collection' : 'chưa chọn bảng';
-  if (!j.sourceField.trim()) return 'chưa khai field khoá ở bên xuất';
-  if (!j.targetField.trim()) return 'chưa khai field khoá ở bên nối';
+  if (!j.varName) {
+    if (!j.connectionId) return 'chưa chọn kết nối đích';
+    if ((j.kind === 'mongo' || j.kind === 'pg') && !j.db.trim()) return 'chưa chọn database';
+    if (!j.object.trim()) return j.kind === 'es' ? 'chưa chọn index' : j.kind === 'mongo' ? 'chưa chọn collection' : 'chưa chọn bảng';
+  }
+  if (!j.sourceField.trim()) return j.varName ? 'chưa chọn field của dữ liệu đang xuất để so với biến' : 'chưa khai field khoá ở bên xuất';
+  if (!j.targetField.trim()) return j.varName ? 'chưa chọn field của biến để so' : 'chưa khai field khoá ở bên nối';
   if ((j.sort ?? []).some((s) => !s.field.trim())) return 'sắp xếp: thiếu field';
   for (const f of j.filters ?? []) {
     if (!f.field.trim()) return 'điều kiện lọc: thiếu field';
@@ -204,6 +230,35 @@ function filterValues(f: JoinFilter): (string | number | boolean)[] {
     return list;
   }
   return [convertVal(f.value, f.type)];
+}
+
+/**
+ * Điều kiện lọc áp PHÍA CLIENT lên một dòng đã tải về (nối từ biến — không đẩy được xuống nguồn).
+ * Cùng nghĩa với mongoCond / esCond / pgCond: field là list thì khớp khi CÓ phần tử thoả; phủ định giữ cả dòng thiếu field.
+ */
+function matchFilter(doc: unknown, f: JoinFilter): boolean {
+  const raw = collectByPath(doc, sourcePath(f.field));
+  const list = (raw === undefined || raw === null ? [] : Array.isArray(raw) ? raw.flat(Infinity) : [raw]).filter((x) => x !== null && x !== undefined);
+  const vals = filterValues(f);
+  const same = (a: unknown, b: string | number | boolean) =>
+    typeof b === 'number' ? typeof a !== 'boolean' && a !== '' && Number(a) === b
+      : typeof b === 'boolean' ? String(a).toLowerCase() === String(b)
+        : String(a) === b;
+  const cmp = (a: unknown, b: string | number | boolean) =>
+    typeof b === 'number' ? Number(a) - b : String(a).localeCompare(String(b), undefined, { numeric: true });
+  switch (f.op) {
+    case 'eq': return list.some((x) => same(x, vals[0]));
+    case 'ne': return !list.some((x) => same(x, vals[0]));
+    case 'in': return list.some((x) => vals.some((v) => same(x, v)));
+    case 'nin': return !list.some((x) => vals.some((v) => same(x, v)));
+    case 'gt': return list.some((x) => cmp(x, vals[0]) > 0);
+    case 'gte': return list.some((x) => cmp(x, vals[0]) >= 0);
+    case 'lt': return list.some((x) => cmp(x, vals[0]) < 0);
+    case 'lte': return list.some((x) => cmp(x, vals[0]) <= 0);
+    case 'contains': return list.some((x) => typeof x !== 'object' && String(x).toLowerCase().includes(String(vals[0]).toLowerCase()));
+    case 'exists': return list.length > 0;
+    default: return list.length === 0;
+  }
 }
 
 const escRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, (c) => `\\${c}`);
@@ -408,11 +463,11 @@ export async function enrichRows(
   rows: Record<string, unknown>[],
   joins: JoinDraft[],
   need: Record<string, string[] | null>,
-  opts: { onProgress?: (msg: string) => void } = {},
+  opts: { onProgress?: (msg: string) => void; /** Danh sách biến cho phép nối từ biến (mặc định: biến đã lưu). */ vars?: QueryVar[] } = {},
 ): Promise<JoinStat[]> {
   const stats: JoinStat[] = [];
   for (const j of joins) {
-    const label = `Nối cột ${j.alias}`;
+    const label = j.varName ? `Lấy cột từ biến ${j.varName}` : `Nối cột ${j.alias}`;
     // Khoá của từng dòng A + tập khoá khác nhau.
     const numeric = new Map<string, boolean>();
     const perRow = rows.map((r) => keysOf(r, j.sourceField, numeric));
@@ -424,12 +479,24 @@ export async function enrichRows(
     const fields = need[j.alias] === undefined ? null : need[j.alias];
     // Field khoá của B luôn phải về (để so khớp phía client).
     const keyTop = sourcePath(j.targetField).split('.')[0];
-    const want = fields ? [...new Set([...fields, keyTop, ...(j.sort ?? []).map((s) => s.field.trim().split('.')[0]).filter(Boolean)])] : null;
+    // Nối từ biến lọc phía client → field của điều kiện lọc cũng phải được kéo về.
+    const filterTops = j.varName ? (j.filters ?? []).map((f) => sourcePath(f.field).split('.')[0]).filter(Boolean) : [];
+    const want = fields ? [...new Set([...fields, keyTop, ...filterTops, ...(j.sort ?? []).map((s) => s.field.trim().split('.')[0]).filter(Boolean)])] : null;
 
     let done = 0;
-    opts.onProgress?.(`${label}… 0/${batches.length} lô (${distinct.length.toLocaleString('en-US')} khoá)`);
     let truncated = false;
     let results: BatchResult[];
+    if (j.varName) {
+      // Chạy query của biến một lần, lọc thêm phía client; phần lập chỉ mục + gắn vào dòng bên dưới dùng chung.
+      try {
+        const docs = distinct.length ? await fetchVarRows(j.varName, opts.vars ?? loadQueryVars(), want, { onProgress: opts.onProgress }) : [];
+        const conds = j.filters ?? [];
+        results = [{ docs: conds.length ? docs.filter((d) => conds.every((f) => matchFilter(d, f))) : docs, truncated: false }];
+      } catch (e) {
+        throw new Error(`${label}: ${(e as Error).message}`);
+      }
+    } else {
+    opts.onProgress?.(`${label}… 0/${batches.length} lô (${distinct.length.toLocaleString('en-US')} khoá)`);
     try {
       results = await pool(
         batches.map((keys) => () =>
@@ -442,6 +509,7 @@ export async function enrichRows(
       );
     } catch (e) {
       throw new Error(`${label} (${j.object}): ${(e as Error).message}`);
+    }
     }
 
     // Chỉ mục B: khoá → các document.

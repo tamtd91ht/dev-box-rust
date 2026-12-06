@@ -8,6 +8,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Xuất Excel — lấy thêm cột từ biến truy vấn, và chọn nơi lưu file.**
+  *Lấy cột từ biến:* phần "Nối cột từ bảng khác" của hộp xuất (Mongo · ES · PG) có thêm nguồn là **kết quả của một
+  biến** (𝑥 Biến). Ca điển hình: đang xuất `tenants` lọc theo `{"_id": {"$in": {{q1.tenant_id | oid}}}}` và muốn
+  thêm cột `apiKey` của chính các dòng mà q1 trả về. Query đang xuất có dùng biến thì hộp xuất tự đề nghị
+  "💡 … + Lấy cột từ biến q1", bấm một cái là có sẵn phép nối với cặp field hai bên đoán từ chỗ biến đứng trong
+  query (`_id` = `q1.tenant_id`) — sửa được (vd. `name` = `q1.name`); biến bất kỳ khác chọn ở "+ Lấy cột từ biến…".
+  Không phải khai lại kết nối / bảng / điều kiện: nguồn luôn là query của biến lúc xuất. Vẫn có điều kiện lọc thêm,
+  sắp xếp, tối đa dòng nối / dòng; một dòng khớp nhiều dòng của biến thì các giá trị nằm chung ô, cách nhau bằng
+  ký tự **phân cách** của cột. Cách chạy: query của biến chạy một lần (trần 200.000 dòng), so khoá phía client
+  dạng chuỗi nên ObjectId ↔ chuỗi hex tự khớp, không cần chọn kiểu khoá. Lưu được trong "Cấu hình đã lưu" (thêm
+  trường tuỳ chọn `varName`, cấu hình cũ không đổi).
+  *Chọn nơi lưu:* bấm xác nhận xuất là mở hộp "Lưu thành" của Windows (đổi tên / thư mục, nhớ thư mục lần trước)
+  **trước khi** tải dữ liệu — Huỷ ở hộp lưu thì chưa request nào chạy. Áp cho hộp xuất chung (Mongo / ES / PG /
+  Redis / Kafka) và xuất aggregations của ES. Không mở được hộp lưu thì tải về Downloads như cũ.
+  **Đã kiểm:** `check:es-vars` (19 ca — có nối từ biến, đoán cặp field, lọc phía client), `check:export-map`,
+  `check:es-export`, type-check, build production. **Chưa kiểm:** chưa bấm thử trong app thật — đặc biệt hộp
+  "Lưu thành" (`showSaveFilePicker`) chưa xác nhận là WebView2 của app cho mở; biến PostgreSQL chưa có gợi ý
+  tên cột (phải tự gõ); tab Tìm nhanh không truyền query gốc nên không có dòng đề nghị 💡 (vẫn chọn biến tay được).
 - **Biến truy vấn dùng được ở cả ba tab: MongoDB, PostgreSQL, Elasticsearch.** Trước đây nút **𝑥 Biến** và
   placeholder `{{q1.field}}` chỉ có ở tab ES › Dữ liệu (Mongo / PG chỉ làm *nguồn* của biến). Giờ tab MongoDB ›
   Dữ liệu (ô Filter và Pipeline) và tab PostgreSQL › Dữ liệu (ô SQL) cũng có nút 𝑥 Biến trên hàng tab query và
@@ -26,7 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `{"_id": {"$in": {{q1.tenant_id}}}}` trên bảng `tenants` so chuỗi với ObjectId và không ra dòng nào. Giờ sau tên
   biến được ghi thêm `| hàm`, **không bắt buộc** — không ghi thì lấy nguyên giá trị trả về như cũ, placeholder và
   preset đã lưu không đổi gì. Hàm: `oid`, `date` (ra EJSON, chỉ trong query Mongo) · `str`, `num`, `bool` · `trim`,
-  `lower`, `upper` · `prefix:abc-`, `suffix:-abc`; nối được (`| trim | oid`), xử lý xong bỏ trùng lại. Giá trị
+  `lower`, `upper` · `prefix:abc-`, `suffix:-abc`; nối được (`| trim | oid`), xử lý xong bỏ trùng lại. Placeholder để trong dấu nháy mà đứng ở chỗ bắt buộc là mảng (`"$in": "{{q1 | oid}}"`, `$nin`, `$all`, `terms` của ES) vẫn ra mảng — trước đó lấy một giá trị và Mongo báo `$in needs an array`. Giá trị
   không đổi được thì báo lỗi kèm chính giá trị đó; viết `oid?` để bỏ qua giá trị sai (số đã bỏ hiện ở dòng tóm
   tắt). Dùng sai chỗ (oid trong body ES / SQL, oid lẫn trong chuỗi, tên hàm lạ) báo lỗi trước khi chạy query nào.
   Gõ `|` trong placeholder là hiện bảng chọn hàm (gõ tiếp để lọc) ở ô body ES và ô filter của biến Mongo; ô

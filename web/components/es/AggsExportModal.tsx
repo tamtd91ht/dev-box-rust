@@ -12,7 +12,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { flattenAggs, mergeRuns, type AggColumn, type AggTable } from '@/lib/esAggsFlatten';
 import { buildAggsXlsx, type AggExportBlock } from '@/lib/esAggsXlsx';
-import { downloadBlob, reportFilename } from '@/lib/mongoReport';
+import { reportFilename } from '@/lib/mongoReport';
+import { pickSaveTarget } from '@/lib/saveFile';
 import { fmtCount } from '@/lib/es';
 
 type Obj = Record<string, unknown>;
@@ -112,12 +113,15 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
   };
 
   const doExport = async () => {
-    setBusy(true); setError(null);
+    setError(null);
+    // Hỏi nơi lưu trước, ngay trong cú bấm (xem lib/saveFile); Huỷ ở hộp lưu = không xuất.
+    const save = await pickSaveTarget(reportFilename(title));
+    if (!save) return;
+    setBusy(true);
     try {
       const blob = await buildAggsXlsx({ title: title.trim(), target, merge }, blocks);
-      const filename = reportFilename(title);
-      downloadBlob(blob, filename);
-      onDone(totalRows, filename);
+      await save.write(blob);
+      onDone(totalRows, save.picked ? save.name : `${save.name} (thư mục Downloads)`);
     } catch (e) {
       setError((e as Error).message);
     } finally {

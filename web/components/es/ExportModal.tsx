@@ -36,6 +36,8 @@ export interface ExportModalProps {
   /** NGUYÊN body _search kiểu Dev Tools (tab Dữ liệu); `_source`/`size`/`sort` của lần xuất do scrollStart đè lên. */
   body?: string;
   querySummary: string;
+  /** Body người dùng GÕ, còn nguyên `{{biến}}` (khác `body` đã thay biến) — để đề nghị "lấy cột từ biến". */
+  queryText?: string;
   /** Gợi ý field code; có thể kèm nhãn kiểu field (mapping). */
   fieldSuggestions: Array<string | SuggestOption>;
   defaultTitle: string;
@@ -133,6 +135,7 @@ export default function ExportModal(props: ExportModalProps) {
       placeholder="field code (vd. deviceInfos.deviceId)"
       allowExplode
       allowJoin
+      queryText={props.queryText}
       extra={sortBox}
       blocked={!!sortError}
       countRows={async () => (await countEs(connectionId, index, query ?? '', body)).count}

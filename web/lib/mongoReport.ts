@@ -610,18 +610,6 @@ export async function buildReportXlsx(
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 
-/** Trigger a browser download for the built blob. */
-export function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
 /** Safe filename from the report title: `bao-cao-tenant-20260731-1530.xlsx`. */
 export function reportFilename(title: string): string {
   const slug = title.trim().toLowerCase()

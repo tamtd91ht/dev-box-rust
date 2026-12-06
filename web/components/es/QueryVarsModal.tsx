@@ -170,7 +170,7 @@ function VarGuide({ open, onToggle }: { open: boolean; onToggle: (open: boolean)
         <tbody>
           <tr><td><code>{'{{q1}}'}</code></td><td>mọi giá trị của field mặc định, bỏ trùng → mảng (dùng cho <code>terms</code>)</td></tr>
           <tr><td><code>{'{{q1.email}}'}</code></td><td>lấy field khác của cùng biến, không phải khai thêm</td></tr>
-          <tr><td><code>{'"{{q1}}"'}</code></td><td>trong dấu nháy → chỉ giá trị <b>đầu tiên</b> (dùng cho <code>term</code> / <code>match</code>)</td></tr>
+          <tr><td><code>{'"{{q1}}"'}</code></td><td>trong dấu nháy → chỉ giá trị <b>đầu tiên</b> (dùng cho <code>term</code> / <code>match</code>). Riêng sau <code>$in</code> / <code>$nin</code> / <code>$all</code> và trong <code>terms</code> thì có nháy hay không vẫn ra <b>mảng</b></td></tr>
           <tr>
             <td><code>{'{{q1.tenant_id | oid}}'}</code></td>
             <td>

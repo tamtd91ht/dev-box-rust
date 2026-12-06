@@ -7,6 +7,9 @@
 //   · đứng trần        "terms": { "tenantId": {{q1.tenantId}} }   → mảng JSON  ["t1","t2"]   (PG: 't1', 't2' — dùng trong IN (…))
 //   · nguyên một chuỗi "term":  { "tenantId": "{{q1.tenantId}}" } → giá trị ĐẦU TIÊN, giữ kiểu (số vẫn là số)
 //   · lẫn trong chuỗi  "abc-{{q1.tenantId}}"                      → giá trị đầu tiên, dán vào chuỗi
+// NGOẠI LỆ: nguyên một chuỗi nhưng đứng ở chỗ BẮT BUỘC là mảng — `"$in": "{{q1}}"`, `"$nin"`, `"$all"` của Mongo,
+// `"terms": {"f": "{{q1}}"}` của ES — thì vẫn ra MẢNG. Người dùng hay giữ dấu nháy cho JSON hợp lệ; lấy một giá
+// trị ở đó chỉ sinh lỗi "$in needs an array" chứ không bao giờ là ý muốn.
 // `{{q1}}` (không ghi field) = dùng field mặc định khai ở biến.
 //
 // HÀM XỬ LÝ (không bắt buộc): `{{q1.tenant_id | oid}}` — mỗi giá trị đi qua hàm trước khi thay vào. Không ghi `| …`
@@ -365,12 +368,16 @@ class Collector {
   }
 }
 
-async function scanEs(v: QueryVar, body: string, paths: string[], col: Collector): Promise<void> {
+/** Nơi nhận từng dòng của query nguồn: gom giá trị (Collector) hoặc giữ nguyên dòng (fetchVarRows). */
+interface RowSink { add: (doc: unknown) => void }
+
+/** `paths` = field cần kéo về; null = lấy nguyên dòng. */
+async function scanEs(v: QueryVar, body: string, paths: string[] | null, col: RowSink): Promise<void> {
   // Chỉ kéo về đúng các field cần; `_id` không nằm trong _source nhưng server luôn gắn kèm.
-  const source = JSON.stringify([...new Set(paths.map(sourcePath))]);
+  const source = paths ? { source: JSON.stringify([...new Set(paths.map(sourcePath))]) } : {};
   let scrollId: string | null = null;
   try {
-    let page = await scrollStartEs(v.connectionId, v.object, { body, size: PAGE, source });
+    let page = await scrollStartEs(v.connectionId, v.object, { body, size: PAGE, ...source });
     for (;;) {
       scrollId = page.scrollId;
       for (const d of parseRows(page.docs)) col.add(d);
@@ -382,7 +389,7 @@ async function scanEs(v: QueryVar, body: string, paths: string[], col: Collector
   }
 }
 
-async function scanMongo(v: QueryVar, query: string, paths: string[], col: Collector): Promise<void> {
+async function scanMongo(v: QueryVar, query: string, paths: string[] | null, col: RowSink): Promise<void> {
   const q = query.trim();
   if (q.startsWith('[')) {
     // Pipeline aggregate — server trả tối đa 500 dòng, không lật trang được.
@@ -394,9 +401,9 @@ async function scanMongo(v: QueryVar, query: string, paths: string[], col: Colle
   const filter = q || '{}';
   // _id luôn về theo mặc định của Mongo (cần cho cursor). Bỏ path con khi đã có path cha — "a" và "a.b" cùng lúc
   // là lỗi "Path collision".
-  const top = [...new Set(paths.map(sourcePath))];
+  const top = [...new Set((paths ?? []).map(sourcePath))];
   const keep = top.filter((p) => !top.some((o) => o !== p && p.startsWith(`${o}.`)));
-  const projection = JSON.stringify(Object.fromEntries(keep.map((p) => [p, 1])));
+  const projection = paths ? JSON.stringify(Object.fromEntries(keep.map((p) => [p, 1]))) : '';
   // Lật trang theo _id (keyset) — xem withIdCursor.
   let lastId: unknown;
   for (;;) {
@@ -412,7 +419,7 @@ async function scanMongo(v: QueryVar, query: string, paths: string[], col: Colle
   }
 }
 
-async function scanPg(v: QueryVar, sql: string, col: Collector): Promise<void> {
+async function scanPg(v: QueryVar, sql: string, col: RowSink): Promise<void> {
   const inner = sql.trim().replace(/;+\s*$/, '');
   // ORDER BY 1 cho thứ tự ổn định giữa các trang; cột đầu không sắp được (json…) thì bỏ.
   let order = ' ORDER BY 1';
@@ -452,6 +459,9 @@ const quoteOf = (kind: QueryVarKind) => (kind === 'pg' ? "'" : '"');
 
 const pgLit = (x: Prim) => (typeof x === 'number' ? String(x) : typeof x === 'boolean' ? (x ? 'TRUE' : 'FALSE') : `'${x.replace(/'/g, "''")}'`);
 
+/** Ngay trước placeholder là chỗ chỉ nhận MẢNG: `"$in": ` / `"$nin": ` / `"$all": ` (Mongo) hoặc `"terms": {"field": ` (ES). */
+const LIST_SLOT_RE = /(?:"\$(?:in|nin|all)"\s*:\s*|"terms"\s*:\s*\{\s*"[^"\\]*"\s*:\s*)$/;
+
 /**
  * Thay placeholder trong `text` bằng giá trị đã có (đã qua hàm xử lý nếu placeholder ghi `| …`).
  * `target` = loại query mà `text` thuộc về — quyết định hàm nào dùng được.
@@ -479,7 +489,7 @@ function substitute(
     // SQL không bao giờ gặp EJSON: pipesOf đã chặn oid / date ngoài Mongo.
     const lit = (x: VarOut) => pgLit(x as Prim);
     let rep: string;
-    if (r.inString === null) {
+    if (r.inString === null || (r.inString === 'whole' && quote === '"' && LIST_SLOT_RE.test(text.slice(Math.max(0, r.start - 300), r.start)))) {
       rep = quote === "'" ? (vals.length ? vals.map(lit).join(', ') : 'NULL') : JSON.stringify(vals);
     } else {
       if (!vals.length) {
@@ -584,6 +594,75 @@ export async function resolveVars(
     }
   }
   return { text: out, stats };
+}
+
+// ── Dòng của biến (cho "lấy thêm cột từ biến" khi xuất Excel) ─────────────────
+
+/**
+ * Chạy query nguồn của biến `name` và trả NGUYÊN các dòng (không chỉ giá trị một field) — để màn xuất Excel lấy thêm
+ * cột từ đúng tập dữ liệu mà biến đã lọc. Biến dùng biến khác thì các biến đó được chạy và thay trước.
+ * `fields` = field cấp 1 cần kéo về (null = lấy hết; biến PG / pipeline Mongo luôn về đủ cột của query).
+ */
+export async function fetchVarRows(
+  name: string,
+  vars: QueryVar[],
+  fields: string[] | null,
+  opts: { onProgress?: (msg: string) => void } = {},
+): Promise<Record<string, unknown>[]> {
+  const v = vars.find((x) => x.name === name);
+  if (!v) throw new Error(`biến "${name}" không còn trong danh sách biến (mở "𝑥 Biến" để khai lại)`);
+  const problem = queryVarProblem(v, vars);
+  if (problem) throw new Error(`biến ${name}: ${problem}`);
+  const q = quoteOf(v.kind);
+  const query = (await resolveVars(v.query, vars, { quote: q, target: v.kind, onProgress: opts.onProgress })).text;
+  const rows: Record<string, unknown>[] = [];
+  const sink: RowSink = {
+    add: (doc) => {
+      if (rows.length >= SCAN_MAX) throw new Error(`query của biến trả hơn ${SCAN_MAX.toLocaleString('en-US')} dòng — thu hẹp điều kiện lại`);
+      if (doc && typeof doc === 'object') rows.push(doc as Record<string, unknown>);
+    },
+  };
+  opts.onProgress?.(`Đang tải dữ liệu của biến ${name}…`);
+  try {
+    if (v.kind === 'es') await scanEs(v, query, fields, sink);
+    else if (v.kind === 'mongo') await scanMongo(v, query, fields, sink);
+    else await scanPg(v, query, sink);
+  } catch (e) {
+    throw new Error(`biến ${name}: ${(e as Error).message}`);
+  }
+  return rows;
+}
+
+export interface VarUsage {
+  name: string;
+  /** Field của biến được dùng ở chỗ này (đã tính field mặc định); '' nếu không xác định được. */
+  path: string;
+  /** Field của dữ liệu ĐANG query mà biến được so với — `"_id": {"$in": {{q1.tenant_id}}}` → `_id`. '' = không đoán được. */
+  key: string;
+}
+
+/**
+ * Các biến mà `text` (filter Mongo / body ES) đang dùng, kèm cặp field hai bên — để màn xuất gợi ý sẵn
+ * "lấy thêm cột từ biến q1, nối theo _id = tenant_id". Mỗi biến một dòng (lần dùng đầu tiên đoán được khoá).
+ */
+export function varUsages(text: string, vars: QueryVar[]): VarUsage[] {
+  const out = new Map<string, VarUsage>();
+  for (const r of findRefs(text, '"')) {
+    const v = vars.find((x) => x.name === r.name);
+    if (!v) continue;
+    // Lùi qua các toán tử (`{"$in": `, `{"terms": {…`) tới tên field thật đứng trước.
+    let before = text.slice(Math.max(0, r.start - 300), r.start);
+    let key = '';
+    for (let i = 0; i < 4; i++) {
+      const m = /"([^"\\]+)"\s*:\s*\{?\s*$/.exec(before);
+      if (!m) break;
+      if (!m[1].startsWith('$')) { key = m[1]; break; }
+      before = before.slice(0, m.index).replace(/\{\s*$/, '');
+    }
+    const cur = out.get(r.name);
+    if (!cur || (!cur.key && key)) out.set(r.name, { name: r.name, path: r.path || v.field.trim(), key: key.replace(/\.keyword$/i, '') });
+  }
+  return [...out.values()];
 }
 
 // ── Gợi ý khi đang gõ placeholder ──────────────────────────────────────────────

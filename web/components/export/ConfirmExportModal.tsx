@@ -117,7 +117,7 @@ export default function ConfirmExportModal(props: ConfirmExportModalProps) {
           <button className="ghost sm" onClick={onCancel}>Huỷ</button>
           <button className="sm" onClick={onConfirm} disabled={counting}
             title={counting ? 'Đang đếm…' : 'Bắt đầu tải dữ liệu và dựng file'}>
-            ⬇ Xuất .xlsx
+            ⬇ Chọn nơi lưu &amp; xuất
           </button>
         </div>
       </div>

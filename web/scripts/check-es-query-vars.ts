@@ -3,7 +3,8 @@
 // Chạy: npm run check:es-vars — fetch được giả lập, không gọi server hay cluster nào.
 
 import assert from 'node:assert/strict';
-import { describeStats, findRefs, maskRefs, parsePipes, pipeFnsFor, prettyResolved, resolveVars, varSuggestAt, type QueryVar } from '../lib/esQueryVars';
+import { describeStats, fetchVarRows, findRefs, maskRefs, parsePipes, pipeFnsFor, prettyResolved, resolveVars, varSuggestAt, varUsages, type QueryVar } from '../lib/esQueryVars';
+import { enrichRows, joinProblem, newVarJoin } from '../lib/exportJoin';
 
 let n = 0;
 const ok = (name: string, fn: () => void | Promise<void>) => Promise.resolve(fn()).then(() => { n++; console.log('  ✓', name); });
@@ -21,6 +22,12 @@ const DATA: Record<string, Record<string, unknown>[]> = {
   ],
   mongoDirty: [{ _id: 1, tenant_id: '64b000000000000000000001' }, { _id: 2, tenant_id: 'khong-phai-id' }],
   mongoTenants: [{ _id: { $oid: '64b000000000000000000001' }, name: 'A' }],
+  // Bảng Y của ca "xuất nhiều thông tin hơn": mỗi dòng mang tenant_id (chuỗi) + apiKey; một tenant có 2 key, một key đã xoá.
+  mongoKeys: [
+    { _id: 1, tenant_id: '64B000000000000000000001', apiKey: 'k-a1', name: 'A', is_deleted: false },
+    { _id: 2, tenant_id: '64b000000000000000000001', apiKey: 'k-a2', name: 'A' },
+    { _id: 3, tenant_id: '64b000000000000000000002', apiKey: 'k-b1', name: 'B', is_deleted: true },
+  ],
 };
 const calls: { url: string; body: Record<string, unknown> }[] = [];
 const wire = (rows: Record<string, unknown>[]) => rows.map((r) => ({ json: JSON.stringify(r), truncated: false }));
@@ -140,6 +147,17 @@ async function main() {
     assert.deepEqual(JSON.parse(r.text).raw, ['64B000000000000000000001', '64b000000000000000000002', '64b000000000000000000001']);
   });
 
+  await ok('nguyên chuỗi ở chỗ bắt buộc là mảng ($in / $nin / $all, terms của ES) → vẫn ra mảng', async () => {
+    const lv = [...ov, v({ name: 'tq', connectionId: 'mongoTenants', kind: 'mongo', field: 'name', query: '{"_id": {"$in": "{{o | oid}}"}, "x": {"$nin" : "{{o.qty}}"}, "y": "{{o.qty}}"}' })];
+    calls.length = 0;
+    const r = await resolveVars('{"terms": {"tenantId": "{{tq}}"}, "term": {"n": "{{tq}}"}}', lv);
+    assert.deepEqual(mongoFilter(), {
+      _id: { $in: [{ $oid: '64b000000000000000000001' }, { $oid: '64b000000000000000000002' }] },
+      x: { $nin: ['12', ' 7 '] }, y: '12',
+    });
+    assert.deepEqual(JSON.parse(r.text), { terms: { tenantId: ['A'] }, term: { n: 'A' } });
+  });
+
   await ok('nguyên chuỗi + oid / date → một giá trị EJSON', async () => {
     calls.length = 0;
     await resolveVars('{{t1}}', ov);
@@ -190,6 +208,61 @@ async function main() {
     assert.equal(at('{{q1.ten'), null);          // field: người dùng tự gõ
     assert.equal(at('{{q1 | prefix:ab'), null);  // đối số: người dùng tự gõ
     assert.equal(at('{"a": 1 |'), null);         // ngoài placeholder
+  });
+
+  // ── Xuất Excel: lấy thêm cột từ biến ──
+  const kv = [v({ name: 'y', connectionId: 'mongoKeys', kind: 'mongo', field: 'tenant_id', query: '{"active": true}' })];
+
+  await ok('varUsages: đoán cặp field từ chỗ biến đứng trong query (Mongo $in, ES terms / term)', () => {
+    assert.deepEqual(varUsages('{"_id": {"$in": {{y.tenant_id | oid}}}, "status": "ok"}', kv), [{ name: 'y', path: 'tenant_id', key: '_id' }]);
+    assert.deepEqual(varUsages('{"query": {"terms": {"tenantId.keyword": {{y}}}}}', kv), [{ name: 'y', path: 'tenant_id', key: 'tenantId' }]);
+    assert.deepEqual(varUsages('{"name": "{{y.name}}"}', kv), [{ name: 'y', path: 'name', key: 'name' }]);
+    assert.deepEqual(varUsages('{"a": {{khac}}}', kv), []);
+  });
+
+  await ok('fetchVarRows: trả nguyên dòng của biến, chỉ kéo field cần', async () => {
+    calls.length = 0;
+    const rows = await fetchVarRows('y', kv, ['tenant_id', 'apiKey']);
+    assert.equal(rows.length, 3);
+    const c = calls.find((x) => x.url === '/api/mongo');
+    assert.deepEqual(JSON.parse(String(c?.body.filter)), { active: true });
+    assert.deepEqual(JSON.parse(String(c?.body.projection)), { tenant_id: 1, apiKey: 1 });
+    await assert.rejects(fetchVarRows('khong_co', kv, null), /không còn trong danh sách biến/);
+  });
+
+  await ok('nối từ biến: X._id (ObjectId) = y.tenant_id (chuỗi, hoa/thường), gom nhiều dòng khớp; lọc thêm phía client', async () => {
+    const X = () => [
+      { _id: { $oid: '64b000000000000000000001' }, name: 'A' },
+      { _id: { $oid: '64b000000000000000000002' }, name: 'B' },
+      { _id: { $oid: '64b000000000000000000009' }, name: 'Z' },
+    ] as Record<string, unknown>[];
+    const keys = (row: Record<string, unknown>) => ((row['~y'] ?? []) as { apiKey: string }[]).map((d) => d.apiKey);
+    const j = newVarJoin([], kv[0], { sourceField: '_id', targetField: 'tenant_id' });
+    assert.equal(j.alias, 'y');
+    assert.equal(joinProblem(j, [j]), null);
+    assert.match(String(joinProblem({ ...j, sourceField: '' }, [j])), /field của dữ liệu đang xuất/);
+
+    let rows = X();
+    calls.length = 0;
+    let stats = await enrichRows(rows, [j], { y: ['apiKey'] }, { vars: kv });
+    assert.deepEqual(rows.map(keys), [['k-a1', 'k-a2'], ['k-b1'], []]);
+    assert.deepEqual([stats[0].keys, stats[0].matched], [3, 2]);
+    assert.equal(calls.filter((c) => c.url === '/api/mongo').length, 1); // một lần chạy query của biến, không hỏi theo lô
+
+    // điều kiện thêm: is_deleted ≠ true (giữ cả dòng chưa có field) + tối đa 1 dòng / dòng
+    rows = X();
+    stats = await enrichRows(rows, [{ ...j, maxPerRow: 1, filters: [{ field: 'is_deleted', op: 'ne', value: 'true', type: 'boolean' }] }], { y: ['apiKey'] }, { vars: kv });
+    assert.deepEqual(rows.map(keys), [['k-a1'], [], []]);
+    assert.equal(stats[0].matched, 1);
+    // field của điều kiện lọc cũng phải nằm trong projection
+    assert.ok('is_deleted' in JSON.parse(String(calls[calls.length - 1].body.projection)));
+
+    // nối theo tên: X.name = y.name
+    rows = X();
+    await enrichRows(rows, [{ ...j, sourceField: 'name', targetField: 'name' }], { y: ['apiKey'] }, { vars: kv });
+    assert.deepEqual(rows.map(keys), [['k-a1', 'k-a2'], ['k-b1'], []]);
+
+    await assert.rejects(enrichRows(X(), [{ ...j, varName: 'mat' }], { y: null }, { vars: kv }), /Lấy cột từ biến mat: biến "mat" không còn/);
   });
 
   console.log(`\n${n} kiểm tra đều qua.`);
