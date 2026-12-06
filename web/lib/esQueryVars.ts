@@ -9,6 +9,12 @@
 //   · lẫn trong chuỗi  "abc-{{q1.tenantId}}"                      → giá trị đầu tiên, dán vào chuỗi
 // `{{q1}}` (không ghi field) = dùng field mặc định khai ở biến.
 //
+// HÀM XỬ LÝ (không bắt buộc): `{{q1.tenant_id | oid}}` — mỗi giá trị đi qua hàm trước khi thay vào. Không ghi `| …`
+// thì lấy nguyên giá trị query nguồn trả về, như trước. Nối được nhiều hàm (`| trim | oid`); danh sách ở PIPE_FNS.
+// Đặt ở CHỖ DÙNG chứ không ở biến: cùng một `q1.tenant_id` có thể vào `terms` của ES (cần chuỗi) lẫn `$in` trên
+// `_id` của Mongo (cần ObjectId) — query nguồn vẫn chỉ chạy một lần.
+// Giá trị không đổi được thì BÁO LỖI kèm giá trị đó; thêm `?` (`| oid?`) để bỏ qua giá trị sai và ghi lại số đã bỏ.
+//
 // CHUỖI BIẾN: query của q2 cũng được chứa `{{q1…}}` — chạy theo thứ tự phụ thuộc, vòng lặp bị chặn và báo rõ.
 // Mỗi biến chạy MỘT lần cho mỗi lượt resolve dù được dùng ở nhiều chỗ / nhiều field.
 //
@@ -58,10 +64,154 @@ const PAGE = 200;
 const PG_PAGE = 500;
 
 const NAME_RE = /^[A-Za-z_]\w*$/;
-/** `{{ name }}` hoặc `{{ name.field.path }}`. */
-const REF_RE = /\{\{\s*([A-Za-z_]\w*)(?:\.([^\s{}]+?))?\s*\}\}/y;
+/** `{{ name }}` · `{{ name.field.path }}` · `{{ name.field | fn | fn:arg }}` — phần sau `|` không bắt buộc. */
+const REF_RE = /\{\{\s*([A-Za-z_]\w*)(?:\.([^\s{}|]+?))?\s*(?:\|([^{}]*))?\}\}/y;
 
 export type Prim = string | number | boolean;
+/** Giá trị sau hàm xử lý: vẫn là giá trị đơn, hoặc EJSON của Mongo (`oid` / `date`). */
+export type VarOut = Prim | { $oid: string } | { $date: string };
+
+// ── Hàm xử lý sau dấu `|` ──────────────────────────────────────────────────────
+
+interface PipeFn {
+  name: string;
+  /** Mô tả ngắn hiện ở bảng gợi ý. */
+  hint: string;
+  /** Cần đối số sau dấu `:` (vd. `prefix:abc-`). */
+  arg?: boolean;
+  /** Ra EJSON — chỉ có nghĩa trong query Mongo, và không dán lẫn vào chuỗi được. */
+  mongoOnly?: boolean;
+  /** Có thể gặp giá trị không đổi được → có dạng nới `tên?`. */
+  canFail?: boolean;
+  apply: (x: VarOut, arg: string) => VarOut;
+}
+
+const OID_RE = /^[0-9a-f]{24}$/i;
+
+/** Giá trị đơn dạng chuỗi; đã là EJSON (đứng sau oid/date) thì sai thứ tự hàm. */
+function asText(x: VarOut, fn: string): string {
+  if (typeof x === 'object') throw new Error(`"${fn}" phải đứng trước oid / date`);
+  return String(x);
+}
+
+const PIPE_FNS: PipeFn[] = [
+  {
+    name: 'oid', hint: 'chuỗi 24 hex → ObjectId {"$oid": …}', mongoOnly: true, canFail: true,
+    apply: (x) => {
+      const s = asText(x, 'oid').trim();
+      if (!OID_RE.test(s)) throw new Error('không phải ObjectId (24 ký tự hex)');
+      return { $oid: s.toLowerCase() };
+    },
+  },
+  { name: 'str', hint: 'đổi sang chuỗi (số 12 → "12")', apply: (x) => asText(x, 'str') },
+  {
+    name: 'num', hint: 'đổi sang số ("12" → 12)', canFail: true,
+    apply: (x) => {
+      const s = asText(x, 'num').trim();
+      const n = Number(s);
+      if (s === '' || typeof x === 'boolean' || !Number.isFinite(n)) throw new Error('không phải số');
+      return n;
+    },
+  },
+  {
+    name: 'bool', hint: 'đổi sang true / false', canFail: true,
+    apply: (x) => {
+      const s = asText(x, 'bool').trim().toLowerCase();
+      if (s === 'true' || s === '1') return true;
+      if (s === 'false' || s === '0') return false;
+      throw new Error('không phải true / false');
+    },
+  },
+  {
+    name: 'date', hint: 'mili-giây hoặc chuỗi ngày → Date {"$date": …}', mongoOnly: true, canFail: true,
+    apply: (x) => {
+      const s = asText(x, 'date').trim();
+      const d = typeof x === 'number' ? new Date(x) : /^-?\d+$/.test(s) ? new Date(Number(s)) : new Date(s);
+      if (typeof x === 'boolean' || s === '' || Number.isNaN(d.getTime())) throw new Error('không phải ngày giờ');
+      return { $date: d.toISOString() };
+    },
+  },
+  { name: 'trim', hint: 'bỏ khoảng trắng hai đầu', apply: (x) => asText(x, 'trim').trim() },
+  { name: 'lower', hint: 'chữ thường', apply: (x) => asText(x, 'lower').toLowerCase() },
+  { name: 'upper', hint: 'CHỮ HOA', apply: (x) => asText(x, 'upper').toUpperCase() },
+  { name: 'prefix', hint: 'thêm vào đầu — prefix:abc-', arg: true, apply: (x, a) => a + asText(x, 'prefix') },
+  { name: 'suffix', hint: 'thêm vào cuối — suffix:-abc', arg: true, apply: (x, a) => asText(x, 'suffix') + a },
+];
+const PIPE_BY_NAME = new Map(PIPE_FNS.map((f) => [f.name, f]));
+
+export interface PipeFnInfo { name: string; hint: string; arg: boolean }
+
+/** Hàm dùng được khi placeholder nằm trong query loại `target` (kèm dạng nới `tên?`) — cho bảng gợi ý sau `|`. */
+export function pipeFnsFor(target: QueryVarKind): PipeFnInfo[] {
+  const out: PipeFnInfo[] = [];
+  for (const f of PIPE_FNS) {
+    if (f.mongoOnly && target !== 'mongo') continue;
+    out.push({ name: f.name, hint: f.hint, arg: !!f.arg });
+    if (f.canFail) out.push({ name: `${f.name}?`, hint: `như ${f.name}, giá trị sai thì bỏ qua`, arg: false });
+  }
+  return out;
+}
+
+interface PipeCall { fn: PipeFn; arg: string; lenient: boolean }
+
+/** Tách phần sau `|` thành chuỗi lời gọi. Trống (kể cả `{{q1 | }}` gõ dở) = không xử lý gì. */
+export function parsePipes(raw: string): PipeCall[] {
+  const out: PipeCall[] = [];
+  for (const part of raw.split('|')) {
+    const s = part.trim();
+    if (!s) continue;
+    const m = /^([A-Za-z]+)(\?)?(?:\s*:([\s\S]*))?$/.exec(s);
+    const fn = m ? PIPE_BY_NAME.get(m[1].toLowerCase()) : undefined;
+    if (!m || !fn) throw new Error(`không có hàm xử lý "${s}" — dùng được: ${PIPE_FNS.map((f) => f.name).join(', ')}`);
+    if (fn.arg && m[3] === undefined) throw new Error(`"${fn.name}" cần đối số, vd. ${fn.name}:abc`);
+    if (!fn.arg && m[3] !== undefined) throw new Error(`"${fn.name}" không nhận đối số`);
+    // Đối số: bỏ khoảng trắng hai đầu; muốn giữ khoảng trắng thì bọc nháy đơn — prefix:'abc '.
+    let arg = (m[3] ?? '').trim();
+    if (arg.length >= 2 && arg.startsWith("'") && arg.endsWith("'")) arg = arg.slice(1, -1);
+    out.push({ fn, arg, lenient: !!m[2] });
+  }
+  return out;
+}
+
+const refLabel = (r: { name: string; path: string; pipe: string }) =>
+  `{{${r.name}${r.path ? `.${r.path}` : ''}${r.pipe.trim() ? ` | ${r.pipe.trim()}` : ''}}}`;
+
+/** Lời gọi của một placeholder, đã kiểm hợp với nơi nó đứng. Ném lỗi có nhãn placeholder. */
+function pipesOf(r: VarRef, target: QueryVarKind): PipeCall[] {
+  if (!r.pipe.trim()) return [];
+  let calls: PipeCall[];
+  try { calls = parsePipes(r.pipe); } catch (e) { throw new Error(`${refLabel(r)}: ${(e as Error).message}`); }
+  const ejson = calls.find((c) => c.fn.mongoOnly);
+  if (ejson && calls[calls.length - 1] !== ejson) {
+    throw new Error(`${refLabel(r)}: "${ejson.fn.name}" phải đứng cuối chuỗi hàm (các hàm khác phải đứng trước oid / date)`);
+  }
+  if (ejson && target !== 'mongo') {
+    throw new Error(`${refLabel(r)}: "${ejson.fn.name}" chỉ dùng được trong query MongoDB (ES / PG không có kiểu này)`);
+  }
+  if (ejson && r.inString === 'part') {
+    throw new Error(`${refLabel(r)}: "${ejson.fn.name}" ra một object nên không dán lẫn vào chuỗi được — để placeholder đứng riêng`);
+  }
+  return calls;
+}
+
+/** Áp chuỗi hàm lên từng giá trị rồi bỏ trùng lại. `skipped` = số giá trị bị dạng nới `?` bỏ qua. */
+function applyPipes(vals: Prim[], calls: PipeCall[], label: string): { out: VarOut[]; skipped: number } {
+  const seen = new Map<string, VarOut>();
+  let skipped = 0;
+  next: for (const v of vals) {
+    let x: VarOut = v;
+    for (const c of calls) {
+      try { x = c.fn.apply(x, c.arg); }
+      catch (e) {
+        if (c.lenient) { skipped++; continue next; }
+        throw new Error(`${label}: giá trị ${JSON.stringify(v)} ${(e as Error).message} — sửa query nguồn, hoặc viết "${c.fn.name}?" để bỏ qua giá trị sai`);
+      }
+    }
+    const k = JSON.stringify(x);
+    if (!seen.has(k)) seen.set(k, x);
+  }
+  return { out: [...seen.values()], skipped };
+}
 
 // ── Lưu trữ ────────────────────────────────────────────────────────────────────
 
@@ -118,6 +268,8 @@ export interface VarRef {
   name: string;
   /** '' = field mặc định của biến. */
   path: string;
+  /** Phần sau dấu `|` (nguyên văn), '' = không có hàm xử lý. */
+  pipe: string;
   start: number;
   end: number;
   /** Placeholder nằm trong chuỗi: 'whole' = chiếm trọn chuỗi (start/end ôm cả hai dấu nháy) · 'part' = một phần. */
@@ -138,7 +290,7 @@ export function findRefs(text: string, quote: '"' | "'"): VarRef[] {
       const m = REF_RE.exec(text);
       if (m) {
         const end = i + m[0].length;
-        const ref = { name: m[1], path: m[2] ?? '' };
+        const ref = { name: m[1], path: m[2] ?? '', pipe: m[3] ?? '' };
         if (strStart < 0) out.push({ ...ref, start: i, end, inString: null });
         else if (strStart === i - 1 && text[end] === quote) {
           out.push({ ...ref, start: i - 1, end: end + 1, inString: 'whole' });
@@ -287,6 +439,8 @@ export interface VarStat {
   /** Số dòng query nguồn đã quét. */
   scanned: number;
   tookMs: number;
+  /** Số giá trị bị hàm xử lý dạng nới (`| oid?`) bỏ qua vì sai kiểu. */
+  skipped?: number;
 }
 
 export interface ResolveResult {
@@ -298,20 +452,42 @@ const quoteOf = (kind: QueryVarKind) => (kind === 'pg' ? "'" : '"');
 
 const pgLit = (x: Prim) => (typeof x === 'number' ? String(x) : typeof x === 'boolean' ? (x ? 'TRUE' : 'FALSE') : `'${x.replace(/'/g, "''")}'`);
 
-/** Thay placeholder trong `text` bằng giá trị đã có. */
-function substitute(text: string, quote: '"' | "'", lookup: (r: VarRef) => Prim[]): string {
+/**
+ * Thay placeholder trong `text` bằng giá trị đã có (đã qua hàm xử lý nếu placeholder ghi `| …`).
+ * `target` = loại query mà `text` thuộc về — quyết định hàm nào dùng được.
+ */
+function substitute(
+  text: string,
+  quote: '"' | "'",
+  target: QueryVarKind,
+  lookup: (r: VarRef) => Prim[],
+  onSkip?: (r: VarRef, n: number) => void,
+): string {
   const refs = findRefs(text, quote);
   let out = '';
   let at = 0;
   for (const r of refs) {
-    const vals = lookup(r);
-    const label = `{{${r.name}${r.path ? `.${r.path}` : ''}}}`;
+    const raw = lookup(r);
+    const label = refLabel(r);
+    const calls = pipesOf(r, target);
+    let vals: VarOut[] = raw;
+    if (calls.length) {
+      const done = applyPipes(raw, calls, label);
+      vals = done.out;
+      if (done.skipped) onSkip?.(r, done.skipped);
+    }
+    // SQL không bao giờ gặp EJSON: pipesOf đã chặn oid / date ngoài Mongo.
+    const lit = (x: VarOut) => pgLit(x as Prim);
     let rep: string;
     if (r.inString === null) {
-      rep = quote === "'" ? (vals.length ? vals.map(pgLit).join(', ') : 'NULL') : JSON.stringify(vals);
+      rep = quote === "'" ? (vals.length ? vals.map(lit).join(', ') : 'NULL') : JSON.stringify(vals);
     } else {
-      if (!vals.length) throw new Error(`${label} không có giá trị nào (query nguồn không trả dòng nào có field này)`);
-      if (r.inString === 'whole') rep = quote === "'" ? pgLit(vals[0]) : JSON.stringify(vals[0]);
+      if (!vals.length) {
+        throw new Error(raw.length
+          ? `${label} không còn giá trị nào (mọi giá trị đều sai kiểu nên bị bỏ qua)`
+          : `${label} không có giá trị nào (query nguồn không trả dòng nào có field này)`);
+      }
+      if (r.inString === 'whole') rep = quote === "'" ? lit(vals[0]) : JSON.stringify(vals[0]);
       else rep = quote === "'" ? String(vals[0]).replace(/'/g, "''") : JSON.stringify(String(vals[0])).slice(1, -1);
     }
     out += text.slice(at, r.start) + rep;
@@ -328,17 +504,20 @@ function substitute(text: string, quote: '"' | "'", lookup: (r: VarRef) => Prim[
 export async function resolveVars(
   text: string,
   vars: QueryVar[],
-  opts: { quote?: '"' | "'"; onProgress?: (msg: string) => void } = {},
+  opts: { quote?: '"' | "'"; target?: QueryVarKind; onProgress?: (msg: string) => void } = {},
 ): Promise<ResolveResult> {
   const quote = opts.quote ?? '"';
+  /** Loại query của `text` — mặc định theo dấu nháy: SQL → pg, JSON → es (body _search). */
+  const target = opts.target ?? (quote === "'" ? 'pg' : 'es');
   if (!hasRefs(text)) return { text, stats: [] };
   const byName = new Map(vars.map((v) => [v.name, v]));
   const pathOf = (r: VarRef) => r.path || byName.get(r.name)?.field.trim() || '';
 
   // 1. Các field cần của từng biến + kiểm tra khai báo / vòng lặp.
   const need = new Map<string, Set<string>>();
-  const visit = (src: string, q: '"' | "'", stack: string[]) => {
+  const visit = (src: string, q: '"' | "'", kind: QueryVarKind, stack: string[]) => {
     for (const r of findRefs(src, q)) {
+      pipesOf(r, kind); // hàm xử lý viết sai thì báo ngay, trước khi chạy query nào
       const v = byName.get(r.name);
       if (!v) throw new Error(`Biến {{${r.name}}} chưa được khai báo (mở "𝑥 Biến" để thêm)`);
       if (stack.includes(r.name)) throw new Error(`Biến tham chiếu vòng: ${[...stack, r.name].join(' → ')}`);
@@ -350,15 +529,20 @@ export async function resolveVars(
       if (first) {
         const problem = queryVarProblem(v, vars);
         if (problem) throw new Error(`Biến ${r.name}: ${problem}`);
-        visit(v.query, quoteOf(v.kind), [...stack, r.name]);
+        visit(v.query, quoteOf(v.kind), v.kind, [...stack, r.name]);
       }
     }
   };
-  visit(text, quote, []);
+  visit(text, quote, target, []);
 
   // 2. Chạy mỗi biến đúng một lần; biến phụ thuộc chờ biến nó cần. Các nhánh độc lập chạy song song.
   const runs = new Map<string, Promise<{ sets: Map<string, Prim[]>; stat: Omit<VarStat, 'path' | 'count'> }>>();
   const values = new Map<string, Map<string, Prim[]>>();
+  const skips = new Map<string, number>();
+  const onSkip = (r: VarRef, n: number) => {
+    const k = `${r.name}\u0000${pathOf(r)}`;
+    skips.set(k, Math.max(skips.get(k) ?? 0, n));
+  };
   const exec = (name: string) => {
     let p = runs.get(name);
     if (!p) {
@@ -367,7 +551,9 @@ export async function resolveVars(
         const q = quoteOf(v.kind);
         const deps = [...new Set(findRefs(v.query, q).map((r) => r.name))];
         await Promise.all(deps.map(exec));
-        const query = substitute(v.query, q, (r) => values.get(r.name)?.get(pathOf(r)) ?? []);
+        let query: string;
+        try { query = substitute(v.query, q, v.kind, (r) => values.get(r.name)?.get(pathOf(r)) ?? [], onSkip); }
+        catch (e) { throw new Error(`Biến ${name}: ${(e as Error).message}`); }
         const paths = [...need.get(name)!];
         const col = new Collector(v, paths);
         opts.onProgress?.(`Đang chạy biến ${name}…`);
@@ -389,11 +575,67 @@ export async function resolveVars(
   };
   const done = await Promise.all([...need.keys()].map(exec));
 
+  const out = substitute(text, quote, target, (r) => values.get(r.name)?.get(pathOf(r)) ?? [], onSkip);
   const stats: VarStat[] = [];
   for (const { sets, stat } of done) {
-    for (const [path, list] of sets) stats.push({ ...stat, path, count: list.length });
+    for (const [path, list] of sets) {
+      const skipped = skips.get(`${stat.name}\u0000${path}`);
+      stats.push({ ...stat, path, count: list.length, ...(skipped ? { skipped } : {}) });
+    }
   }
-  return { text: substitute(text, quote, (r) => values.get(r.name)?.get(pathOf(r)) ?? []), stats };
+  return { text: out, stats };
+}
+
+// ── Gợi ý khi đang gõ placeholder ──────────────────────────────────────────────
+
+export interface VarSuggestion { label: string; hint: string; insert: string }
+
+export interface VarSuggest {
+  /** Đang gõ tên biến (`{{q`) hay hàm xử lý (`{{q1.x | o`). */
+  kind: 'var' | 'pipe';
+  /** Chữ đang gõ dở — đoạn [from, to) sẽ bị thay bằng `insert`. */
+  word: string;
+  from: number;
+  to: number;
+  items: VarSuggestion[];
+}
+
+/**
+ * Con trỏ đang nằm trong một placeholder gõ dở thì trả gợi ý: tên biến ngay sau `{{`, hàm xử lý ngay sau `|`.
+ * null = không ở trong placeholder (hoặc đang gõ field / đối số — phần đó người dùng tự gõ).
+ * Mục chèn tự đóng `}}` khi phía sau chưa có, trừ hàm cần đối số (`prefix:`) — còn phải gõ tiếp.
+ */
+export function varSuggestAt(
+  text: string,
+  caret: number,
+  vars: { name: string; detail: string }[],
+  target: QueryVarKind,
+): VarSuggest | null {
+  const m = /\{\{([^{}]*)$/.exec(text.slice(0, caret));
+  if (!m) return null;
+  const inner = m[1];
+  const after = text.slice(caret);
+  const closed = /^\s*\}\}/.test(after);
+  const bar = inner.lastIndexOf('|');
+  if (bar >= 0) {
+    const pm = /^\s*([A-Za-z]*\??)$/.exec(inner.slice(bar + 1));
+    if (!pm) return null;
+    const word = pm[1];
+    const w = word.toLowerCase();
+    const lead = inner.endsWith('|') ? ' ' : '';
+    const more = closed || /^\s*\|/.test(after);
+    const items = pipeFnsFor(target)
+      .filter((f) => f.name.startsWith(w))
+      .map((f) => ({ label: f.name, hint: f.hint, insert: `${lead}${f.name}${f.arg ? ':' : more ? '' : '}}'}` }));
+    return { kind: 'pipe', word, from: caret - word.length, to: caret, items };
+  }
+  const vm = /^\s*(\w*)$/.exec(inner);
+  if (!vm) return null;
+  const word = vm[1];
+  const items = vars
+    .filter((v) => v.name.toLowerCase().startsWith(word.toLowerCase()))
+    .map((v) => ({ label: v.name, hint: `biến · ${v.detail}`, insert: closed ? v.name : `${v.name}}}` }));
+  return { kind: 'var', word, from: caret - word.length, to: caret, items };
 }
 
 /**
@@ -440,6 +682,6 @@ function stringEnd(s: string, at: number): number {
 /** "q1.tenantId: 37 giá trị (quét 120 dòng, 85ms)" — dòng tóm tắt cho thanh trạng thái. */
 export function describeStats(stats: VarStat[]): string {
   return stats
-    .map((s) => `${s.name}.${s.path}: ${s.count.toLocaleString('en-US')} giá trị (quét ${s.scanned.toLocaleString('en-US')} dòng, ${s.tookMs}ms)`)
+    .map((s) => `${s.name}.${s.path}: ${s.count.toLocaleString('en-US')} giá trị (quét ${s.scanned.toLocaleString('en-US')} dòng, ${s.tookMs}ms${s.skipped ? `, bỏ ${s.skipped.toLocaleString('en-US')} giá trị sai kiểu` : ''})`)
     .join(' · ');
 }

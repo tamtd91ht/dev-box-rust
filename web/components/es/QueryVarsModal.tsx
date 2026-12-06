@@ -11,7 +11,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { readLocal, writeLocal } from '@/lib/localKeys';
 import {
-  newQueryVar, queryVarProblem, resolveVars, DEFAULT_MAX, HARD_MAX,
+  newQueryVar, queryVarProblem, resolveVars, varSuggestAt, DEFAULT_MAX, HARD_MAX,
   type QueryVar, type QueryVarKind, type Prim,
 } from '@/lib/esQueryVars';
 import { useAsync, useJoinConnections } from '../export/JoinEditor';
@@ -23,7 +23,9 @@ import { flattenEsMapping, type EsField } from '@/lib/esDsl';
 import QueryEditor from './QueryEditor';
 import FieldSuggest from '../mongo/FieldSuggest';
 import SqlEditor from '../pg/SqlEditor';
-import type { JsonSuggestPick } from '../JsonSuggest';
+import JsonSuggest, { type JsonSuggestPick } from '../JsonSuggest';
+import { caretPopupPos } from '@/lib/caretCoords';
+import type { Match } from '@/lib/mongoSuggest';
 
 const KIND_LABEL: Record<QueryVarKind, string> = { es: 'Elasticsearch', mongo: 'MongoDB', pg: 'PostgreSQL' };
 
@@ -54,7 +56,7 @@ function fromTable(sql: string, tables: PgTableInfo[]): PgTableInfo | null {
 /**
  * Ô query của biến — cùng trình soạn và gợi ý như tab Dữ liệu của từng nguồn:
  * ES → QueryEditor (DSL + field theo mapping) · Mongo → textarea + FieldSuggest · PG → SqlEditor (bảng + cột).
- * Cả ba đều gợi ý `{{biến khác}}` ở dạng nào đó: ES qua `{{`, Mongo/PG ghi ở nhãn.
+ * ES và Mongo gợi ý tên biến khi gõ `{{` và hàm xử lý ngay sau `|` (`{{q1.tenant_id | oid}}`); PG ghi ở nhãn.
  */
 function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pgCols, otherVars }: {
   v: QueryVar;
@@ -109,6 +111,14 @@ function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pg
     });
   };
   const track = (e: React.SyntheticEvent<HTMLTextAreaElement>) => setCaret(e.currentTarget.selectionStart);
+  // Đang gõ dở một placeholder → gợi ý tên biến / hàm xử lý thay cho gợi ý field của collection.
+  const vs = focused ? varSuggestAt(v.query, caret, varNames, 'mongo') : null;
+  const varMatches: Match[] = (vs?.items ?? []).map((it) => ({
+    label: it.label, hint: it.hint, insert: it.insert, caretOffset: it.insert.length, selectLen: 0,
+    preview: it.label, from: vs!.from, to: vs!.to,
+  }));
+  // `word` có tiền tố loại gợi ý để Esc chỉ tắt đúng bảng đang mở (ngay sau `|` chữ đang gõ còn rỗng).
+  const varToken = vs ? { word: `${vs.kind}:${vs.word}`, from: vs.from, to: vs.to, quoted: false } : null;
   return (
     <div style={{ position: 'relative' }}>
       <textarea ref={taRef} className="input mono" rows={4} value={v.query} spellCheck={false}
@@ -118,7 +128,10 @@ function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pg
         onFocus={(e) => { setFocused(true); track(e); }}
         onBlur={() => setFocused(false)}
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onRun(); } }} />
-      {focused && <FieldSuggest fields={mongoFields} value={v.query} caret={caret} onPick={pick} textareaRef={taRef} />}
+      {vs
+        ? <JsonSuggest matches={varMatches} token={varToken} onPick={pick}
+            pos={varMatches.length && taRef.current ? caretPopupPos(taRef.current, caret, 360) : null} />
+        : focused && <FieldSuggest fields={mongoFields} value={v.query} caret={caret} onPick={pick} textareaRef={taRef} />}
     </div>
   );
 }
@@ -167,6 +180,16 @@ function VarGuide({ open, onToggle }: { open: boolean; onToggle: (open: boolean)
           <tr><td><code>{'{{q1}}'}</code></td><td>mọi giá trị của field mặc định, bỏ trùng → mảng (dùng cho <code>terms</code>)</td></tr>
           <tr><td><code>{'{{q1.email}}'}</code></td><td>lấy field khác của cùng biến, không phải khai thêm</td></tr>
           <tr><td><code>{'"{{q1}}"'}</code></td><td>trong dấu nháy → chỉ giá trị <b>đầu tiên</b> (dùng cho <code>term</code> / <code>match</code>)</td></tr>
+          <tr>
+            <td><code>{'{{q1.tenant_id | oid}}'}</code></td>
+            <td>
+              <b>hàm xử lý</b> (không bắt buộc) — mỗi giá trị đi qua hàm trước khi thay vào. Vd. query Mongo{' '}
+              <code>{'{"_id": {"$in": {{q1.tenant_id | oid}}}}'}</code>: chuỗi id thành ObjectId. Gõ <code>|</code> là có
+              bảng chọn: <code>oid</code> <code>date</code> (chỉ Mongo) · <code>str</code> <code>num</code> <code>bool</code> ·{' '}
+              <code>trim</code> <code>lower</code> <code>upper</code> · <code>prefix:abc-</code> <code>suffix:-abc</code>;
+              nối được nhiều hàm. Giá trị sai kiểu thì báo lỗi — viết <code>oid?</code> để bỏ qua giá trị sai.
+            </td>
+          </tr>
           <tr><td><code>{'IN ({{q1}})'}</code></td><td>trong SQL của biến PG khác → <code>'t1', 't2'</code></td></tr>
           <tr><td><code>{'{{q0.id}}'}</code> trong query của q1</td><td>biến dùng biến: q0 chạy trước rồi mới tới q1</td></tr>
         </tbody>
@@ -267,6 +290,7 @@ function VarRow({ v, all, patch, remove, onInsert, insertBlocked }: {
         <span>
           {v.kind === 'es' ? 'Body _search' : v.kind === 'mongo' ? 'Filter (hoặc pipeline aggregate)' : 'SQL (chỉ đọc)'}
           {' '}— được dùng biến khác, vd. <code>{'{{q0.id}}'}</code>
+          {v.kind === 'mongo' && <>; id dạng chuỗi cần so với ObjectId thì thêm hàm: <code>{'{{q0.id | oid}}'}</code></>}
         </span>
         <VarQueryInput
           v={v}

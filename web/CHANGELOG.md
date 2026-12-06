@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Biến truy vấn (ES › Dữ liệu › 𝑥 Biến) — hàm xử lý từng giá trị: `{{q1.tenant_id | oid}}`.** Trước đây giá trị
+  lấy từ query nguồn luôn được thay vào nguyên dạng (chuỗi / số), nên biến Mongo kiểu
+  `{"_id": {"$in": {{q1.tenant_id}}}}` trên bảng `tenants` so chuỗi với ObjectId và không ra dòng nào. Giờ sau tên
+  biến được ghi thêm `| hàm`, **không bắt buộc** — không ghi thì lấy nguyên giá trị trả về như cũ, placeholder và
+  preset đã lưu không đổi gì. Hàm: `oid`, `date` (ra EJSON, chỉ trong query Mongo) · `str`, `num`, `bool` · `trim`,
+  `lower`, `upper` · `prefix:abc-`, `suffix:-abc`; nối được (`| trim | oid`), xử lý xong bỏ trùng lại. Giá trị
+  không đổi được thì báo lỗi kèm chính giá trị đó; viết `oid?` để bỏ qua giá trị sai (số đã bỏ hiện ở dòng tóm
+  tắt). Dùng sai chỗ (oid trong body ES / SQL, oid lẫn trong chuỗi, tên hàm lạ) báo lỗi trước khi chạy query nào.
+  Gõ `|` trong placeholder là hiện bảng chọn hàm (gõ tiếp để lọc) ở ô body ES và ô filter của biến Mongo; ô
+  filter Mongo giờ cũng gợi ý tên biến khi gõ `{{`. **Đã kiểm:** `npm run check:es-vars` (15 ca, fetch giả lập),
+  type-check. **Chưa kiểm:** chưa bấm thử trong app thật — bảng gợi ý sau `|` (Monaco và textarea) và một lượt
+  chạy `| oid` trên Mongo thật; ô SQL của biến PG chưa có gợi ý hàm (tự gõ vẫn chạy).
+
 ### Changed
 
 - **Tab Browser — khôi phục phiên kiểu "lazy" như Chrome.** Mở lại app thì thanh tab vẫn hiện đủ các tab cũ

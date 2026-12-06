@@ -3,7 +3,7 @@
 // Chạy: npm run check:es-vars — fetch được giả lập, không gọi server hay cluster nào.
 
 import assert from 'node:assert/strict';
-import { findRefs, maskRefs, prettyResolved, resolveVars, type QueryVar } from '../lib/esQueryVars';
+import { describeStats, findRefs, maskRefs, parsePipes, pipeFnsFor, prettyResolved, resolveVars, varSuggestAt, type QueryVar } from '../lib/esQueryVars';
 
 let n = 0;
 const ok = (name: string, fn: () => void | Promise<void>) => Promise.resolve(fn()).then(() => { n++; console.log('  ✓', name); });
@@ -13,6 +13,14 @@ const DATA: Record<string, Record<string, unknown>[]> = {
   esTenants: [{ _id: 'a', tenantId: 't1' }, { _id: 'b', tenantId: 't2' }, { _id: 'c', tenantId: 't1' }, { _id: 'd', tags: ['x', 'y'] }],
   mongoUsers: [{ _id: { $oid: '64b000000000000000000001' }, tenantId: 't9', n: 3 }, { _id: { $oid: '64b000000000000000000002' }, tenantId: 't8', n: 4 }],
   pgOrgs: [{ id: 7, code: "o'1" }, { id: 8, code: 'o2' }],
+  // tenant_id lưu dạng CHUỖI hex (có bản ghi trùng, viết hoa, và một bản ghi rác) — bảng tenants thì _id là ObjectId.
+  mongoOrders: [
+    { _id: { $oid: '64c000000000000000000001' }, tenant_id: '64B000000000000000000001', at: { $date: '2026-01-02T03:04:05.000Z' }, qty: '12' },
+    { _id: { $oid: '64c000000000000000000002' }, tenant_id: '64b000000000000000000002', qty: ' 7 ' },
+    { _id: { $oid: '64c000000000000000000003' }, tenant_id: '64b000000000000000000001', qty: '12' },
+  ],
+  mongoDirty: [{ _id: 1, tenant_id: '64b000000000000000000001' }, { _id: 2, tenant_id: 'khong-phai-id' }],
+  mongoTenants: [{ _id: { $oid: '64b000000000000000000001' }, name: 'A' }],
 };
 const calls: { url: string; body: Record<string, unknown> }[] = [];
 const wire = (rows: Record<string, unknown>[]) => rows.map((r) => ({ json: JSON.stringify(r), truncated: false }));
@@ -102,6 +110,86 @@ async function main() {
     const r = await resolveVars('{"size": 5}', vars);
     assert.equal(r.text, '{"size": 5}');
     assert.equal(calls.length, 0);
+  });
+
+  const ov = [
+    v({ name: 'o', connectionId: 'mongoOrders', kind: 'mongo', field: 'tenant_id' }),
+    v({ name: 'd', connectionId: 'mongoDirty', kind: 'mongo', field: 'tenant_id' }),
+    v({ name: 't', connectionId: 'mongoTenants', kind: 'mongo', field: 'name', query: '{"_id": {"$in": {{o.tenant_id | oid}}}}' }),
+    v({ name: 't1', connectionId: 'mongoTenants', kind: 'mongo', field: 'name', query: '{"_id": "{{o | oid}}", "at": {"$gte": "{{o.at | date}}"}}' }),
+    v({ name: 'tl', connectionId: 'mongoTenants', kind: 'mongo', field: 'name', query: '{"_id": {"$in": {{d | oid?}}}}' }),
+    v({ name: 'ts', connectionId: 'mongoTenants', kind: 'mongo', field: 'name', query: '{"_id": {"$in": {{d | oid}}}}' }),
+    v({ name: 'tp', connectionId: 'mongoTenants', kind: 'mongo', field: 'name', query: '{"k": "x-{{o | oid}}"}' }),
+    v({ name: 'pq', connectionId: 'pgOrgs', kind: 'pg', query: "SELECT * FROM t WHERE qty IN ({{o.qty | num}}) AND code = '{{o.tenant_id | lower | prefix:t-}}'" }),
+  ];
+  const mongoFilter = () => JSON.parse(String(calls.find((c) => c.url === '/api/mongo' && c.body.connectionId === 'mongoTenants')?.body.filter));
+
+  await ok('findRefs đọc phần sau `|`; không ghi thì pipe rỗng (hàm xử lý không bắt buộc)', () => {
+    const refs = findRefs('{"a": {{q1.x | oid}}, "b": "{{q1|trim|lower}}", "c": {{q1.x}}, "d": {{q1 | }}}', '"');
+    assert.deepEqual(refs.map((r) => [r.name, r.path, r.pipe.trim(), r.inString]), [
+      ['q1', 'x', 'oid', null], ['q1', '', 'trim|lower', 'whole'], ['q1', 'x', '', null], ['q1', '', '', null],
+    ]);
+    assert.deepEqual(parsePipes(' ').length, 0);
+    assert.deepEqual(parsePipes("trim | prefix:'a b ' | oid?").map((c) => [c.fn.name, c.arg, c.lenient]), [['trim', '', false], ['prefix', 'a b ', false], ['oid', '', true]]);
+  });
+
+  await ok('| oid: $in nhận ObjectId, bỏ trùng sau khi đổi (hoa/thường); không ghi | thì vẫn là chuỗi gốc', async () => {
+    calls.length = 0;
+    const r = await resolveVars('{"a": {{t}}, "raw": {{o.tenant_id}}}', ov);
+    assert.deepEqual(mongoFilter(), { _id: { $in: [{ $oid: '64b000000000000000000001' }, { $oid: '64b000000000000000000002' }] } });
+    assert.deepEqual(JSON.parse(r.text).raw, ['64B000000000000000000001', '64b000000000000000000002', '64b000000000000000000001']);
+  });
+
+  await ok('nguyên chuỗi + oid / date → một giá trị EJSON', async () => {
+    calls.length = 0;
+    await resolveVars('{{t1}}', ov);
+    assert.deepEqual(mongoFilter(), { _id: { $oid: '64b000000000000000000001' }, at: { $gte: { $date: '2026-01-02T03:04:05.000Z' } } });
+  });
+
+  await ok('giá trị sai: báo lỗi kèm giá trị; dạng nới oid? bỏ qua và ghi số đã bỏ', async () => {
+    await assert.rejects(resolveVars('{{ts}}', ov), /Biến ts: \{\{d \| oid\}\}: giá trị "khong-phai-id" không phải ObjectId/);
+    calls.length = 0;
+    const r = await resolveVars('{{tl}}', ov);
+    assert.deepEqual(mongoFilter(), { _id: { $in: [{ $oid: '64b000000000000000000001' }] } });
+    assert.equal(r.stats.find((s) => s.name === 'd')?.skipped, 1);
+    assert.match(describeStats(r.stats), /bỏ 1 giá trị sai kiểu/);
+  });
+
+  await ok('chặn chỗ vô nghĩa TRƯỚC khi chạy query: oid ngoài Mongo, oid lẫn trong chuỗi, hàm lạ, thiếu đối số', async () => {
+    calls.length = 0;
+    await assert.rejects(resolveVars('{"terms": {"t": {{o | oid}}}}', ov), /chỉ dùng được trong query MongoDB/);
+    await assert.rejects(resolveVars('{{tp}}', ov), /không dán lẫn vào chuỗi/);
+    await assert.rejects(resolveVars('{{o | objectid}}', ov), /không có hàm xử lý "objectid"/);
+    await assert.rejects(resolveVars('{{o | prefix}}', ov), /cần đối số/);
+    await assert.rejects(resolveVars('{{o | oid | lower}}', ov, { target: 'mongo' }), /phải đứng cuối chuỗi hàm/);
+    assert.equal(calls.length, 0);
+  });
+
+  await ok('hàm thường dùng được ở ES / PG: num, lower, prefix nối chuỗi', async () => {
+    calls.length = 0;
+    const r = await resolveVars('{"n": {{o.qty | num}}, "s": {{o.qty | trim | suffix:-x}}, "p": {{pq.id}}}', ov);
+    assert.deepEqual(JSON.parse(r.text), { n: [12, 7], s: ['12-x', '7-x'], p: [7, 8] });
+    assert.match(String(calls.find((c) => c.url === '/api/pg')?.body.sql), /qty IN \(12, 7\) AND code = 't-64b000000000000000000001'/);
+  });
+
+  await ok('varSuggestAt: ngay sau | hiện hàm theo loại query, gõ tiếp thì lọc, tự đóng }} khi chưa có', () => {
+    const at = (t: string, kind: 'es' | 'mongo' = 'mongo') => varSuggestAt(t, t.length, [{ name: 'q1', detail: 'd' }, { name: 'zz', detail: 'd' }], kind);
+    const bar = at('{"_id": {"$in": {{q1.tenantId |');
+    assert.equal(bar?.kind, 'pipe');
+    assert.deepEqual(bar?.items.map((i) => i.label), pipeFnsFor('mongo').map((f) => f.name));
+    assert.equal(bar?.items[0].insert, ' oid}}');
+    assert.ok(!at('{{q1.tenantId |', 'es')?.items.some((i) => i.label === 'oid'));
+    const typed = at('{{q1.tenantId | o');
+    assert.deepEqual([typed?.word, typed?.items.map((i) => i.label)], ['o', ['oid', 'oid?']]);
+    assert.equal(typed?.items[0].insert, 'oid}}');
+    assert.equal(at('{{q1 | pre')?.items[0].insert, 'prefix:');
+    // đã có }} phía sau → không chèn thêm
+    const mid = '{{q1.x | }}';
+    assert.equal(varSuggestAt(mid, mid.length - 2, [], 'mongo')?.items[0].insert, 'oid');
+    assert.deepEqual(at('{{q')?.items.map((i) => i.insert), ['q1}}']);
+    assert.equal(at('{{q1.ten'), null);          // field: người dùng tự gõ
+    assert.equal(at('{{q1 | prefix:ab'), null);  // đối số: người dùng tự gõ
+    assert.equal(at('{"a": 1 |'), null);         // ngoài placeholder
   });
 
   console.log(`\n${n} kiểm tra đều qua.`);

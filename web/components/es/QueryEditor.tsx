@@ -32,7 +32,7 @@ import {
   type EsSuggestion,
 } from '@/lib/esDsl';
 import { defineEsThemes, useEsTheme, ES_MONO } from './esMonaco';
-import { hasRefs, maskRefs } from '@/lib/esQueryVars';
+import { hasRefs, maskRefs, varSuggestAt } from '@/lib/esQueryVars';
 
 const SCHEME = 'es-query';
 
@@ -84,7 +84,8 @@ function ensureEsSetup(monaco: Monaco) {
     // Chỉ mở khi đang gõ token thật (mở nháy, `.` đi tới sub-field). Có `{ [ , :`
     // và dấu cách thì vừa bấm `{` đã bật bảng gợi ý — dễ chèn nhầm cả clause.
     // `{` chỉ để bắt `{{` (biến truy vấn) — một `{` đơn không gợi ý gì, xem nhánh dưới.
-    triggerCharacters: ['"', '.', '{'],
+    // `|` chỉ để bắt hàm xử lý trong placeholder (`{{q1.x | oid}}`) — ngoài placeholder không gợi ý gì.
+    triggerCharacters: ['"', '.', '{', '|'],
     provideCompletionItems(model: MonacoEditorNs.ITextModel, position: MonacoPosition, ctxInfo: { triggerCharacter?: string }) {
       const meta = metaByModel.get(model);
       if (!meta) return { suggestions: [] }; // model .json khác (tab Code) — không đụng vào
@@ -93,6 +94,28 @@ function ensureEsSetup(monaco: Monaco) {
       const linePrefix = model.getValueInRange({
         startLineNumber: position.lineNumber, startColumn: 1, endLineNumber: position.lineNumber, endColumn: position.column,
       });
+      // Ngay sau `|` trong placeholder: gợi ý hàm xử lý (gõ tiếp để lọc, hoặc chọn). Ô này luôn là query ES.
+      const lineText = model.getLineContent(position.lineNumber);
+      const ps = varSuggestAt(lineText, position.column - 1, [], 'es');
+      if (ps?.kind === 'pipe') {
+        const range = {
+          startLineNumber: position.lineNumber, startColumn: position.column - ps.word.length,
+          endLineNumber: position.lineNumber, endColumn: position.column,
+        };
+        return {
+          suggestions: ps.items.map((it, i) => ({
+            label: it.label,
+            kind: K.Function,
+            detail: it.hint,
+            insertText: it.insert,
+            filterText: it.label,
+            sortText: String(i).padStart(2, '0'),
+            range,
+          })),
+        };
+      }
+      if (ctxInfo.triggerCharacter === '|') return { suggestions: [] };
+
       const vm = VAR_PREFIX_RE.exec(linePrefix);
       if (vm) {
         if (vm[1].includes('.') || meta.vars.length === 0) return { suggestions: [] };
@@ -342,7 +365,7 @@ export default function QueryEditor({ value, onChange, onRun, fields = [], label
       )}
       <p className="es-hint es-qed-hint">
         Ctrl+Space gợi ý · Enter/Tab nhận gợi ý · Tab nhảy chỗ điền · Ctrl+Enter chạy · Shift+Alt+F format
-        {varNames.length > 0 && <> · gõ <code>{'{{'}</code> để chèn biến</>}
+        {varNames.length > 0 && <> · gõ <code>{'{{'}</code> để chèn biến, <code>|</code> sau tên biến để chọn hàm xử lý (không bắt buộc)</>}
       </p>
     </div>
   );
