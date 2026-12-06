@@ -21,6 +21,10 @@ import {
   applySuggestion, completeSql,
   type SqlColumnRef, type SqlSuggestion, type SqlTableRef,
 } from '@/lib/sqlComplete';
+import { varSuggestAt } from '@/lib/esQueryVars';
+
+/** Mục gợi ý của ô: SQL thường, hoặc biến truy vấn (`varRange` = đoạn bị thay trong placeholder đang gõ). */
+type Item = SqlSuggestion & { varRange?: { from: number; to: number } };
 
 const ICON: Record<SqlSuggestion['kind'], string> = {
   keyword: '🔑', column: '▦', table: '▤', function: 'ƒ',
@@ -34,9 +38,14 @@ export interface SqlEditorProps {
   columns?: SqlColumnRef[];
   tables?: SqlTableRef[];
   rows?: number;
+  /**
+   * Biến truy vấn (lib/esQueryVars) — truyền vào thì ô gợi ý tên biến khi gõ `{{` và hàm xử lý ngay sau `|`
+   * (`{{q1.id | num}}`). Không truyền = ô không dùng biến (vd. mục Thực thi SQL), không gợi ý gì thêm.
+   */
+  vars?: { name: string; detail: string }[];
 }
 
-export default function SqlEditor({ value, onChange, onRun, columns, tables, rows = 3 }: SqlEditorProps) {
+export default function SqlEditor({ value, onChange, onRun, columns, tables, rows = 3, vars }: SqlEditorProps) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
   const [open, setOpen] = useState(false);
   const [sel, setSel] = useState(0);
@@ -53,10 +62,18 @@ export default function SqlEditor({ value, onChange, onRun, columns, tables, row
   const [scrollTick, setScrollTick] = useState(0);
   const popRef = useRef<HTMLDivElement | null>(null);
 
-  const list = useMemo(
-    () => (open ? completeSql({ text: value, caret, columns, tables }) : []),
-    [open, value, caret, columns, tables],
-  );
+  const list = useMemo<Item[]>(() => {
+    if (!open) return [];
+    // Con trỏ nằm trong placeholder gõ dở → chỉ gợi ý biến / hàm; từ khoá và cột SQL ở đó là sai chỗ.
+    const vs = vars ? varSuggestAt(value, caret, vars, 'pg') : null;
+    if (vs) {
+      return vs.items.map((it) => ({
+        value: it.insert, label: it.label, kind: 'function' as const, detail: it.hint,
+        varRange: { from: vs.from, to: vs.to },
+      }));
+    }
+    return completeSql({ text: value, caret, columns, tables });
+  }, [open, value, caret, columns, tables, vars]);
 
   // Danh sách đổi thì con trỏ chọn phải về đầu, nếu không nó trỏ vào mục cũ đã
   // biến mất và Enter nhận nhầm thứ người dùng không nhìn thấy.
@@ -78,10 +95,12 @@ export default function SqlEditor({ value, onChange, onRun, columns, tables, row
     setCaret(pos);
   }, [value]);
 
-  const accept = useCallback((s: SqlSuggestion) => {
+  const accept = useCallback((s: Item) => {
     const el = ref.current;
     const pos = el ? el.selectionStart : caret;
-    const next = applySuggestion(value, pos, s);
+    const next = s.varRange
+      ? { text: value.slice(0, s.varRange.from) + s.value + value.slice(s.varRange.to), caret: s.varRange.from + s.value.length }
+      : applySuggestion(value, pos, s);
     pendingCaret.current = next.caret;
     onChange(next.text);
     setOpen(false);

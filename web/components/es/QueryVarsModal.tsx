@@ -1,6 +1,7 @@
 'use client';
 
-// Khai báo BIẾN TRUY VẤN cho tab Dữ liệu (xem lib/esQueryVars.ts cho cách chạy và thay).
+// Khai báo BIẾN TRUY VẤN cho tab Dữ liệu của ES · MongoDB · PostgreSQL (xem lib/esQueryVars.ts cho cách chạy và thay).
+// Ba tab mở chung hộp thoại này và dùng chung một danh sách biến.
 // Mỗi biến: tên + nguồn (kết nối ES · Mongo · PG) + query + field mặc định. Dùng trong body _search bằng
 // `{{tên}}` / `{{tên.field}}`; query của biến này cũng được dùng biến khác.
 //
@@ -11,7 +12,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { readLocal, writeLocal } from '@/lib/localKeys';
 import {
-  newQueryVar, queryVarProblem, resolveVars, varSuggestAt, DEFAULT_MAX, HARD_MAX,
+  newQueryVar, queryVarProblem, resolveVars, DEFAULT_MAX, HARD_MAX,
   type QueryVar, type QueryVarKind, type Prim,
 } from '@/lib/esQueryVars';
 import { useAsync, useJoinConnections } from '../export/JoinEditor';
@@ -21,11 +22,9 @@ import { listEsIndices, esMapping } from '@/lib/es';
 import { listPgDatabases, listPgTables, listPgColumns, type PgTableInfo, type PgColumnInfo } from '@/lib/pg';
 import { flattenEsMapping, type EsField } from '@/lib/esDsl';
 import QueryEditor from './QueryEditor';
-import FieldSuggest from '../mongo/FieldSuggest';
+import QuerySuggest from '../mongo/QuerySuggest';
 import SqlEditor from '../pg/SqlEditor';
-import JsonSuggest, { type JsonSuggestPick } from '../JsonSuggest';
-import { caretPopupPos } from '@/lib/caretCoords';
-import type { Match } from '@/lib/mongoSuggest';
+import type { JsonSuggestPick } from '../JsonSuggest';
 
 const KIND_LABEL: Record<QueryVarKind, string> = { es: 'Elasticsearch', mongo: 'MongoDB', pg: 'PostgreSQL' };
 
@@ -56,7 +55,7 @@ function fromTable(sql: string, tables: PgTableInfo[]): PgTableInfo | null {
 /**
  * Ô query của biến — cùng trình soạn và gợi ý như tab Dữ liệu của từng nguồn:
  * ES → QueryEditor (DSL + field theo mapping) · Mongo → textarea + FieldSuggest · PG → SqlEditor (bảng + cột).
- * ES và Mongo gợi ý tên biến khi gõ `{{` và hàm xử lý ngay sau `|` (`{{q1.tenant_id | oid}}`); PG ghi ở nhãn.
+ * Cả ba gợi ý tên biến khi gõ `{{` và hàm xử lý ngay sau `|` (`{{q1.tenant_id | oid}}`).
  */
 function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pgCols, otherVars }: {
   v: QueryVar;
@@ -97,7 +96,8 @@ function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pg
     return (
       <SqlEditor value={v.query} onChange={onChange} onRun={onRun} rows={4}
         tables={pgTables.map((t) => ({ schema: t.schema, name: t.name }))}
-        columns={pgCols.map((c) => ({ name: c.name, dataType: c.dataType }))} />
+        columns={pgCols.map((c) => ({ name: c.name, dataType: c.dataType }))}
+        vars={varNames} />
     );
   }
   const pick = (r: JsonSuggestPick) => {
@@ -111,14 +111,6 @@ function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pg
     });
   };
   const track = (e: React.SyntheticEvent<HTMLTextAreaElement>) => setCaret(e.currentTarget.selectionStart);
-  // Đang gõ dở một placeholder → gợi ý tên biến / hàm xử lý thay cho gợi ý field của collection.
-  const vs = focused ? varSuggestAt(v.query, caret, varNames, 'mongo') : null;
-  const varMatches: Match[] = (vs?.items ?? []).map((it) => ({
-    label: it.label, hint: it.hint, insert: it.insert, caretOffset: it.insert.length, selectLen: 0,
-    preview: it.label, from: vs!.from, to: vs!.to,
-  }));
-  // `word` có tiền tố loại gợi ý để Esc chỉ tắt đúng bảng đang mở (ngay sau `|` chữ đang gõ còn rỗng).
-  const varToken = vs ? { word: `${vs.kind}:${vs.word}`, from: vs.from, to: vs.to, quoted: false } : null;
   return (
     <div style={{ position: 'relative' }}>
       <textarea ref={taRef} className="input mono" rows={4} value={v.query} spellCheck={false}
@@ -128,10 +120,7 @@ function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pg
         onFocus={(e) => { setFocused(true); track(e); }}
         onBlur={() => setFocused(false)}
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onRun(); } }} />
-      {vs
-        ? <JsonSuggest matches={varMatches} token={varToken} onPick={pick}
-            pos={varMatches.length && taRef.current ? caretPopupPos(taRef.current, caret, 360) : null} />
-        : focused && <FieldSuggest fields={mongoFields} value={v.query} caret={caret} onPick={pick} textareaRef={taRef} />}
+      {focused && <QuerySuggest fields={mongoFields} vars={varNames} value={v.query} caret={caret} onPick={pick} textareaRef={taRef} />}
     </div>
   );
 }
@@ -142,8 +131,9 @@ function VarGuide({ open, onToggle }: { open: boolean; onToggle: (open: boolean)
     <details className="qv-guide" open={open} onToggle={(e) => onToggle((e.target as HTMLDetailsElement).open)}>
       <summary>📖 Cách dùng biến truy vấn</summary>
       <p>
-        Dùng khi cần lọc index này theo một danh sách lấy từ <b>nơi khác</b> — vd. chỉ lấy log của các tenant đang
-        active, mà danh sách tenant active nằm ở Mongo.
+        Dùng khi cần lọc index / collection / bảng đang xem theo một danh sách lấy từ <b>nơi khác</b> — vd. chỉ lấy
+        log của các tenant đang active, mà danh sách tenant active nằm ở Mongo. Biến dùng chung cho cả ba tab
+        Elasticsearch · MongoDB · PostgreSQL.
       </p>
       <ol className="qv-steps">
         <li>
@@ -151,12 +141,13 @@ function VarGuide({ open, onToggle }: { open: boolean; onToggle: (open: boolean)
           giá trị. Bấm <b>▶ Thử</b> để xem biến lấy được những giá trị nào.
         </li>
         <li>
-          Bấm <b>⤵ Lưu &amp; chèn vào body</b>. Body đang trống thì có sẵn khung <code>terms</code> — chỉ cần sửa tên field
-          của index này. Hoặc tự gõ <code>{'{{'}</code> trong ô body để chọn biến.
+          Bấm <b>⤵ Lưu &amp; chèn</b>. Ô query đang trống thì có sẵn khung lọc theo danh sách (<code>terms</code> /{' '}
+          <code>$in</code> / <code>IN (…)</code>) — chỉ cần sửa tên field. Hoặc tự gõ <code>{'{{'}</code> trong ô query để
+          chọn biến.
         </li>
         <li>
-          Bấm <b>▶ Search</b> như thường. Biến chạy trước, giá trị được thay vào body rồi mới tìm. Dưới ô body có
-          dòng tóm tắt số giá trị và nút <b>Xem body đã thay biến</b>.
+          Bấm <b>▶ Search / Find / Run</b> như thường. Biến chạy trước, giá trị được thay vào rồi mới tìm. Dưới ô
+          query có dòng tóm tắt số giá trị và chỗ xem query đã thay biến.
         </li>
       </ol>
       <div className="qv-example">
@@ -190,7 +181,7 @@ function VarGuide({ open, onToggle }: { open: boolean; onToggle: (open: boolean)
               nối được nhiều hàm. Giá trị sai kiểu thì báo lỗi — viết <code>oid?</code> để bỏ qua giá trị sai.
             </td>
           </tr>
-          <tr><td><code>{'IN ({{q1}})'}</code></td><td>trong SQL của biến PG khác → <code>'t1', 't2'</code></td></tr>
+          <tr><td><code>{'IN ({{q1}})'}</code></td><td>trong SQL (tab PostgreSQL hoặc biến PG khác) → <code>'t1', 't2'</code></td></tr>
           <tr><td><code>{'{{q0.id}}'}</code> trong query của q1</td><td>biến dùng biến: q0 chạy trước rồi mới tới q1</td></tr>
         </tbody>
       </table>
@@ -202,7 +193,7 @@ function VarGuide({ open, onToggle }: { open: boolean; onToggle: (open: boolean)
   );
 }
 
-function VarRow({ v, all, patch, remove, onInsert, insertBlocked }: {
+function VarRow({ v, all, patch, remove, onInsert, insertBlocked, insertInto }: {
   v: QueryVar;
   all: QueryVar[];
   patch: (p: Partial<QueryVar>) => void;
@@ -210,6 +201,7 @@ function VarRow({ v, all, patch, remove, onInsert, insertBlocked }: {
   onInsert: () => void;
   /** Lý do không chèn được (chưa chọn index…); null = chèn được. */
   insertBlocked: string | null;
+  insertInto: string;
 }) {
   const options = useJoinConnections();
   const id = v.connectionId;
@@ -320,8 +312,8 @@ function VarRow({ v, all, patch, remove, onInsert, insertBlocked }: {
           {test && 'busy' in test ? <span className="spinner" aria-hidden /> : '▶'} Thử
         </button>
         <button className="sm" style={{ alignSelf: 'flex-end' }} disabled={!!problem || !!insertBlocked}
-          title={insertBlocked ?? `Lưu danh sách biến rồi chèn ${placeholder} vào ô body của tab đang xem (body trống → dựng sẵn khung terms)`}
-          onClick={onInsert}>⤵ Lưu &amp; chèn vào body</button>
+          title={insertBlocked ?? `Lưu danh sách biến rồi chèn ${placeholder} vào ô ${insertInto} của tab đang xem (ô trống → dựng sẵn khung lọc theo danh sách)`}
+          onClick={onInsert}>⤵ Lưu &amp; chèn vào {insertInto}</button>
         <button className="chip-btn" style={{ alignSelf: 'flex-end' }} title="Copy placeholder để tự dán vào body"
           onClick={() => void navigator.clipboard?.writeText(placeholder)}>⧉ <code>{placeholder}</code></button>
       </div>
@@ -338,12 +330,14 @@ function VarRow({ v, all, patch, remove, onInsert, insertBlocked }: {
   );
 }
 
-export default function QueryVarsModal({ vars, onSave, onInsert, insertBlocked, onClose }: {
+export default function QueryVarsModal({ vars, onSave, onInsert, insertBlocked, insertInto = 'body', onClose }: {
   vars: QueryVar[];
   onSave: (list: QueryVar[]) => void;
   /** Lưu `list` rồi chèn biến `v` vào body của tab đang xem. */
   onInsert: (list: QueryVar[], v: QueryVar) => void;
   insertBlocked: string | null;
+  /** Tên ô nhận biến ở nơi mở hộp thoại — tab ES: "body" (mặc định) · tab MongoDB: "filter" / "pipeline". */
+  insertInto?: string;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<QueryVar[]>(() => (vars.length ? vars : [newQueryVar([])]));
@@ -376,6 +370,7 @@ export default function QueryVarsModal({ vars, onSave, onInsert, insertBlocked, 
               remove={() => setDraft((list) => list.filter((x) => x.id !== v.id))}
               onInsert={() => onInsert(draft, v)}
               insertBlocked={insertBlocked}
+              insertInto={insertInto}
             />
           ))}
         </div>

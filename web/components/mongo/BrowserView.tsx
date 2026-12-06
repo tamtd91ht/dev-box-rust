@@ -51,7 +51,10 @@ import UpdateModal from './UpdateModal';
 import ExportModal from './ExportModal';
 import IndexBuildPanel from './IndexBuildPanel';
 import JsonView, { countHits } from './JsonView';
-import FieldSuggest from './FieldSuggest';
+import QuerySuggest from './QuerySuggest';
+import QueryVarsModal from '../es/QueryVarsModal';
+import { loadQueryVars, saveQueryVars, resolveVars, hasRefs, maskRefs, describeStats, prettyResolved, type QueryVar } from '@/lib/esQueryVars';
+import { usePresetSync } from '@/lib/presetSync';
 import { expandSnippet, FILTER_SNIPPETS, PIPELINE_SNIPPETS, type Snippet } from '@/lib/mongoSnippets';
 import ResultFindBar from './ResultFindBar';
 import ColSplit from '../ColSplit';
@@ -156,11 +159,19 @@ interface MongoTabRuntime {
   busy: boolean;
   /** Tăng sau MỖI lần chạy query — dùng làm key để thẻ kết quả dựng lại từ đầu. */
   runSeq: number;
+  /**
+   * Query có biến `{{…}}` của lần chạy gần nhất: `from` = chữ người dùng gõ, `text` = bản đã thay biến thật sự gửi
+   * đi. Lật trang / Count / Xuất / Update dùng lại `text` khi `from` chưa đổi — các trang phải khớp cùng một bộ giá
+   * trị, và không chạy lại query nguồn cho mỗi lần bấm Next.
+   */
+  resolved: { from: string; text: string; note: string } | null;
+  /** Đang chạy biến nào (hiện cạnh nút chạy). */
+  varNote: string | null;
 }
 
 const EMPTY_RUNTIME: MongoTabRuntime = {
   result: null, aggResult: null, countInfo: null, stats: null,
-  indexes: [], fields: [], error: null, busy: false, runSeq: 0,
+  indexes: [], fields: [], error: null, busy: false, runSeq: 0, resolved: null, varNote: null,
 };
 
 /**
@@ -216,7 +227,20 @@ function BrowserViewInner({
   // ── Kết quả: MỘT bộ cho mỗi tab, giữ trong RAM ─────────────────────────────
   const [runtime, setRuntime] = useState<Record<string, MongoTabRuntime>>({});
   const rt = runtime[activeId] ?? EMPTY_RUNTIME;
-  const { result, aggResult, countInfo, stats, indexes, fields, error, busy, runSeq } = rt;
+  const { result, aggResult, countInfo, stats, indexes, fields, error, busy, runSeq, resolved, varNote } = rt;
+  const runtimeRef = useRef(runtime);
+  runtimeRef.current = runtime;
+
+  // ── Biến truy vấn `{{q1.field | hàm}}` — CÙNG danh sách với tab ES › Dữ liệu (lib/esQueryVars) ──
+  const [vars, setVars] = useState<QueryVar[]>(() => loadQueryVars());
+  const [varsOpen, setVarsOpen] = useState(false);
+  usePresetSync('es.queryvars', useCallback(() => setVars(loadQueryVars()), []));
+  const varsRef = useRef(vars);
+  varsRef.current = vars;
+  const varNames = useMemo(
+    () => vars.map((x) => ({ name: x.name, detail: x.field ? `${x.name}.${x.field}` : x.object || x.kind })),
+    [vars],
+  );
 
   const setRt = useCallback((id: string, p: Partial<MongoTabRuntime>) => {
     setRuntime((cur) => ({ ...cur, [id]: { ...(cur[id] ?? EMPTY_RUNTIME), ...p } }));
@@ -364,20 +388,38 @@ function BrowserViewInner({
     flash('Đã mở phiên vào tab mới — bấm ▶ để chạy.');
   }, [expandDb, flash, tabs]);
 
+  /**
+   * Query thật sự gửi đi: không có `{{…}}` thì nguyên văn; có thì chạy các biến rồi thay (ném lỗi có tên biến).
+   * `reuse` = dùng lại bản đã thay của lần chạy trước nếu chữ chưa đổi (lật trang, Count, làm mới sau khi sửa).
+   */
+  const resolveQuery = useCallback(async (text: string, tabId: string, reuse: boolean): Promise<string> => {
+    if (!hasRefs(text)) return text;
+    const prev = runtimeRef.current[tabId]?.resolved;
+    if (reuse && prev?.from === text) return prev.text;
+    try {
+      const r = await resolveVars(text, varsRef.current, { target: 'mongo', onProgress: (m) => setRt(tabId, { varNote: m }) });
+      setRt(tabId, { resolved: { from: text, text: r.text, note: describeStats(r.stats) } });
+      return r.text;
+    } finally {
+      setRt(tabId, { varNote: null });
+    }
+  }, [setRt]);
+
   // ── Query runners ───────────────────────────────────────────────────────────
   //
   // Mọi runner nhận `tabId` để kết quả rơi đúng tab đã bấm chạy: query nặng ở
   // tab A trong lúc người dùng bấm sang tab B thì kết quả của A phải ở lại A,
   // không được đè lên màn hình B.
-  const runFind = useCallback(async (over?: { skip?: number }, tabId = activeId) => {
+  const runFind = useCallback(async (over?: { skip?: number; reuse?: boolean }, tabId = activeId) => {
     const target = tabsRef.current.find((t) => t.id === tabId)?.state;
     if (!target?.selected) return;
-    const eff = {
-      filter: target.filter, projection: target.projection, sort: target.sort,
-      limit: target.limit, skip: over?.skip ?? target.skip,
-    };
     setRt(tabId, { busy: true, error: null, aggResult: null, countInfo: null });
     try {
+      const eff = {
+        filter: await resolveQuery(target.filter, tabId, !!over?.reuse),
+        projection: target.projection, sort: target.sort,
+        limit: target.limit, skip: over?.skip ?? target.skip,
+      };
       const r = await findMongo(connectionId, target.selected.db, target.selected.coll, eff);
       setRuntime((cur) => {
         const prev = cur[tabId] ?? EMPTY_RUNTIME;
@@ -386,27 +428,27 @@ function BrowserViewInner({
       patchTab(tabId, { skip: r.skip });
       noteSession('find', target.filter, tabId);
     } catch (e) { setRt(tabId, { error: (e as Error).message, busy: false }); }
-  }, [connectionId, activeId, patchTab, setRt, noteSession]);
+  }, [connectionId, activeId, patchTab, setRt, noteSession, resolveQuery]);
 
   const runCount = useCallback(async (tabId = activeId) => {
     const target = tabsRef.current.find((t) => t.id === tabId)?.state;
     if (!target?.selected) return;
     setRt(tabId, { busy: true, error: null });
     try {
-      const r = await countMongo(connectionId, target.selected.db, target.selected.coll, target.filter);
+      const r = await countMongo(connectionId, target.selected.db, target.selected.coll, await resolveQuery(target.filter, tabId, true));
       setRt(tabId, {
         countInfo: `${fmtCount(r.count)} document${r.count === 1 ? '' : 's'}${r.estimated ? ' (ước lượng metadata)' : ''} · ${r.tookMs}ms`,
         busy: false,
       });
     } catch (e) { setRt(tabId, { error: (e as Error).message, busy: false }); }
-  }, [connectionId, activeId, setRt]);
+  }, [connectionId, activeId, setRt, resolveQuery]);
 
   const runAggregate = useCallback(async (tabId = activeId) => {
     const target = tabsRef.current.find((t) => t.id === tabId)?.state;
     if (!target?.selected) return;
     setRt(tabId, { busy: true, error: null, result: null, countInfo: null });
     try {
-      const r = await aggregateMongo(connectionId, target.selected.db, target.selected.coll, target.pipeline);
+      const r = await aggregateMongo(connectionId, target.selected.db, target.selected.coll, await resolveQuery(target.pipeline, tabId, false));
       setRuntime((cur) => {
         const prev = cur[tabId] ?? EMPTY_RUNTIME;
         return { ...cur, [tabId]: { ...prev, aggResult: r, busy: false, runSeq: prev.runSeq + 1 } };
@@ -414,7 +456,7 @@ function BrowserViewInner({
       noteSession('aggregate', target.pipeline, tabId);
     }
     catch (e) { setRt(tabId, { error: (e as Error).message, busy: false }); }
-  }, [connectionId, activeId, setRt, noteSession]);
+  }, [connectionId, activeId, setRt, noteSession, resolveQuery]);
 
   const loadStats = useCallback(async (tabId = activeId) => {
     const sel = tabsRef.current.find((t) => t.id === tabId)?.state.selected;
@@ -465,7 +507,12 @@ function BrowserViewInner({
 
   /** Pretty-print (or collapse) whichever query box is in play. */
   const formatQuery = useCallback((collapse = false) => {
-    const run = collapse ? minifyJsonInput : formatJsonInput;
+    // Placeholder `{{q1.x}}` đứng trần không phải JSON: đổi tạm thành chuỗi, format, rồi trả lại đúng chỗ.
+    const run = (t: string) => {
+      const { masked, restore } = maskRefs(t);
+      const r = (collapse ? minifyJsonInput : formatJsonInput)(masked);
+      return { ...r, text: restore(r.text) };
+    };
     if (queryMode === 'aggregate') {
       const r = run(pipeline);
       setPipeline(r.text);
@@ -600,12 +647,42 @@ function BrowserViewInner({
     // giờ được chạy tự động (nó có thể rất nặng — xem nút ▶ Aggregate), và chạy
     // một `find` thay thế thì vừa tốn request vừa hiện kết quả không khớp với
     // pipeline đang nằm trên màn hình.
-    if (queryMode !== 'aggregate') void runFind({ skip }, activeId);
+    // Filter có biến `{{…}}` cũng KHÔNG tự chạy: nó kéo theo query sang kết nối khác mà người dùng chưa bấm gì.
+    if (queryMode !== 'aggregate' && !hasRefs(filter)) void runFind({ skip }, activeId);
     void loadStats(activeId);
     void loadIndexes(activeId);
     void loadFields(activeId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId, selected?.db, selected?.coll, connectionId]);
+
+  /** Chèn biến vào ô đang dùng (Filter / Pipeline): ô trống → dựng sẵn khung `$in`, có chữ → chèn tại con trỏ. */
+  const insertVar = useCallback((v: QueryVar) => {
+    const box = queryMode === 'aggregate' ? 'pipeline' : 'filter';
+    const ref = box === 'filter' ? filterRef : pipelineRef;
+    const current = box === 'filter' ? filter : pipeline;
+    const ph = `{{${v.name}}}`;
+    const field = v.field.replace(/\.keyword$/i, '') || 'field';
+    const blank = current.trim() === '';
+    const text = !blank ? ph : box === 'filter' ? `{"${field}": {"$in": ${ph}}}` : `[{"$match": {"${field}": {"$in": ${ph}}}}]`;
+    const from = blank ? 0 : (ref.current?.selectionStart ?? current.length);
+    const to = blank ? current.length : (ref.current?.selectionEnd ?? from);
+    (box === 'filter' ? setFilter : setPipeline)(current.slice(0, from) + text + current.slice(to));
+    setJsonError(null);
+    // Ô trống: bôi đen tên field để gõ là thay — field của biến hay trùng tên nhưng không chắc.
+    const at = blank ? text.indexOf(field) : from + text.length;
+    setCaret(at);
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(at, at + (blank ? field.length : 0));
+    });
+  }, [queryMode, filter, pipeline, setFilter, setPipeline]);
+
+  /**
+   * Filter cho Xuất Excel / Update: có biến thì phải là bản ĐÃ THAY của đúng chữ đang nằm trong ô (hai hộp thoại
+   * đó gửi filter thẳng lên server, không biết gì về biến). Sửa filter sau lần Find cuối → null: phải Find lại.
+   */
+  const sentFilter = !hasRefs(filter) ? filter : resolved?.from === filter ? resolved.text : null;
+  const needFind = () => flash('Filter có biến {{…}} và đã đổi từ lần chạy trước — bấm ▶ Find lại rồi thử lại.');
 
   /** Quên MỌI tab của connection này + dọn màn hình về trạng thái vừa mở. */
   const resetTabs = tabs.reset;
@@ -742,6 +819,10 @@ function BrowserViewInner({
             onClose={tabs.close}
             onRename={tabs.rename}
           />
+          <button className="chip-btn" onClick={() => setVarsOpen(true)}
+            title={'Biến truy vấn: lấy giá trị từ query ở bảng / kết nối khác (Mongo · ES · PG) rồi dùng trong Filter / Pipeline, vd. {"_id": {"$in": {{q1.tenant_id | oid}}}}'}>
+            𝑥 Biến{vars.length ? ` (${vars.length})` : ''}
+          </button>
           {selected && (
             <div className="qtabs-line-end">
               <strong className="mongo-ns" title={`${selected.db}.${selected.coll}`}>{selected.db}.{selected.coll}</strong>
@@ -775,7 +856,7 @@ function BrowserViewInner({
                     <>
                       <label className="mongo-field grow">
                         <span className="mongo-field-head">
-                          <span>Filter (JSON/EJSON — hỗ trợ {'{"$oid"}, {"$date"}'})</span>
+                          <span>Filter (JSON/EJSON — hỗ trợ {'{"$oid"}, {"$date"}'}; biến: <code>{'{{q1.field | oid}}'}</code>)</span>
                           <span className="mongo-field-tools">
                             <button className="chip-btn" title="Format JSON (Ctrl+Shift+F)" onClick={(e) => { e.preventDefault(); formatQuery(); }}>⤸ Format</button>
                             <button className="chip-btn" title="Gộp về một dòng" onClick={(e) => { e.preventDefault(); formatQuery(true); }}>⤹ Minify</button>
@@ -809,8 +890,9 @@ function BrowserViewInner({
                           placeholder='{"tenantId": "t_123", "status": "ACTIVE"}'
                         />
                         {focusBox === 'filter' && (
-                          <FieldSuggest
+                          <QuerySuggest
                             fields={fields}
+                            vars={varNames}
                             value={filter}
                             caret={caret}
                             onPick={(r) => applyPick('filter', r)}
@@ -845,7 +927,7 @@ function BrowserViewInner({
                           title={result && result.docs.length > 0
                             ? 'Xuất toàn bộ kết quả khớp filter hiện tại ra .xlsx'
                             : 'Chạy Find có kết quả trước đã'}
-                          onClick={() => setExportOpen(true)}
+                          onClick={() => (sentFilter === null ? needFind() : setExportOpen(true))}
                         >⬇ Xuất Excel</button>
                         <button
                           className="ghost sm"
@@ -855,16 +937,27 @@ function BrowserViewInner({
                             : !allowWrite
                               ? 'MONGO_ALLOW_WRITE chưa bật — write đang khoá toàn tool'
                               : 'Connection này đang read-only'}
-                          onClick={() => setUpdateOpen(true)}
+                          onClick={() => (sentFilter === null ? needFind() : setUpdateOpen(true))}
                         >✎ Update…{!writeArmed && ' 🔒'}</button>
                         {countInfo && <span className="badge">{countInfo}</span>}
                       </div>
+                      {(varNote || (resolved && resolved.from === filter)) && (
+                        <div className="status-line" style={{ gap: 8, flexWrap: 'wrap' }}>
+                          {varNote && <span className="badge"><span className="spinner" aria-hidden /> {varNote}</span>}
+                          {!varNote && resolved && resolved.from === filter && (
+                            <details style={{ minWidth: 0, flex: 1 }}>
+                              <summary className="xhint" style={{ cursor: 'pointer' }}>𝑥 {resolved.note} — xem query đã thay biến</summary>
+                              <pre className="code" style={{ whiteSpace: 'pre-wrap', maxHeight: 220, overflow: 'auto' }}>{prettyResolved(resolved.text)}</pre>
+                            </details>
+                          )}
+                        </div>
+                      )}
                     </>
                   ) : (
                     <>
                       <label className="mongo-field grow">
                         <span className="mongo-field-head">
-                          <span>Pipeline (JSON array — $out/$merge bị chặn, tự thêm $limit 500)</span>
+                          <span>Pipeline (JSON array — $out/$merge bị chặn, tự thêm $limit 500; biến: <code>{'{{q1.field | oid}}'}</code>)</span>
                           <span className="mongo-field-tools">
                             <button className="chip-btn" title="Format JSON (Ctrl+Shift+F)" onClick={(e) => { e.preventDefault(); formatQuery(); }}>⤸ Format</button>
                             <button className="chip-btn" title="Gộp về một dòng" onClick={(e) => { e.preventDefault(); formatQuery(true); }}>⤹ Minify</button>
@@ -892,8 +985,9 @@ function BrowserViewInner({
                           placeholder='[{"$match": {"tenantId": "t_123"}}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]'
                         />
                         {focusBox === 'pipeline' && (
-                          <FieldSuggest
+                          <QuerySuggest
                             fields={fields}
+                            vars={varNames}
                             value={pipeline}
                             caret={caret}
                             onPick={(r) => applyPick('pipeline', r)}
@@ -907,6 +1001,17 @@ function BrowserViewInner({
                           {busy ? <span className="spinner" aria-hidden /> : '▶'} Aggregate
                         </button>
                       </div>
+                      {(varNote || (resolved && resolved.from === pipeline)) && (
+                        <div className="status-line" style={{ gap: 8, flexWrap: 'wrap' }}>
+                          {varNote && <span className="badge"><span className="spinner" aria-hidden /> {varNote}</span>}
+                          {!varNote && resolved && resolved.from === pipeline && (
+                            <details style={{ minWidth: 0, flex: 1 }}>
+                              <summary className="xhint" style={{ cursor: 'pointer' }}>𝑥 {resolved.note} — xem query đã thay biến</summary>
+                              <pre className="code" style={{ whiteSpace: 'pre-wrap', maxHeight: 220, overflow: 'auto' }}>{prettyResolved(resolved.text)}</pre>
+                            </details>
+                          )}
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -938,12 +1043,12 @@ function BrowserViewInner({
                             <button
                               className="chip-btn"
                               disabled={busy || (result.skip ?? 0) === 0}
-                              onClick={() => void runFind({ skip: Math.max(0, (result.skip ?? 0) - limit) })}
+                              onClick={() => void runFind({ skip: Math.max(0, (result.skip ?? 0) - limit), reuse: true })}
                             >← Prev</button>
                             <button
                               className="chip-btn"
                               disabled={busy || !result.hasMore}
-                              onClick={() => void runFind({ skip: (result.skip ?? 0) + limit })}
+                              onClick={() => void runFind({ skip: (result.skip ?? 0) + limit, reuse: true })}
                             >Next →</button>
                           </>
                         )}
@@ -982,7 +1087,7 @@ function BrowserViewInner({
                              phải document thật ($group/$project đổi hình dạng). */
                           edit={writeArmed && queryMode === 'find' ? {
                             connectionId, db: selected.db, coll: selected.coll,
-                            onSaved: (msg) => { flash(msg); void runFind({ skip: result?.skip ?? 0 }); },
+                            onSaved: (msg) => { flash(msg); void runFind({ skip: result?.skip ?? 0, reuse: true }); },
                           } : null}
                         />
                       ))}
@@ -1056,12 +1161,12 @@ function BrowserViewInner({
         )}
       </div>
 
-      {exportOpen && selected && result && (
+      {exportOpen && selected && result && sentFilter !== null && (
         <ExportModal
           connectionId={connectionId}
           db={selected.db}
           coll={selected.coll}
-          filter={filter}
+          filter={sentFilter}
           // Sort người dùng đang gõ ở ô Sort — file xuất theo đúng thứ tự đó.
           sort={sort}
           sortSummary={sort.trim()}
@@ -1079,18 +1184,29 @@ function BrowserViewInner({
         />
       )}
 
-      {updateOpen && selected && (
+      {updateOpen && selected && sentFilter !== null && (
         <UpdateModal
           connectionId={connectionId}
           db={selected.db}
           coll={selected.coll}
-          initialFilter={filter}
+          initialFilter={sentFilter}
           onClose={() => setUpdateOpen(false)}
           onDone={(r) => {
             setUpdateOpen(false);
             flash(`Update xong — matched ${r.matched}, modified ${r.modified}`);
-            void runFind({ skip: result?.skip ?? 0 }); // refresh the visible page
+            void runFind({ skip: result?.skip ?? 0, reuse: true }); // refresh the visible page
           }}
+        />
+      )}
+      {varsOpen && (
+        <QueryVarsModal
+          vars={vars}
+          onClose={() => setVarsOpen(false)}
+          onSave={(list) => { saveQueryVars(list); setVars(list); setVarsOpen(false); }}
+          insertInto={queryMode === 'aggregate' ? 'pipeline' : 'filter'}
+          insertBlocked={!selected ? 'Tab đang xem chưa chọn collection — chọn collection trước rồi mới chèn được'
+            : collTab !== 'docs' ? 'Chuyển sang mục Documents rồi mới chèn được' : null}
+          onInsert={(list, v) => { saveQueryVars(list); setVars(list); setVarsOpen(false); insertVar(v); }}
         />
       )}
       <Splitter {...tree.grip} />

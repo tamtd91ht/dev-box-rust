@@ -36,6 +36,9 @@ import {
 import UpdateModal from './UpdateModal';
 import DeleteModal from './DeleteModal';
 import SqlEditor from './SqlEditor';
+import QueryVarsModal from '../es/QueryVarsModal';
+import { loadQueryVars, saveQueryVars, resolveVars, hasRefs, describeStats, type QueryVar } from '@/lib/esQueryVars';
+import { usePresetSync } from '@/lib/presetSync';
 import ColSplit from '../ColSplit';
 import { useSplit } from '@/lib/useSplit';
 import Splitter from '../Splitter';
@@ -80,9 +83,13 @@ interface PgTabRuntime {
   indexes: PgIndexInfo[];
   error: string | null;
   busy: boolean;
+  /** Câu SQL có biến `{{…}}` của lần chạy gần nhất: `from` = chữ người dùng gõ, `text` = bản đã thay biến gửi đi. */
+  resolved: { from: string; text: string; note: string } | null;
+  /** Đang chạy biến nào (hiện dưới nút Run). */
+  varNote: string | null;
 }
 
-const EMPTY_RUNTIME: PgTabRuntime = { result: null, columns: [], indexes: [], error: null, busy: false };
+const EMPTY_RUNTIME: PgTabRuntime = { result: null, columns: [], indexes: [], error: null, busy: false, resolved: null, varNote: null };
 
 const TABS: TableTab[] = ['rows', 'columns', 'indexes'];
 
@@ -150,7 +157,16 @@ function BrowserViewInner({
   // ── Kết quả: MỘT bộ cho mỗi tab, giữ trong RAM ─────────────────────────────
   const [runtime, setRuntime] = useState<Record<string, PgTabRuntime>>({});
   const rt = runtime[activeId] ?? EMPTY_RUNTIME;
-  const { result, columns, indexes, error, busy } = rt;
+  const { result, columns, indexes, error, busy, resolved, varNote } = rt;
+
+  // ── Biến truy vấn `{{q1.field | hàm}}` — CÙNG danh sách với tab ES / MongoDB (lib/esQueryVars) ──
+  const [vars, setVars] = useState<QueryVar[]>(() => loadQueryVars());
+  const [varsOpen, setVarsOpen] = useState(false);
+  usePresetSync('es.queryvars', useCallback(() => setVars(loadQueryVars()), []));
+  const varNames = useMemo(
+    () => vars.map((x) => ({ name: x.name, detail: x.field ? `${x.name}.${x.field}` : x.object || x.kind })),
+    [vars],
+  );
 
   const setRt = useCallback((id: string, p: Partial<PgTabRuntime>) => {
     setRuntime((cur) => ({ ...cur, [id]: { ...(cur[id] ?? EMPTY_RUNTIME), ...p } }));
@@ -232,7 +248,15 @@ function BrowserViewInner({
     if (!eff.trim()) return;
     setRt(tabId, { busy: true, error: null });
     try {
-      const r = await queryPg(connectionId, target.selected.db, eff);
+      // Có `{{…}}` thì chạy các biến rồi thay vào trước khi gửi: trần → 'a', 'b' (dùng trong IN (…)), trong nháy
+      // đơn → giá trị đầu tiên. Lỗi của biến có tiền tố tên biến.
+      let sent = eff;
+      if (hasRefs(eff)) {
+        const rv = await resolveVars(eff, vars, { quote: "'", target: 'pg', onProgress: (m) => setRt(tabId, { varNote: m }) });
+        sent = rv.text;
+        setRt(tabId, { resolved: { from: eff, text: rv.text, note: describeStats(rv.stats) }, varNote: null });
+      }
+      const r = await queryPg(connectionId, target.selected.db, sent);
       setRt(tabId, { result: r, busy: false });
     }
     catch (e) {
@@ -243,9 +267,9 @@ function BrowserViewInner({
           ? '\n\nÔ này luôn chạy READ ONLY. Xoá dòng của bảng đang mở → nút “🗑 Delete…” bên cạnh; câu lệnh ghi khác → mục “⚡ Thực thi SQL” (chạy thử rồi commit).'
           : '\n\nÔ này luôn chạy READ ONLY. Muốn ghi: bật PG_ALLOW_WRITE + bỏ read-only ở connection, rồi dùng mục “⚡ Thực thi SQL”.';
       }
-      setRt(tabId, { error: msg, busy: false });
+      setRt(tabId, { error: msg, busy: false, varNote: null });
     }
-  }, [connectionId, activeId, tabs.tabs, setRt, allowWrite, readOnly]);
+  }, [connectionId, activeId, tabs.tabs, setRt, allowWrite, readOnly, vars]);
 
   const loadColumns = useCallback(async (tabId = activeId) => {
     const sel = tabs.tabs.find((t) => t.id === tabId)?.state.selected;
@@ -315,7 +339,8 @@ function BrowserViewInner({
     const key = `${connectionId}/${selected.db}/${selected.schema}/${selected.table}`;
     if (autoRan.current[activeId] === key) return;
     autoRan.current[activeId] = key;
-    void runQuery(sql.trim() ? sql : `SELECT * FROM "${selected.schema}"."${selected.table}" LIMIT 50`, activeId);
+    // Câu SQL có biến `{{…}}` thì KHÔNG tự chạy: nó kéo theo query sang kết nối khác mà người dùng chưa bấm gì.
+    if (!hasRefs(sql)) void runQuery(sql.trim() ? sql : `SELECT * FROM "${selected.schema}"."${selected.table}" LIMIT 50`, activeId);
     void loadColumns(activeId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId, selected?.db, selected?.schema, selected?.table, connectionId]);
@@ -456,6 +481,10 @@ function BrowserViewInner({
             onClose={tabs.close}
             onRename={tabs.rename}
           />
+          <button className="chip-btn" onClick={() => setVarsOpen(true)}
+            title={"Biến truy vấn: lấy giá trị từ query ở bảng / kết nối khác (PG · Mongo · ES) rồi dùng trong SQL, vd. WHERE tenant_id IN ({{q1.tenant_id}})"}>
+            𝑥 Biến{vars.length ? ` (${vars.length})` : ''}
+          </button>
           {selected && (
             <div className="qtabs-line-end">
               <strong className="pg-ns" title={`${selected.db} › ${selected.schema}.${selected.table}`}>{selected.db} › {selected.schema}.{selected.table}</strong>
@@ -485,7 +514,7 @@ function BrowserViewInner({
                       vào một dòng gợi ý sẽ bị lái thành "focus lại textarea" và
                       gợi ý không bao giờ nhận được bằng chuột. */}
                   <div className="pg-field grow">
-                    <span>SQL (chạy trong transaction READ ONLY · timeout 15s · trần 500 dòng — Ctrl+Enter để chạy · Ctrl+Space gợi ý)</span>
+                    <span>SQL (chạy trong transaction READ ONLY · timeout 15s · trần 500 dòng — Ctrl+Enter để chạy · Ctrl+Space gợi ý · biến: <code>{'IN ({{q1.field}})'}</code>)</span>
                     {/* Gợi ý lấy CỘT của bảng đang chọn + BẢNG của database đang
                         mở — đều là dữ liệu đã nạp sẵn cho cây bên trái và tab
                         Columns, nên không tốn thêm một request nào. */}
@@ -499,6 +528,7 @@ function BrowserViewInner({
                       onRun={() => void runQuery()}
                       columns={suggestColumns}
                       tables={tables}
+                      vars={varNames}
                     />
                   </div>
                   <div className="status-line cs-split-pin" style={{ gap: 8 }}>
@@ -527,6 +557,17 @@ function BrowserViewInner({
                       onClick={() => setDeleteOpen(true)}
                     >🗑 Delete…{!writeArmed && ' 🔒'}</button>
                   </div>
+                  {(varNote || (resolved && resolved.from === sql)) && (
+                    <div className="status-line" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      {varNote && <span className="badge"><span className="spinner" aria-hidden /> {varNote}</span>}
+                      {!varNote && resolved && resolved.from === sql && (
+                        <details style={{ minWidth: 0, flex: 1 }}>
+                          <summary className="xhint" style={{ cursor: 'pointer' }}>𝑥 {resolved.note} — xem SQL đã thay biến</summary>
+                          <pre className="code" style={{ whiteSpace: 'pre-wrap', maxHeight: 220, overflow: 'auto' }}>{resolved.text}</pre>
+                        </details>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="pg-resultpane">
@@ -672,6 +713,28 @@ function BrowserViewInner({
             setDeleteOpen(false);
             flash(`DELETE xong — ${deleted} dòng`);
             void runQuery();
+          }}
+        />
+      )}
+      {varsOpen && (
+        <QueryVarsModal
+          vars={vars}
+          onClose={() => setVarsOpen(false)}
+          onSave={(list) => { saveQueryVars(list); setVars(list); setVarsOpen(false); }}
+          insertInto="SQL"
+          insertBlocked={!selected ? 'Tab đang xem chưa chọn bảng — chọn bảng trước rồi mới chèn được'
+            : tab !== 'rows' ? 'Chuyển sang mục Rows rồi mới chèn được' : null}
+          onInsert={(list, v) => {
+            saveQueryVars(list); setVars(list); setVarsOpen(false);
+            if (!selected) return;
+            // Ô trống → dựng sẵn câu lọc theo danh sách; đã có chữ → nối placeholder vào cuối để tự đặt chỗ.
+            const ph = `{{${v.name}}}`;
+            const col = v.field.replace(/\.keyword$/i, '') || 'cot';
+            patch({
+              sql: sql.trim()
+                ? `${sql.replace(/\s+$/, '')} ${ph}`
+                : `SELECT * FROM "${selected.schema}"."${selected.table}" WHERE "${col}" IN (${ph}) LIMIT 50`,
+            });
           }}
         />
       )}

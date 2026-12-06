@@ -8,7 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **Biến truy vấn (ES › Dữ liệu › 𝑥 Biến) — hàm xử lý từng giá trị: `{{q1.tenant_id | oid}}`.** Trước đây giá trị
+- **Biến truy vấn dùng được ở cả ba tab: MongoDB, PostgreSQL, Elasticsearch.** Trước đây nút **𝑥 Biến** và
+  placeholder `{{q1.field}}` chỉ có ở tab ES › Dữ liệu (Mongo / PG chỉ làm *nguồn* của biến). Giờ tab MongoDB ›
+  Dữ liệu (ô Filter và Pipeline) và tab PostgreSQL › Dữ liệu (ô SQL) cũng có nút 𝑥 Biến trên hàng tab query và
+  thay `{{…}}` trước khi gửi: `{"_id": {"$in": {{q1.tenant_id | oid}}}}`, `WHERE tenant_id IN ({{q1.tenant_id}})`.
+  Cả ba tab dùng **chung một danh sách biến** (preset `es.queryvars`, không đổi định dạng). Dưới nút chạy có dòng
+  tóm tắt số giá trị + mở ra xem query đã thay biến. Gõ `{{` gợi ý tên biến, gõ `|` gợi ý hàm xử lý — ở ô Filter /
+  Pipeline của Mongo, ô SQL của PG và ô SQL của biến PG trong hộp Biến. "⤵ Lưu & chèn" đưa biến vào ô của tab đang
+  xem (ô trống → dựng sẵn khung `$in` / `WHERE … IN`). Mongo: lật trang, Count, Xuất Excel, Update dùng lại đúng bộ
+  giá trị của lần Find cuối (không chạy lại query nguồn mỗi lần Next); sửa filter có biến mà chưa Find lại thì Xuất
+  / Update báo "bấm Find lại" thay vì gửi placeholder lên server; Format / Minify chịu được placeholder đứng trần.
+  Tab khôi phục có biến trong query **không tự chạy** khi mở app (nó kéo theo query sang kết nối khác). **Đã
+  kiểm:** type-check, `check:es-vars`, `check:sql`, `check:mongo-query`, build production. **Chưa kiểm:** chưa bấm
+  thử trong app thật ở cả hai tab mới; mục "⚡ Thực thi SQL" / "Thực thi" (lệnh ghi) và "Tìm nhanh" chưa dùng biến.
+- **Biến truy vấn (𝑥 Biến) — hàm xử lý từng giá trị: `{{q1.tenant_id | oid}}`.** Trước đây giá trị
   lấy từ query nguồn luôn được thay vào nguyên dạng (chuỗi / số), nên biến Mongo kiểu
   `{"_id": {"$in": {{q1.tenant_id}}}}` trên bảng `tenants` so chuỗi với ObjectId và không ra dòng nào. Giờ sau tên
   biến được ghi thêm `| hàm`, **không bắt buộc** — không ghi thì lấy nguyên giá trị trả về như cũ, placeholder và
@@ -19,7 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Gõ `|` trong placeholder là hiện bảng chọn hàm (gõ tiếp để lọc) ở ô body ES và ô filter của biến Mongo; ô
   filter Mongo giờ cũng gợi ý tên biến khi gõ `{{`. **Đã kiểm:** `npm run check:es-vars` (15 ca, fetch giả lập),
   type-check. **Chưa kiểm:** chưa bấm thử trong app thật — bảng gợi ý sau `|` (Monaco và textarea) và một lượt
-  chạy `| oid` trên Mongo thật; ô SQL của biến PG chưa có gợi ý hàm (tự gõ vẫn chạy).
+  chạy `| oid` trên Mongo thật.
 
 ### Changed
 
