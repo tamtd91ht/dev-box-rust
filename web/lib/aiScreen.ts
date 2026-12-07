@@ -15,8 +15,11 @@
 //                   Gửi, Chạy…
 //   · open_link   — mở một LINK (thẻ <a> trong app / trang web nhúng, URL trong chữ,
 //                   link ẩn trong ô Google Sheets / Docs) sang một tab Browser MỚI ở
-//                   NỀN rồi đọc luôn trang đó. Link chưa từng thấy trên màn hình thì
-//                   phải được người dùng cho phép. Chỉ http(s), tối đa vài tab sống.
+//                   NỀN rồi đọc luôn trang đó. Cũng mở được một ĐỊA CHỈ người hỏi nêu
+//                   ("mở vnexpress.net") qua trường `url` — địa chỉ không có trên màn
+//                   hình là đi ra internet theo ý model nên PHẢI được người dùng bấm
+//                   Cho phép (một lần cho mỗi tên miền trong một câu hỏi). Chỉ http(s),
+//                   tối đa vài tab sống.
 //   · open_chat   — mở một hội thoại (nhóm / cá nhân) theo TÊN trong Zalo của tab
 //                   Workspace, ở NỀN (người dùng ở menu khác hay đang xem hội
 //                   thoại khác đều được), rồi đọc như read_screen. Xong câu hỏi tự
@@ -478,6 +481,8 @@ const googleLinkCache = new Map<string, Promise<{ items: LinkItem[]; note: strin
 /** Tab Browser trợ lý đã mở trong câu hỏi này (id tab → nhãn + webview), cũ trước. */
 const openedTabs = new Map<string, { label: string; wv: WebviewEl | null }>();
 let openCount = 0;
+/** Tên miền người dùng đã bấm Cho phép mở trong câu hỏi này (địa chỉ model tự gõ, không có trên màn hình). */
+const approvedHosts = new Set<string>();
 
 const MAX_LINKS_SHOWN = 300;
 const MAX_LINK_CHARS = 24_000;
@@ -500,6 +505,7 @@ function resetLinks(): void {
   googleLinkCache.clear();
   openedTabs.clear();
   openCount = 0;
+  approvedHosts.clear();
 }
 
 const hostOf = (u: string) => { try { return new URL(u).hostname; } catch { return u.slice(0, 40); } };
@@ -1833,15 +1839,23 @@ async function runActionInner(a: AiAction, host: ActionHost): Promise<string> {
         url = it.url;
         partition = it.partition;
       } else {
-        url = a.url ?? '';
+        // Người hỏi hay nói trống "mở vnexpress.net" → model gửi địa chỉ không có giao thức: mặc định https.
+        url = (a.url ?? '').trim();
+        if (url && !/^[a-z][a-z0-9+.-]*:/i.test(url) && /^[\w-]+(\.[\w-]+)+([/:?#]|$)/.test(url)) url = `https://${url}`;
         let u: URL;
-        try { u = new URL(url); } catch { return `"${url}" không phải URL hợp lệ.`; }
+        try { u = new URL(url); } catch { return `"${url}" không phải URL hợp lệ — cần dạng https://ten-mien/duong-dan.`; }
         if (u.protocol !== 'https:' && u.protocol !== 'http:') return 'Chỉ mở được link http(s).';
-        const n = linkNo.get(url) ?? linkNo.get(u.href);
+        url = u.href;
+        const n = linkNo.get(a.url ?? '') ?? linkNo.get(url);
         if (n) partition = links[n - 1].partition;
-        // Link KHÔNG có trên màn hình (model tự nghĩ ra / lấy từ nơi lạ) → người dùng phải cho phép.
-        else if (!(await host.confirmClick(`Mở link ${url}`))) {
-          return `${DENIED} mở link ${url}. Chỉ mở link có trong danh sách Link của màn hình, hoặc hỏi người dùng.`;
+        // Địa chỉ KHÔNG có trên màn hình (người hỏi nêu tên trang, hoặc model tự nghĩ ra / lấy từ nơi lạ) = đi ra
+        // internet theo ý model → PHẢI được người dùng bấm Cho phép. Đã cho phép một trang thì các địa chỉ khác
+        // của CÙNG tên miền trong câu hỏi này không hỏi lại (đọc tiếp bài trong trang đó); tên miền khác hỏi lại.
+        else if (!approvedHosts.has(u.hostname)) {
+          if (!(await host.confirmClick(`Mở link ${url}`))) {
+            return `${DENIED} mở ${url}. Đừng thử mở lại địa chỉ này hay địa chỉ khác thay thế; trả lời với những gì đã có và nói rõ người dùng đã từ chối.`;
+          }
+          approvedHosts.add(u.hostname);
         }
       }
       return await openLink(url, partition, host.screenName());

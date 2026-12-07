@@ -37,6 +37,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `.key`); agg `terms` bị cắt bucket (không ghi `size` thì ES chỉ trả 10) → báo lỗi thay vì lấy thiếu. Khung
   "Cách dùng" của hộp 𝑥 Biến có thêm bảng "Lỗi hay gặp" và một ví dụ trọn vẹn ES aggs → Mongo `$in` + `oid`.
 
+- **Trợ lý AI — mở được trang web người hỏi nêu ("mở vnexpress.net xem và tổng hợp"), có xin phép.** Trước đây
+  trợ lý trả lời "không gõ được URL": phần mở địa chỉ tự do (`open_link` với `url`) đã có trong app nhưng hướng
+  dẫn cho model chỉ nói tới link có sẵn trên màn hình (số L), nên model không biết dùng. Giờ hướng dẫn nêu rõ:
+  người hỏi nêu một trang / địa chỉ thì mở thẳng bằng `url` (tên miền trần tự thêm `https://`), ở tab Browser mới
+  chạy nền, rồi đọc và mở tiếp bài bên trong bằng số L. **Đi ra internet luôn phải được bấm Cho phép**: thẻ xin
+  phép ghi rõ "mở trang internet" kèm địa chỉ đầy đủ; cho phép một lần áp cho các trang cùng tên miền trong câu
+  hỏi đó, tên miền khác hỏi lại; từ chối thì trợ lý dừng, không thử địa chỉ khác. Model chỉ được dùng `url` cho
+  địa chỉ do chính người hỏi nêu, không đưa dữ liệu đọc được vào đường dẫn. Link có sẵn trên màn hình (số L) vẫn
+  mở không hỏi như trước. **Đã kiểm:** type-check. **Chưa kiểm:** chưa chạy một lượt thật với trợ lý trong app
+  (model có chọn đúng `open_link` + `url` không, thẻ xin phép, đọc trang sau khi mở).
 - **Xuất Excel — lấy thêm cột từ biến truy vấn, và chọn nơi lưu file.**
   *Lấy cột từ biến:* phần "Nối cột từ bảng khác" của hộp xuất (Mongo · ES · PG) có thêm nguồn là **kết quả của một
   biến** (𝑥 Biến). Ca điển hình: đang xuất `tenants` lọc theo `{"_id": {"$in": {{q1.tenant_id | oid}}}}` và muốn

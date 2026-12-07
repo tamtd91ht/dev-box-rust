@@ -860,7 +860,11 @@ export default function AiChat({ screen, tabs }: { screen: string; tabs: AiTab[]
             {confirm && (
               <div className="aic-confirm" role="alertdialog" aria-label="Trợ lý xin phép bấm một nút">
                 {confirm.label.startsWith('Mở link ')
-                  ? <p>Trợ lý muốn mở <b>{confirm.label.slice(8)}</b> (link không có trên màn hình) trong một tab Browser ở nền.</p>
+                  ? <p>
+                      🌐 Trợ lý muốn <b>mở trang internet</b> <b>{confirm.label.slice(8)}</b> trong một tab Browser ở nền
+                      (địa chỉ này không có trên màn hình). Cho phép thì các trang khác của cùng tên miền trong câu hỏi
+                      này cũng được mở mà không hỏi lại.
+                    </p>
                   : <p>Trợ lý muốn bấm <b>“{confirm.label}”</b> trên màn hình <b>{screen}</b>.</p>}
                 <div className="aic-confirm-btns">
                   <button className="ghost sm" onClick={() => confirm.resolve(false)}>Từ chối</button>
