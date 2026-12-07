@@ -720,7 +720,7 @@ function BrowserViewInner({
         <QueryVarsModal
           vars={vars}
           onClose={() => setVarsOpen(false)}
-          onSave={(list) => { saveQueryVars(list); setVars(list); setVarsOpen(false); }}
+          onSave={(list) => { saveQueryVars(list); setVars(list); }}
           insertInto="SQL"
           insertBlocked={!selected ? 'Tab đang xem chưa chọn bảng — chọn bảng trước rồi mới chèn được'
             : tab !== 'rows' ? 'Chuyển sang mục Rows rồi mới chèn được' : null}

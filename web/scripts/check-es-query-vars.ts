@@ -3,7 +3,7 @@
 // Chạy: npm run check:es-vars — fetch được giả lập, không gọi server hay cluster nào.
 
 import assert from 'node:assert/strict';
-import { describeStats, fetchVarRows, findRefs, maskRefs, parsePipes, pipeFnsFor, prettyResolved, resolveVars, varSuggestAt, varUsages, type QueryVar } from '../lib/esQueryVars';
+import { aggPathOptions, collectAggValues, refMistake, varUsers, describeStats, fetchVarRows, findRefs, maskRefs, parsePipes, pipeFnsFor, prettyResolved, resolveVars, varSuggestAt, varUsages, type QueryVar } from '../lib/esQueryVars';
 import { enrichRows, joinProblem, newVarJoin } from '../lib/exportJoin';
 
 let n = 0;
@@ -29,6 +29,21 @@ const DATA: Record<string, Record<string, unknown>[]> = {
     { _id: 3, tenant_id: '64b000000000000000000002', apiKey: 'k-b1', name: 'B', is_deleted: true },
   ],
 };
+/** Kết quả `aggregations` giả theo connectionId (action search). */
+const AGGS: Record<string, unknown> = {
+  esAggs: {
+    by_tenant: {
+      buckets: [
+        { key: 't1', doc_count: 5, by_user: { buckets: [{ key: 'u1', doc_count: 3 }, { key: 'u2', doc_count: 2 }] } },
+        { key: 't2', doc_count: 1, by_user: { buckets: [{ key: 'u1', doc_count: 1 }] } },
+      ],
+    },
+    total: { value: 42 },
+    empty_avg: { value: null },
+    c: { after_key: { tenant: 't2' }, buckets: [{ key: { tenant: 't1', day: 1 }, doc_count: 1 }, { key: { tenant: 't2', day: 2 }, doc_count: 1 }] },
+    by_kind: { buckets: { err: { doc_count: 3 }, ok: { doc_count: 9 } } },
+  },
+};
 const calls: { url: string; body: Record<string, unknown> }[] = [];
 const wire = (rows: Record<string, unknown>[]) => rows.map((r) => ({ json: JSON.stringify(r), truncated: false }));
 
@@ -37,7 +52,10 @@ globalThis.fetch = (async (url: string, init?: { body?: string }) => {
   calls.push({ url, body });
   const rows = DATA[String(body.connectionId)] ?? [];
   let result: unknown;
-  if (url === '/api/es') result = body.mode === 'start' ? { docs: wire(rows), tookMs: 1, scrollId: 's1' } : body.mode === 'next' ? { docs: [], tookMs: 1, scrollId: null } : { ok: true };
+  if (url === '/api/es' && body.action === 'search') {
+    const a = AGGS[String(body.connectionId)];
+    result = { docs: [], total: 0, totalRelation: 'eq', size: 0, from: 0, tookMs: 1, lastSort: null, aggs: a ? { json: JSON.stringify(a), truncated: false } : null };
+  } else if (url === '/api/es') result = body.mode === 'start' ? { docs: wire(rows), tookMs: 1, scrollId: 's1' } : body.mode === 'next' ? { docs: [], tookMs: 1, scrollId: null } : { ok: true };
   else if (url === '/api/mongo') result = { docs: wire(rows), limit: 200, skip: 0, hasMore: false, tookMs: 1 };
   else result = { columns: [], rows: wire(Number(String(body.sql).match(/OFFSET (\d+)/)?.[1] ?? 0) > 0 ? [] : rows), rowCount: rows.length, capped: false, tookMs: 1 };
   return { ok: true, status: 200, json: async () => ({ ok: true, result }) } as Response;
@@ -263,6 +281,106 @@ async function main() {
     assert.deepEqual(rows.map(keys), [['k-a1', 'k-a2'], ['k-b1'], []]);
 
     await assert.rejects(enrichRows(X(), [{ ...j, varName: 'mat' }], { y: null }, { vars: kv }), /Lấy cột từ biến mat: biến "mat" không còn/);
+  });
+
+  await ok('aggs: collectAggValues đi xuyên buckets (mảng / keyed), agg con, metric, composite; sai tên agg báo rõ', () => {
+    const a = AGGS.esAggs;
+    assert.deepEqual(collectAggValues(a, 'aggs.by_tenant.key'), ['t1', 't2']);
+    assert.deepEqual(collectAggValues(a, 'aggregations.by_tenant.buckets.key'), ['t1', 't2']);
+    assert.deepEqual(collectAggValues(a, 'aggs.by_tenant.by_user.key'), ['u1', 'u2', 'u1']);
+    assert.deepEqual(collectAggValues(a, 'aggs.by_tenant.doc_count'), [5, 1]);
+    assert.deepEqual(collectAggValues(a, 'aggs.total.value'), [42]);
+    assert.deepEqual(collectAggValues(a, 'aggs.c.key.tenant'), ['t1', 't2']);
+    assert.deepEqual(collectAggValues(a, 'aggs.by_kind.doc_count'), [3, 9]);
+    assert.throws(() => collectAggValues(a, 'aggs.by_tenat.key'), /không có agg "by_tenat" — đang có: by_tenant, total/);
+  });
+
+  await ok('aggs: biến ES lấy giá trị từ aggregations (một lần search, không scroll), trộn được với field của hit', async () => {
+    const body = '{"size":0,"aggs":{"by_tenant":{"terms":{"field":"tenantId"},"aggs":{"by_user":{"terms":{"field":"u"}}}},"total":{"sum":{"field":"n"}},"empty_avg":{"avg":{"field":"x"}}}}';
+    const vars = [v({ name: 'a', connectionId: 'esAggs', kind: 'es', query: body, field: 'aggs.by_tenant.key' })];
+    calls.length = 0;
+    let r = await resolveVars('{"terms":{"tenantId":{{a}}},"x":{{a.aggs.by_tenant.by_user.key}},"t":"{{a.aggs.total.value}}","n":{{a.aggs.empty_avg.value}}}', vars);
+    assert.deepEqual(JSON.parse(r.text), { terms: { tenantId: ['t1', 't2'] }, x: ['u1', 'u2'], t: 42, n: [] });
+    assert.equal(calls.length, 1); // bốn path aggs → MỘT lần search, không scroll
+    assert.equal(calls[0].body.action, 'search');
+    assert.equal(calls[0].body.aggsFull, true);
+
+    // trộn: field của hit đi đường scroll như cũ (source chỉ có field hit), aggs đi đường search
+    const mixed = [v({ name: 'm', connectionId: 'esAggs', kind: 'es', query: body })];
+    DATA.esAggs = [{ _id: 'z', tenantId: 't7' }];
+    calls.length = 0;
+    r = await resolveVars('[{{m.tenantId}}, {{m.aggs.by_tenant.key}}]', mixed);
+    assert.deepEqual(JSON.parse(r.text), [['t7'], ['t1', 't2']]);
+    const start = calls.find((c) => c.body.mode === 'start');
+    assert.equal(start?.body.source, '["tenantId"]');
+    assert.equal(calls.filter((c) => c.body.action === 'search').length, 1);
+    delete DATA.esAggs;
+
+    // body không có aggs → lỗi rõ, không gửi gì
+    calls.length = 0;
+    await assert.rejects(
+      resolveVars('{{b.aggs.x.key}}', [v({ name: 'b', connectionId: 'esAggs', kind: 'es', query: '{"query":{"match_all":{}}}' })]),
+      /Biến b: field "aggs.x.key" lấy từ kết quả aggs nhưng body của biến không có "aggs"/,
+    );
+    assert.equal(calls.length, 0);
+  });
+
+  await ok('aggs: aggPathOptions suy field chọn được từ phần aggs của body (kể cả body có placeholder)', () => {
+    const opts = aggPathOptions(`{"query":{"terms":{"t":{{q0}}}},"aggs":{
+      "by_day":{"date_histogram":{"field":"at","calendar_interval":"day"},"aggs":{"u":{"cardinality":{"field":"user"}}}},
+      "c":{"composite":{"sources":[{"tenant":{"terms":{"field":"t"}}}]}},
+      "st":{"stats":{"field":"n"}},
+      "f":{"filter":{"term":{"a":1}},"aggs":{"top":{"terms":{"field":"b"}}}}}}`).map((o) => o.path);
+    assert.deepEqual(opts, [
+      'aggs.by_day.key', 'aggs.by_day.key_as_string', 'aggs.by_day.doc_count', 'aggs.by_day.u.value',
+      'aggs.c.key.tenant', 'aggs.c.doc_count',
+      'aggs.st.min', 'aggs.st.max', 'aggs.st.avg', 'aggs.st.sum', 'aggs.st.count',
+      'aggs.f.doc_count', 'aggs.f.top.key', 'aggs.f.top.doc_count',
+    ]);
+    assert.deepEqual(aggPathOptions('{"query":{}}'), []);
+    assert.deepEqual(aggPathOptions('{ hỏng'), []);
+  });
+
+  await ok('lỗi hay gặp: $oid ghép trước placeholder, [ ] bọc placeholder, .value trên agg bucket → báo kèm cách viết đúng', async () => {
+    const body = '{"size":0,"aggs":{"tenant":{"terms":{"field":"tenant_id"}}}}';
+    const vars = [v({ name: 'q1', connectionId: 'esAggs', kind: 'es', query: body })];
+    const mongo = { target: 'mongo' as const };
+    calls.length = 0;
+    // đúng ca người dùng gõ: [$oid{{q1.aggs.tenant.value}}]
+    await assert.rejects(resolveVars('{"_id": {"$in": [$oid{{q1.aggs.tenant.value}}]}}', vars, mongo),
+      /không ghép "\$oid" với placeholder — .*\{\{q1\.aggs\.tenant\.value \| oid\}\}/);
+    await assert.rejects(resolveVars('{"_id": {"$oid": "{{q1.aggs.tenant.key}}"}}', vars, mongo), /kiểu \{"\$oid": …\}/);
+    await assert.rejects(resolveVars('{"_id": {"$in": [ {{q1.aggs.tenant.key | oid}} ]}}', vars, mongo), /bỏ cặp \[ \] bao quanh/);
+    assert.equal(calls.length, 0); // báo trước khi chạy query nào
+    // [ ] quanh placeholder trong chuỗi, hoặc mảng có phần tử khác: không phải lỗi này
+    assert.equal(refMistake('["{{q1}}"]', findRefs('["{{q1}}"]', '"')[0]), null);
+    assert.equal(refMistake('["x", {{q1}}]', findRefs('["x", {{q1}}]', '"')[0]), null);
+
+    // .value trên agg terms → chỉ sang .key; sai tên field con → liệt kê field có
+    const aggs = { tenant: { buckets: [{ key: '64b000000000000000000001', doc_count: 2 }] } };
+    assert.throws(() => collectAggValues(aggs, 'aggs.tenant.value'), /trong "aggs\.tenant" không có "value" — có: key, doc_count — agg chia bucket .* aggs\.tenant\.key/);
+    assert.deepEqual(collectAggValues({ tenant: { buckets: [] } }, 'aggs.tenant.key'), []); // không có bucket: rỗng hợp lệ
+    // terms bị cắt (mặc định 10 bucket) → lỗi, không lấy thiếu âm thầm
+    assert.throws(() => collectAggValues({ tenant: { sum_other_doc_count: 37, buckets: [{ key: 'a', doc_count: 1 }] } }, 'aggs.tenant.key'),
+      /agg "tenant" chỉ trả 1 bucket, còn 37 doc .* "size": 10000/);
+
+    // viết đúng thì chạy
+    AGGS.esAggs2 = aggs;
+    const ok2 = await resolveVars('{"_id": {"$in": {{q1.aggs.tenant.key | oid}}}}', [v({ name: 'q1', connectionId: 'esAggs2', kind: 'es', query: body })], mongo);
+    assert.deepEqual(JSON.parse(ok2.text), { _id: { $in: [{ $oid: '64b000000000000000000001' }] } });
+  });
+
+  await ok('varUsers: tìm biến khác đang dùng một biến (để cảnh báo khi xoá / đổi tên)', () => {
+    const q = (name: string, query: string) => v({ name, connectionId: 'x', kind: 'es', query });
+    const others = [
+      q('a', '{"terms":{"x":{{q1}}}}'),
+      q('b', '{"x": "{{ q1.tenant | str }}"}'),
+      q('c', '{"x": {{q10}}}'),
+      q('d', '{"x": "q1"}'),
+    ];
+    assert.deepEqual(varUsers('q1', others), ['a', 'b']);
+    assert.deepEqual(varUsers('q10', others), ['c']);
+    assert.deepEqual(varUsers('bad name', others), []);
   });
 
   console.log(`\n${n} kiểm tra đều qua.`);

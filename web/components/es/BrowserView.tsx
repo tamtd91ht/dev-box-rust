@@ -234,7 +234,7 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
         <QueryVarsModal
           vars={vars}
           onClose={() => setVarsOpen(false)}
-          onSave={(list) => { saveQueryVars(list); setVars(list); setVarsOpen(false); }}
+          onSave={(list) => { saveQueryVars(list); setVars(list); }}
           insertBlocked={activeIndex ? null : 'Tab đang xem chưa chọn index — chọn index trước rồi mới chèn được'}
           onInsert={(list, v) => {
             saveQueryVars(list); setVars(list); setVarsOpen(false);

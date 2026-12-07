@@ -1203,7 +1203,7 @@ function BrowserViewInner({
         <QueryVarsModal
           vars={vars}
           onClose={() => setVarsOpen(false)}
-          onSave={(list) => { saveQueryVars(list); setVars(list); setVarsOpen(false); }}
+          onSave={(list) => { saveQueryVars(list); setVars(list); }}
           insertInto={queryMode === 'aggregate' ? 'pipeline' : 'filter'}
           insertBlocked={!selected ? 'Tab đang xem chưa chọn collection — chọn collection trước rồi mới chèn được'
             : collTab !== 'docs' ? 'Chuyển sang mục Documents rồi mới chèn được' : null}

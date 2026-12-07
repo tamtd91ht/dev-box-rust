@@ -18,7 +18,7 @@ import { fetchMongoConnections, listMongoDatabases, listMongoCollections, sample
 import { fetchEsConnections, listEsIndices, esMapping } from '@/lib/es';
 import { fetchPgConnections, listPgDatabases, listPgTables, listPgColumns, type PgTableInfo } from '@/lib/pg';
 import { flattenEsMapping } from '@/lib/esDsl';
-import { varUsages, type QueryVar } from '@/lib/esQueryVars';
+import { isAggPath, varUsages, type QueryVar } from '@/lib/esQueryVars';
 
 const KIND_LABEL: Record<JoinKind, string> = { es: 'Elasticsearch', mongo: 'MongoDB', pg: 'PostgreSQL' };
 
@@ -310,7 +310,9 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
     const v = vars.find((x) => x.name === name);
     if (!v) return;
     const u = used.find((x) => x.name === name);
-    setJoins((js) => [...js, newVarJoin(js, v, { sourceField: u?.key || undefined, targetField: u?.path || undefined })]);
+    // Path `aggs.…` là giá trị từ kết quả aggs, không phải field của dòng mà phép nối kéo về → để người dùng tự chọn.
+    const target = u?.path && !isAggPath(u.path) ? u.path : undefined;
+    setJoins((js) => [...js, newVarJoin(js, v, { sourceField: target ? u?.key || undefined : undefined, targetField: target })]);
   };
   const offers = used.filter((u) => !joins.some((j) => j.varName === u.name));
   return (
@@ -322,7 +324,7 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
           <div className="xrow" key={u.name} style={{ alignItems: 'center' }}>
             <span className="xhint" style={{ flex: 1, minWidth: 0 }}>
               💡 Query này đang lọc theo biến <code>{u.name}</code> ({varSource(v)}
-              {u.key && u.path ? <> — <code>{u.key}</code> = <code>{u.name}.{u.path}</code></> : null}). Muốn đưa thêm thông tin của biến vào file?
+              {u.key && u.path && !isAggPath(u.path) ? <> — <code>{u.key}</code> = <code>{u.name}.{u.path}</code></> : null}). Muốn đưa thêm thông tin của biến vào file?
             </span>
             <button className="sm" disabled={disabled} onClick={() => addVar(u.name)}>+ Lấy cột từ biến {u.name}</button>
           </div>

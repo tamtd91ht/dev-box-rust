@@ -12,6 +12,11 @@
 // trị ở đó chỉ sinh lỗi "$in needs an array" chứ không bao giờ là ý muốn.
 // `{{q1}}` (không ghi field) = dùng field mặc định khai ở biến.
 //
+// KẾT QUẢ AGGS (chỉ biến ES): field bắt đầu bằng `aggs.` (hoặc `aggregations.`) thì lấy giá trị trong phần
+// `aggregations` của response thay vì trong các hit — `{{q1.aggs.by_tenant.key}}` = key của mọi bucket của agg
+// `by_tenant`. Tự đi xuyên qua `buckets` nên agg con viết thẳng: `aggs.by_tenant.by_user.key`; agg metric thì
+// `aggs.total.value`; composite: `aggs.c.key.tenant`. Phần aggs chạy MỘT lần với size 0 (không quét hit).
+//
 // HÀM XỬ LÝ (không bắt buộc): `{{q1.tenant_id | oid}}` — mỗi giá trị đi qua hàm trước khi thay vào. Không ghi `| …`
 // thì lấy nguyên giá trị query nguồn trả về, như trước. Nối được nhiều hàm (`| trim | oid`); danh sách ở PIPE_FNS.
 // Đặt ở CHỖ DÙNG chứ không ở biến: cùng một `q1.tenant_id` có thể vào `terms` của ES (cần chuỗi) lẫn `$in` trên
@@ -30,7 +35,7 @@
 import { readLocal } from './localKeys';
 import { persistPresets } from './presetSync';
 import { findMongo, aggregateMongo, withIdCursor } from './mongo';
-import { scrollStartEs, scrollNextEs, scrollClearEs } from './es';
+import { scrollStartEs, scrollNextEs, scrollClearEs, searchEs } from './es';
 import { queryPg } from './pg';
 import { parseRows } from '@/components/export/exportRun';
 import { collectByPath } from './mongoReport';
@@ -55,6 +60,8 @@ export interface QueryVar {
   field: string;
   /** Số giá trị khác nhau tối đa của một field (trống = DEFAULT_MAX). */
   max?: number;
+  /** Ghi chú của người dùng (biến dùng làm gì) — chỉ để hiển thị. */
+  note?: string;
 }
 
 export const DEFAULT_MAX = 10_000;
@@ -251,6 +258,13 @@ export function newQueryVar(existing: QueryVar[]): QueryVar {
   };
 }
 
+/** Tên các biến (trong `others`) mà query có dùng biến `name` — để cảnh báo trước khi xoá / đổi tên. */
+export function varUsers(name: string, others: QueryVar[]): string[] {
+  if (!NAME_RE.test(name)) return []; // tên hợp lệ chỉ có chữ/số/gạch dưới — không cần escape regex
+  const re = new RegExp(`\\{\\{\\s*${name}\\s*[.|}]`);
+  return others.filter((x) => re.test(x.query)).map((x) => x.name);
+}
+
 /** Lỗi cấu hình của một biến (null = hợp lệ). */
 export function queryVarProblem(v: QueryVar, all: QueryVar[]): string | null {
   if (!NAME_RE.test(v.name)) return 'tên chỉ gồm chữ, số, gạch dưới và không bắt đầu bằng số';
@@ -337,6 +351,29 @@ export function maskRefs(text: string): { masked: string; restore: (formatted: s
   };
 }
 
+/**
+ * Lỗi viết placeholder hay gặp mà nếu để chạy thì ra lỗi cú pháp khó hiểu, hoặc tệ hơn là chạy được mà sai âm thầm.
+ * Trả câu báo kèm cách viết đúng; null = không thấy lỗi.
+ *   · `$oid{{q1.x}}` / `{"$oid": {{q1.x}}}` / `{"$oid": "{{q1.x}}"}` → ObjectId phải dùng hàm: `{{q1.x | oid}}`
+ *   · `[{{q1.x}}]`  → placeholder trần đã là mảng, bọc thêm `[ ]` thành mảng lồng mảng (Mongo `$in` khớp 0 dòng)
+ */
+export function refMistake(text: string, r: VarRef): string | null {
+  const label = refLabel(r);
+  const before = text.slice(Math.max(0, r.start - 40), r.start);
+  const after = text.slice(r.end, r.end + 40);
+  const fixed = `{{${r.name}${r.path ? `.${r.path}` : ''} | ${r.pipe.trim() ? `${r.pipe.trim()} | ` : ''}oid}}`;
+  if (/\$oid\s*"?\s*:?\s*"?\s*$/.test(before)) {
+    const wrapped = /\{\s*"\$oid"\s*:\s*$/.test(before.replace(/"$/, ''));
+    return `${label}: không ghép "$oid" với placeholder${wrapped ? ' (kiểu {"$oid": …})' : ''} — muốn đổi giá trị thành ObjectId thì dùng hàm oid: `
+      + `viết ${fixed} ở chỗ cần, vd. {"_id": {"$in": ${fixed}}}`;
+  }
+  if (r.inString === null && /\[\s*$/.test(before) && /^\s*\]/.test(after)) {
+    return `${label}: bỏ cặp [ ] bao quanh — placeholder đứng trần đã ra cả MẢNG giá trị, bọc thêm [ ] thành mảng lồng mảng`
+      + ` (vd. $in sẽ không khớp dòng nào). Viết: "$in": ${label}`;
+  }
+  return null;
+}
+
 // ── Chạy query nguồn ───────────────────────────────────────────────────────────
 
 /** `name.keyword` → `name`: giá trị lấy từ _source, không có field con `.keyword`. */
@@ -353,19 +390,168 @@ class Collector {
     if (++this.scanned > SCAN_MAX) {
       throw new Error(`query nguồn trả hơn ${SCAN_MAX.toLocaleString('en-US')} dòng — thu hẹp điều kiện lại`);
     }
-    for (const [path, set] of this.sets) {
+    for (const path of this.sets.keys()) {
+      if (this.v.kind === 'es' && isAggPath(path)) continue; // lấy từ aggregations, không từ hit
       const raw = collectByPath(doc, sourcePath(path));
-      for (const x of Array.isArray(raw) ? raw.flat(Infinity) : [raw]) {
-        if (typeof x !== 'string' && typeof x !== 'number' && typeof x !== 'boolean') continue;
-        const k = `${typeof x}:${x}`;
-        if (set.has(k)) continue;
-        if (set.size >= maxOf(this.v)) {
-          throw new Error(`field "${path}" có hơn ${maxOf(this.v).toLocaleString('en-US')} giá trị khác nhau — thu hẹp query nguồn hoặc nâng "tối đa giá trị" của biến`);
-        }
-        set.set(k, x);
-      }
+      this.addValues(path, Array.isArray(raw) ? raw.flat(Infinity) : [raw]);
     }
   }
+  /** Thêm giá trị của một path (giá trị không phải string/number/boolean bị bỏ qua). */
+  addValues(path: string, vals: unknown[]) {
+    const set = this.sets.get(path);
+    if (!set) return;
+    for (const x of vals) {
+      if (typeof x !== 'string' && typeof x !== 'number' && typeof x !== 'boolean') continue;
+      const k = `${typeof x}:${x}`;
+      if (set.has(k)) continue;
+      if (set.size >= maxOf(this.v)) {
+        throw new Error(`field "${path}" có hơn ${maxOf(this.v).toLocaleString('en-US')} giá trị khác nhau — thu hẹp query nguồn hoặc nâng "tối đa giá trị" của biến`);
+      }
+      set.set(k, x);
+    }
+  }
+}
+
+// ── Kết quả aggs của biến ES ───────────────────────────────────────────────────
+
+const AGG_PREFIX_RE = /^(?:aggs|aggregations)\./i;
+
+/** Field của biến ES trỏ vào kết quả aggs (`aggs.by_tenant.key`) thay vì vào hit. */
+export const isAggPath = (p: string) => AGG_PREFIX_RE.test(p.trim());
+
+/**
+ * Giá trị trong `aggregations` theo path `tên_agg[.agg_con…].key|value|doc_count|…` (đã bỏ tiền tố `aggs.`).
+ * Tự đi xuyên qua `buckets` (mảng, hoặc object khi agg `keyed`) nên không phải ghi `.buckets.`; ghi cũng được.
+ * Agg đầu tiên không có trong kết quả thì báo lỗi kèm tên các agg đang có — gõ sai tên agg là lỗi hay gặp nhất.
+ */
+export function collectAggValues(aggs: unknown, path: string): unknown[] {
+  const segs = path.trim().replace(AGG_PREFIX_RE, '').split('.').filter(Boolean);
+  const root = aggs && typeof aggs === 'object' ? (aggs as Record<string, unknown>) : {};
+  if (!segs.length) throw new Error(`"${path}" thiếu tên agg — vd. aggs.ten_agg.key`);
+  if (!(segs[0] in root)) {
+    const have = Object.keys(root);
+    throw new Error(`kết quả không có agg "${segs[0]}" — ${have.length ? `đang có: ${have.join(', ')}` : 'body của biến không có aggs'}`);
+  }
+  const out: unknown[] = [];
+  const walk = (node: unknown, i: number) => {
+    if (Array.isArray(node)) { for (const x of node) walk(x, i); return; }
+    if (i === segs.length) { out.push(node); return; }
+    if (!node || typeof node !== 'object') return;
+    const o = node as Record<string, unknown>;
+    if (segs[i] in o) { walk(o[segs[i]], i + 1); return; }
+    const b = o.buckets;
+    if (b && typeof b === 'object') {
+      // Bucket bị cắt bớt thì danh sách giá trị THIẾU mà trông như đủ — báo lỗi thay vì lấy âm thầm.
+      // terms mặc định chỉ trả 10 bucket.
+      const name = segs[i - 1] ?? '';
+      const n = Array.isArray(b) ? b.length : Object.keys(b).length;
+      if (Number(o.sum_other_doc_count) > 0) {
+        throw new Error(`agg "${name}" chỉ trả ${n} bucket, còn ${Number(o.sum_other_doc_count).toLocaleString('en-US')} doc thuộc các bucket khác bị cắt — `
+          + `thêm "size" vào agg (vd. "terms": {"field": …, "size": 10000}; terms mặc định chỉ 10)`);
+      }
+      // (composite không kiểm được ở đây: ES trả after_key cả ở trang cuối.)
+      walk(Array.isArray(b) ? b : Object.values(b), i);
+    }
+  };
+  walk(root, 0);
+  if (!out.length) {
+    const miss = aggMiss(root, segs);
+    if (miss) {
+      const tip = miss.seg === 'value' && miss.have.includes('key')
+        ? ` — agg chia bucket (terms…) có giá trị ở ".key", ".value" chỉ dành cho agg metric (sum, avg…): viết aggs.${segs.slice(0, -1).join('.')}.key`
+        : '';
+      throw new Error(`"${path}" không ra giá trị nào: trong "${miss.at}" không có "${miss.seg}" — có: ${miss.have.join(', ') || '(trống)'}${tip}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Path aggs không ra giá trị nào: tìm chỗ ĐẦU TIÊN gõ sai (đoạn path không có trong kết quả, kể cả sau khi đã
+ * đi xuyên buckets) để báo "trong X không có Y — có: …". null = path đúng, chỉ là không có bucket nào (hợp lệ).
+ */
+function aggMiss(root: Record<string, unknown>, segs: string[]): { at: string; seg: string; have: string[] } | null {
+  let nodes: unknown[] = [root];
+  for (let i = 0; i < segs.length; i++) {
+    const next: unknown[] = [];
+    const seen: Record<string, unknown>[] = [];
+    const visit = (n: unknown) => {
+      if (Array.isArray(n)) { n.forEach(visit); return; }
+      if (!n || typeof n !== 'object') return;
+      const o = n as Record<string, unknown>;
+      if (segs[i] in o) { next.push(o[segs[i]]); return; }
+      const b = o.buckets;
+      if (b && typeof b === 'object') { (Array.isArray(b) ? b : Object.values(b)).forEach(visit); return; }
+      seen.push(o);
+    };
+    nodes.forEach(visit);
+    if (!next.length) {
+      if (!seen.length) return null; // không có bucket nào — kết quả rỗng hợp lệ
+      const have = [...new Set(seen.flatMap((o) => Object.keys(o)))].filter((k) => k !== 'buckets');
+      return { at: i === 0 ? 'aggs' : `aggs.${segs.slice(0, i).join('.')}`, seg: segs[i], have };
+    }
+    nodes = next;
+  }
+  return null;
+}
+
+const BUCKET_AGGS = new Set([
+  'terms', 'multi_terms', 'significant_terms', 'rare_terms', 'histogram', 'date_histogram', 'auto_date_histogram',
+  'variable_width_histogram', 'range', 'date_range', 'ip_range', 'filters', 'composite', 'geohash_grid', 'geotile_grid',
+  'adjacency_matrix',
+]);
+const SINGLE_BUCKET_AGGS = new Set(['filter', 'global', 'missing', 'nested', 'reverse_nested', 'sampler', 'diversified_sampler', 'children', 'parent']);
+const VALUE_AGGS = new Set([
+  'avg', 'sum', 'min', 'max', 'value_count', 'cardinality', 'median_absolute_deviation', 'weighted_avg',
+  'avg_bucket', 'sum_bucket', 'min_bucket', 'max_bucket', 'bucket_script', 'cumulative_sum', 'derivative',
+]);
+const STATS_AGGS = new Set(['stats', 'extended_stats']);
+
+export interface AggPathOption { path: string; hint: string }
+
+/**
+ * Các field `aggs.…` chọn được, suy từ phần `aggs` / `aggregations` của body _search (chưa chạy query) — cho ô
+ * "Field mặc định" của biến ES. Body có placeholder trần vẫn đọc được (maskRefs); body hỏng thì trả rỗng.
+ */
+export function aggPathOptions(body: string): AggPathOption[] {
+  let parsed: unknown;
+  try { parsed = JSON.parse(maskRefs(body).masked); } catch { return []; }
+  const out: AggPathOption[] = [];
+  const walk = (defs: unknown, prefix: string) => {
+    if (!defs || typeof defs !== 'object' || Array.isArray(defs)) return;
+    for (const [name, def] of Object.entries(defs as Record<string, unknown>)) {
+      if (!def || typeof def !== 'object') continue;
+      const d = def as Record<string, unknown>;
+      const type = Object.keys(d).find((k) => k !== 'aggs' && k !== 'aggregations' && k !== 'meta') ?? '';
+      const base = `${prefix}.${name}`;
+      if (BUCKET_AGGS.has(type)) {
+        if (type === 'composite') {
+          const sources = (d.composite as { sources?: unknown })?.sources;
+          for (const src of Array.isArray(sources) ? sources : []) {
+            for (const k of Object.keys((src ?? {}) as object)) out.push({ path: `${base}.key.${k}`, hint: `aggs · ${type} · key của nguồn ${k}` });
+          }
+        } else {
+          out.push({ path: `${base}.key`, hint: `aggs · ${type} · key của từng bucket` });
+          if (type === 'date_histogram' || type === 'date_range' || type === 'auto_date_histogram') {
+            out.push({ path: `${base}.key_as_string`, hint: `aggs · ${type} · key dạng chuỗi ngày` });
+          }
+        }
+        out.push({ path: `${base}.doc_count`, hint: `aggs · ${type} · số doc của từng bucket` });
+      } else if (SINGLE_BUCKET_AGGS.has(type)) {
+        out.push({ path: `${base}.doc_count`, hint: `aggs · ${type} · số doc` });
+      } else if (VALUE_AGGS.has(type)) {
+        out.push({ path: `${base}.value`, hint: `aggs · ${type}` });
+      } else if (STATS_AGGS.has(type)) {
+        for (const k of ['min', 'max', 'avg', 'sum', 'count']) out.push({ path: `${base}.${k}`, hint: `aggs · ${type} · ${k}` });
+      } else if (type) {
+        out.push({ path: base, hint: `aggs · ${type}` });
+      }
+      walk(d.aggs ?? d.aggregations, base);
+    }
+  };
+  const root = parsed as Record<string, unknown> | null;
+  walk(root?.aggs ?? root?.aggregations, 'aggs');
+  return out;
 }
 
 /** Nơi nhận từng dòng của query nguồn: gom giá trị (Collector) hoặc giữ nguyên dòng (fetchVarRows). */
@@ -527,6 +713,8 @@ export async function resolveVars(
   const need = new Map<string, Set<string>>();
   const visit = (src: string, q: '"' | "'", kind: QueryVarKind, stack: string[]) => {
     for (const r of findRefs(src, q)) {
+      const mistake = refMistake(src, r);
+      if (mistake) throw new Error(mistake);
       pipesOf(r, kind); // hàm xử lý viết sai thì báo ngay, trước khi chạy query nào
       const v = byName.get(r.name);
       if (!v) throw new Error(`Biến {{${r.name}}} chưa được khai báo (mở "𝑥 Biến" để thêm)`);
@@ -569,7 +757,23 @@ export async function resolveVars(
         opts.onProgress?.(`Đang chạy biến ${name}…`);
         const t0 = Date.now();
         try {
-          if (v.kind === 'es') await scanEs(v, query, paths, col);
+          if (v.kind === 'es') {
+            const hitPaths = paths.filter((p) => !isAggPath(p));
+            const aggPaths = paths.filter(isAggPath);
+            if (hitPaths.length) await scanEs(v, query, hitPaths, col);
+            if (aggPaths.length) {
+              // Một lần _search size 0, lấy nguyên aggregations (không cắt bớt bucket).
+              let parsed: Record<string, unknown> = {};
+              try { parsed = JSON.parse(query.trim() || '{}'); } catch { /* để server báo lỗi cú pháp */ }
+              if (parsed && !parsed.aggs && !parsed.aggregations) {
+                throw new Error(`field "${aggPaths[0]}" lấy từ kết quả aggs nhưng body của biến không có "aggs" — thêm aggs vào body, hoặc bỏ tiền tố "aggs." để lấy từ hit`);
+              }
+              const r =await searchEs(v.connectionId, v.object, { body: query.trim() || '{}', aggsFull: true });
+              const aggs: unknown = r.aggs ? JSON.parse(r.aggs.json) : {};
+              col.scanned++;
+              for (const p of aggPaths) col.addValues(p, collectAggValues(aggs, p));
+            }
+          }
           else if (v.kind === 'mongo') await scanMongo(v, query, paths, col);
           else await scanPg(v, query, col);
         } catch (e) {

@@ -8,6 +8,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Biến truy vấn — danh sách biến đã lưu, sửa / nhân bản / xoá từng biến.** Hộp 𝑥 Biến giờ mở ra danh sách
+  **Biến đã lưu** (tên, nguồn, index/collection, field, ghi chú). Mỗi dòng có ✎ Sửa · ⧉ Nhân bản · ⤵ Chèn · 🗑 Xoá.
+  Sửa một biến trên form riêng, bấm **💾 Lưu biến** là ghi ngay (hộp thoại vẫn mở để sửa tiếp biến khác). Biến vẫn
+  lưu ở `configs/presets.json` (khoá `es.queryvars`) như trước, dùng chung ba tab ES · MongoDB · PostgreSQL.
+  Thêm ô **Ghi chú** cho biến. Xoá hỏi lại ngay trên dòng và báo nếu biến khác đang dùng biến này; đổi tên biến mà
+  biến khác đang dùng tên cũ cũng được nhắc (không tự sửa query của chúng). Đang sửa dở mà chuyển biến / đóng hộp
+  thoại thì hỏi Lưu rồi tiếp · Bỏ thay đổi · Ở lại (không dùng `window.confirm`).
+  _Chưa kiểm:_ mới qua type-check và `check:es-vars`, chưa bấm thử trên giao diện thật.
+
+
+- **Biến truy vấn nguồn Elasticsearch — lấy giá trị từ kết quả aggs, không chỉ từ các hit.** Field của biến bắt
+  đầu bằng `aggs.` (hoặc `aggregations.`) + tên agg thì giá trị lấy trong phần `aggregations` của response:
+  `{{q1.aggs.by_tenant.key}}` = key của mọi bucket của agg `by_tenant`. Tự đi xuyên qua `buckets` (cả bucket
+  dạng `keyed`) nên agg con viết nối tiếp (`aggs.by_tenant.by_user.key`); agg metric: `aggs.total.value`;
+  stats: `aggs.st.max`…; composite: `aggs.c.key.tenant`; `doc_count` / `key_as_string` cũng lấy được. Ô "Field
+  mặc định" của biến ES gợi ý sẵn các field này, suy từ phần `aggs` của body (đứng trước field của mapping).
+  Phần aggs chạy một lần `_search` size 0, lấy nguyên aggregations không cắt bucket; biến dùng cả field hit lẫn
+  field aggs thì hit vẫn đi đường scroll như cũ. Lỗi rõ khi gõ sai tên agg (kèm tên các agg đang có) hoặc body
+  không có `aggs`. Hàm xử lý `| …`, giới hạn "tối đa giá trị", cách thay theo vị trí giữ nguyên như field thường.
+  "Xuất Excel › Lấy cột từ biến" không tự điền cặp field khi biến được dùng qua path `aggs.…` (giá trị aggs
+  không phải cột của dòng) — chọn tay. **Đã kiểm:** `npm run check:es-vars` (thêm 3 ca: đi buckets / agg con /
+  metric / composite / keyed, một lần search, trộn hit + aggs, lỗi thiếu aggs, gợi ý field), type-check.
+  **Chưa kiểm:** chưa chạy với cluster ES thật trong app.
+  *Lỗi hay gặp được bắt trước khi chạy, kèm cách viết đúng:* ghép `$oid` với placeholder (`[$oid{{q1.id}}]`,
+  `{"$oid": "{{q1.id}}"}` → dùng `{{q1.id | oid}}`); bọc `[ ]` quanh placeholder trần (ra mảng lồng mảng, `$in`
+  khớp 0 dòng); `.value` trên agg chia bucket (báo "trong aggs.tenant không có value — có: key, doc_count", gợi ý
+  `.key`); agg `terms` bị cắt bucket (không ghi `size` thì ES chỉ trả 10) → báo lỗi thay vì lấy thiếu. Khung
+  "Cách dùng" của hộp 𝑥 Biến có thêm bảng "Lỗi hay gặp" và một ví dụ trọn vẹn ES aggs → Mongo `$in` + `oid`.
+
 - **Xuất Excel — lấy thêm cột từ biến truy vấn, và chọn nơi lưu file.**
   *Lấy cột từ biến:* phần "Nối cột từ bảng khác" của hộp xuất (Mongo · ES · PG) có thêm nguồn là **kết quả của một
   biến** (𝑥 Biến). Ca điển hình: đang xuất `tenants` lọc theo `{"_id": {"$in": {{q1.tenant_id | oid}}}}` và muốn
@@ -75,6 +104,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `list_chats` qua bảng trợ lý chưa có lượt chạy thật nào.
 
 ### Fixed
+
+- **Hộp thoại lỗi "git-credential-manager.exe — .NET Framework Initialization Error (mscoreei.dll could not
+  be loaded)" bật ra liên tục.** Tự pull Git (lúc mở app và mỗi 10 phút) và màn tổng quan tab Git chạy
+  `git fetch` song song cho MỌI repo của project (project "service" có 23 repo). Mỗi lệnh fetch qua https bật
+  một Git Credential Manager — app .NET Framework 32-bit — nên vài chục tiến trình .NET khởi động cùng lúc và
+  một số chết với hộp thoại trên. Giờ cả server chỉ chạy tối đa 3 lệnh `git fetch` cùng lúc (các repo còn lại
+  xếp hàng), và fetch nền đặt `GCM_INTERACTIVE=never` để không bao giờ bật cửa sổ đăng nhập. Tổng quan tab
+  Git / một lượt tự pull có thể chậm hơn vài giây. **Đã kiểm:** type-check. **Chưa kiểm:** chưa chạy đủ lâu
+  để xác nhận hộp thoại không còn hiện.
+
+- **Workspace Zalo (bản v2) — thỉnh thoảng đơ rồi nạp lại trắng xoá.** Ba nguyên nhân:
+  (1) vỏ Tauri báo `render-process-gone` cho MỌI lỗi tiến trình của WebView2 — trang treo vài giây
+  (UNRESPONSIVE), GPU process khởi động lại (bắn cho mọi webview cùng lúc), iframe chết — và `WorkspaceView`
+  thấy sự kiện đó thì tự nạp lại trang. Giờ chỉ renderer của chính trang chết mới tính là crash; trang treo
+  chỉ phát `unresponsive` (như Electron), không nạp lại. (2) Mẹo "nắn bề rộng" của bản Electron (đổi
+  width −1px rồi trả lại mỗi khi khung Workspace hiện ra) vẫn chạy ở v2, bắt Zalo dựng lại bố cục hai lần
+  mỗi lần mở tab — giờ bỏ qua khi chạy trong vỏ Tauri. (3) Nhịp đọc tin 3 giây không chờ lượt trước xong:
+  trang bận thì các lượt quét DOM dồn lại chạy một lúc khi trang tỉnh — giờ lượt trước chưa xong thì bỏ
+  nhịp. **Đã kiểm:** type-check, `cargo test`. **Chưa kiểm:** chưa chạy lâu với Zalo thật để xác nhận hết đơ.
+
+- **Nút ⌨ Console ở chân trang luôn hiện.** Trước đây nút chỉ hiện khi có cầu `desktopConsole` của Electron, nên
+  ở bản v2 (vỏ Tauri) và khi mở bằng trình duyệt thường nút biến mất hẳn. Giờ nút luôn có; không có cầu Electron thì
+  drawer đọc log của server giao diện (Next sidecar) từ gateway `/__devbox/logs`, 2 giây một lần và chỉ khi drawer
+  đang mở; đọc không được (vd. chạy `next dev` trần không qua gateway) thì ghi lý do ngay trên đầu drawer. Log v2
+  không có giờ từng dòng nên cột giờ được ẩn. **Đã kiểm:** type-check. **Chưa kiểm:** chưa bấm thử trong app v2.
 
 - **Trợ lý AI — gom tin Zalo (`collect_chats`): hai lỗi lộ ra khi chạy trên chat.zalo.me thật (02/12/2026).**
   (1) Số "chưa đọc" bị nhận nhầm từ ô "+12" của avatar nhóm (số thành viên còn lại) — giờ bỏ qua avatar, nhãn giờ và

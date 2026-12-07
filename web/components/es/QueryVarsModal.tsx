@@ -5,14 +5,17 @@
 // Mỗi biến: tên + nguồn (kết nối ES · Mongo · PG) + query + field mặc định. Dùng trong body _search bằng
 // `{{tên}}` / `{{tên.field}}`; query của biến này cũng được dùng biến khác.
 //
-// Sửa trên bản nháp — chỉ ghi khi bấm Lưu. "▶ Thử" chạy trên bản nháp nên thử được trước khi lưu.
+// Biến được LƯU LÂU DÀI (configs/presets.json, khoá es.queryvars): hộp thoại mở ra là DANH SÁCH biến đã lưu,
+// mỗi dòng có Sửa · Nhân bản · Chèn · Xoá. Sửa một biến trên bản nháp riêng, bấm "Lưu biến" mới ghi (ghi ngay
+// xuống kho, hộp thoại vẫn mở). Xoá hỏi lại ngay trên dòng (không dùng window.confirm) và báo nếu biến khác
+// đang dùng nó. "▶ Thử" chạy trên bản nháp nên thử được trước khi lưu.
 // "⤵ Lưu & chèn vào body" lưu rồi đưa biến vào ô body của tab đang xem — người dùng không phải nhớ cú pháp.
 // Khung "Cách dùng" tự mở khi chưa có biến nào (hoặc chưa từng gập lại), nhớ trạng thái gập theo máy.
 
 import { useMemo, useRef, useState } from 'react';
 import { readLocal, writeLocal } from '@/lib/localKeys';
 import {
-  newQueryVar, queryVarProblem, resolveVars, DEFAULT_MAX, HARD_MAX,
+  newQueryVar, queryVarProblem, resolveVars, aggPathOptions, varUsers, DEFAULT_MAX, HARD_MAX,
   type QueryVar, type QueryVarKind, type Prim,
 } from '@/lib/esQueryVars';
 import { useAsync, useJoinConnections } from '../export/JoinEditor';
@@ -137,8 +140,10 @@ function VarGuide({ open, onToggle }: { open: boolean; onToggle: (open: boolean)
       </p>
       <ol className="qv-steps">
         <li>
-          <b>Khai biến</b> ở dưới: chọn kết nối nguồn (ES · Mongo · PG), viết query lấy dữ liệu, ghi <b>field</b> cần lấy
-          giá trị. Bấm <b>▶ Thử</b> để xem biến lấy được những giá trị nào.
+          <b>Khai biến</b> (<b>+ Biến mới</b>): chọn kết nối nguồn (ES · Mongo · PG), viết query lấy dữ liệu, ghi <b>field</b> cần lấy
+          giá trị. Bấm <b>▶ Thử</b> để xem biến lấy được những giá trị nào, rồi <b>💾 Lưu biến</b>. Biến được lưu lâu
+          dài (dùng lại ở cả ba tab, mở app lần sau vẫn còn) — trong danh sách <b>Biến đã lưu</b> bấm <b>✎ Sửa</b>,{' '}
+          <b>⧉ Nhân bản</b> hoặc <b>🗑 Xoá</b>.
         </li>
         <li>
           Bấm <b>⤵ Lưu &amp; chèn</b>. Ô query đang trống thì có sẵn khung lọc theo danh sách (<code>terms</code> /{' '}
@@ -181,10 +186,58 @@ function VarGuide({ open, onToggle }: { open: boolean; onToggle: (open: boolean)
               nối được nhiều hàm. Giá trị sai kiểu thì báo lỗi — viết <code>oid?</code> để bỏ qua giá trị sai.
             </td>
           </tr>
+          <tr>
+            <td><code>{'{{q1.aggs.by_tenant.key}}'}</code></td>
+            <td>
+              <b>biến ES: lấy từ kết quả aggs</b> thay vì từ các hit — field bắt đầu bằng <code>aggs.</code> + tên agg.
+              <code>.key</code> = key của mọi bucket; agg con viết nối tiếp (<code>aggs.by_tenant.by_user.key</code>);
+              agg metric: <code>aggs.total.value</code>; composite: <code>aggs.c.key.tenant</code>. Ô &quot;Field mặc
+              định&quot; gợi ý sẵn theo phần <code>aggs</code> của body.
+            </td>
+          </tr>
           <tr><td><code>{'IN ({{q1}})'}</code></td><td>trong SQL (tab PostgreSQL hoặc biến PG khác) → <code>'t1', 't2'</code></td></tr>
           <tr><td><code>{'{{q0.id}}'}</code> trong query của q1</td><td>biến dùng biến: q0 chạy trước rồi mới tới q1</td></tr>
         </tbody>
       </table>
+      <b style={{ fontSize: 12.5 }}>⚠ Lỗi hay gặp</b>
+      <table className="qv-syntax">
+        <tbody>
+          <tr>
+            <td><s><code>{'[$oid{{q1.id}}]'}</code></s><br /><s><code>{'{"$oid": "{{q1.id}}"}'}</code></s></td>
+            <td>
+              Không ghép <code>$oid</code> với placeholder. Muốn ObjectId thì dùng <b>hàm</b>:{' '}
+              <code>{'{"_id": {"$in": {{q1.id | oid}}}}'}</code>
+            </td>
+          </tr>
+          <tr>
+            <td><s><code>{'"$in": [{{q1.id}}]'}</code></s></td>
+            <td>
+              Bỏ cặp <code>[ ]</code>: placeholder đứng trần <b>đã là mảng</b>, bọc thêm thành mảng lồng mảng nên{' '}
+              <code>$in</code> không khớp dòng nào. Viết: <code>{'"$in": {{q1.id}}'}</code>
+            </td>
+          </tr>
+          <tr>
+            <td><s><code>{'{{q1.aggs.tenant.value}}'}</code></s> (agg <code>terms</code>)</td>
+            <td>
+              Agg chia bucket (<code>terms</code>, <code>date_histogram</code>…) có giá trị ở <code>.key</code>;{' '}
+              <code>.value</code> chỉ dành cho agg metric (<code>sum</code>, <code>avg</code>, <code>cardinality</code>…).
+              Viết: <code>{'{{q1.aggs.tenant.key}}'}</code>
+            </td>
+          </tr>
+          <tr>
+            <td><s><code>{'"terms": {"field": "tenant_id"}'}</code></s></td>
+            <td>
+              Agg <code>terms</code> không ghi <code>size</code> thì ES chỉ trả <b>10 bucket</b> — biến thiếu giá trị. Ghi
+              rõ: <code>{'"terms": {"field": "tenant_id", "size": 10000}'}</code> (app báo lỗi nếu kết quả bị cắt).
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p className="xhint" style={{ margin: 0 }}>
+        Ví dụ đủ: biến <code>q1</code> (ES) có <code>{'"aggs": {"tenant": {"terms": {"field": "tenant_id", "size": 10000}}}'}</code>{' '}
+        → lọc Mongo theo các tenant đó: <code>{'{"_id": {"$in": {{q1.aggs.tenant.key | oid}}}}'}</code>.
+        Các lỗi trên app tự nhận ra và báo kèm cách viết đúng khi bấm chạy.
+      </p>
       <p className="xhint" style={{ margin: 0 }}>
         Mặc định tối đa {DEFAULT_MAX.toLocaleString('en-US')} giá trị / field (nâng được tới {HARD_MAX.toLocaleString('en-US')}).
         Vượt quá thì báo lỗi chứ không tự cắt bớt.
@@ -193,11 +246,10 @@ function VarGuide({ open, onToggle }: { open: boolean; onToggle: (open: boolean)
   );
 }
 
-function VarRow({ v, all, patch, remove, onInsert, insertBlocked, insertInto }: {
+function VarRow({ v, all, patch, onInsert, insertBlocked, insertInto }: {
   v: QueryVar;
   all: QueryVar[];
   patch: (p: Partial<QueryVar>) => void;
-  remove: () => void;
   onInsert: () => void;
   /** Lý do không chèn được (chưa chọn index…); null = chèn được. */
   insertBlocked: string | null;
@@ -224,10 +276,16 @@ function VarRow({ v, all, patch, remove, onInsert, insertBlocked, insertInto }: 
   const pgCols = useAsync(async () => listPgColumns(id, v.db, pgFrom!.schema, pgFrom!.name),
     [id, v.db, pgFrom?.schema, pgFrom?.name], !!pgFrom, [] as PgColumnInfo[]);
 
+  // ES: field của kết quả aggs (suy từ phần aggs của body) đứng TRƯỚC field của hit — body đã khai aggs thì
+  // thường là để lấy giá trị từ đó.
+  const aggOptions = useMemo(() => (v.kind === 'es' ? aggPathOptions(v.query) : []), [v.kind, v.query]);
   const fieldOptions = useMemo<SuggestOption[]>(() => (isPg
     ? pgCols.map((c) => ({ value: c.name, hint: c.dataType }))
-    : (isMongo ? mongoFields : isEs ? esFields : []).map((f) => ({ value: f.path, hint: f.type }))),
-  [isPg, isMongo, isEs, pgCols, mongoFields, esFields]);
+    : [
+      ...aggOptions.map((a) => ({ value: a.path, hint: a.hint })),
+      ...(isMongo ? mongoFields : isEs ? esFields : []).map((f) => ({ value: f.path, hint: f.type })),
+    ]),
+  [isPg, isMongo, isEs, pgCols, mongoFields, esFields, aggOptions]);
   const problem = queryVarProblem(v, all);
   const placeholder = `{{${v.name}${v.field.trim() ? '' : '.field'}}}`;
 
@@ -276,7 +334,11 @@ function VarRow({ v, all, patch, remove, onInsert, insertBlocked, insertInto }: 
               options={v.kind === 'es' ? esItems : colls} onChange={(x) => patch({ object: x })} />
           </div>
         )}
-        <button className="chip-btn" title="Xoá biến" onClick={remove} style={{ alignSelf: 'flex-end', height: 32 }}>✕</button>
+      </div>
+      <div className="mongo-field">
+        <span>Ghi chú (tuỳ chọn — để nhớ biến dùng làm gì)</span>
+        <input className="input" value={v.note ?? ''} placeholder="vd. tenant đang active của khách X"
+          onChange={(e) => patch({ note: e.target.value || undefined })} />
       </div>
       <div className="mongo-field">
         <span>
@@ -299,7 +361,8 @@ function VarRow({ v, all, patch, remove, onInsert, insertBlocked, insertInto }: 
         <div className="mongo-field" style={{ flex: '1 1 200px' }}>
           <span>Field mặc định (dùng khi viết <code>{`{{${v.name}}}`}</code>)</span>
           <SuggestInput className="input mono" value={v.field} options={fieldOptions} showWhenEmpty
-            placeholder={v.kind === 'pg' ? 'tên cột, vd. tenant_id' : 'vd. tenantId'} onChange={(x) => patch({ field: x })} />
+            placeholder={v.kind === 'pg' ? 'tên cột, vd. tenant_id' : v.kind === 'es' ? 'vd. tenantId · hoặc aggs.ten_agg.key' : 'vd. tenantId'}
+            onChange={(x) => patch({ field: x })} />
         </div>
         <div className="mongo-field" style={{ flex: '0 0 150px' }}
           title={`Số giá trị khác nhau tối đa của một field. Vượt là báo lỗi, không cắt bớt. Trần ${HARD_MAX.toLocaleString('en-US')} (giới hạn terms của ES).`}>
@@ -330,55 +393,195 @@ function VarRow({ v, all, patch, remove, onInsert, insertBlocked, insertInto }: 
   );
 }
 
+/** Một dòng trong danh sách biến đã lưu. */
+function VarListItem({ v, all, connName, editing, onEdit, onDuplicate, onDelete, onInsert, insertBlocked, insertInto }: {
+  v: QueryVar;
+  all: QueryVar[];
+  connName: string;
+  editing: boolean;
+  onEdit: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onInsert: () => void;
+  insertBlocked: string | null;
+  insertInto: string;
+}) {
+  const [askDelete, setAskDelete] = useState(false);
+  const users = varUsers(v.name, all.filter((x) => x.id !== v.id));
+  const problem = queryVarProblem(v, all);
+  const where = [connName || 'chưa chọn kết nối', v.db, v.object].filter(Boolean).join(' · ');
+  return (
+    <div className={`qv-item${editing ? ' on' : ''}`}>
+      <button className="qv-item-main" onClick={onEdit} title="Sửa biến này">
+        <code className="qv-item-name">{`{{${v.name}}}`}</code>
+        <span className="qv-item-kind">{KIND_LABEL[v.kind]}</span>
+        <span className="qv-item-where mono">{where}</span>
+        {v.field && <span className="qv-item-field mono">→ {v.field}</span>}
+        {v.note && <span className="qv-item-note">{v.note}</span>}
+        {problem && <span className="xerr">⚠ {problem}</span>}
+      </button>
+      {askDelete ? (
+        <span className="qv-item-ask">
+          {users.length > 0 && <span className="xerr">biến {users.join(', ')} đang dùng {`{{${v.name}}}`} — xoá thì chúng báo lỗi.</span>}
+          Xoá biến <b>{v.name}</b>?
+          <button className="sm danger" onClick={onDelete}>Xoá</button>
+          <button className="ghost sm" onClick={() => setAskDelete(false)}>Không</button>
+        </span>
+      ) : (
+        <span className="qv-item-actions">
+          <button className="chip-btn" title="Sửa" onClick={onEdit}>✎ Sửa</button>
+          <button className="chip-btn" title="Tạo bản sao để sửa thành biến khác" onClick={onDuplicate}>⧉ Nhân bản</button>
+          <button className="chip-btn" disabled={!!problem || !!insertBlocked}
+            title={insertBlocked ?? problem ?? `Chèn {{${v.name}}} vào ô ${insertInto} của tab đang xem`} onClick={onInsert}>⤵ Chèn</button>
+          <button className="chip-btn" title="Xoá biến" onClick={() => setAskDelete(true)}>🗑 Xoá</button>
+        </span>
+      )}
+    </div>
+  );
+}
+
 export default function QueryVarsModal({ vars, onSave, onInsert, insertBlocked, insertInto = 'body', onClose }: {
+  /** Danh sách biến đã lưu — nơi mở hộp thoại cập nhật lại sau mỗi `onSave`. */
   vars: QueryVar[];
+  /** Ghi `list` xuống kho. Gọi sau mỗi lần Lưu biến / Xoá — hộp thoại vẫn mở. */
   onSave: (list: QueryVar[]) => void;
-  /** Lưu `list` rồi chèn biến `v` vào body của tab đang xem. */
+  /** Lưu `list` rồi chèn biến `v` vào body của tab đang xem (đóng hộp thoại). */
   onInsert: (list: QueryVar[], v: QueryVar) => void;
   insertBlocked: string | null;
   /** Tên ô nhận biến ở nơi mở hộp thoại — tab ES: "body" (mặc định) · tab MongoDB: "filter" / "pipeline". */
   insertInto?: string;
   onClose: () => void;
 }) {
-  const [draft, setDraft] = useState<QueryVar[]>(() => (vars.length ? vars : [newQueryVar([])]));
+  const conns = useJoinConnections();
+  // Danh sách đã lưu MỚI NHẤT: "Lưu rồi tiếp" lưu bản nháp rồi chạy ngay việc kế (chèn / xoá…) trong cùng lượt,
+  // trước khi `vars` của props kịp cập nhật — dùng `vars` cũ thì việc kế sẽ ghi đè mất biến vừa lưu.
+  const savedRef = useRef(vars);
+  savedRef.current = vars;
+  // Bản nháp của biến đang sửa (null = chỉ xem danh sách). Chưa có biến nào → mở sẵn form biến mới.
+  const [draft, setDraft] = useState<QueryVar | null>(() => (vars.length ? null : newQueryVar([])));
+  const [notice, setNotice] = useState<string | null>(null);
+  const [askDiscard, setAskDiscard] = useState<(() => void) | null>(null);
   const [guideOpen, setGuideOpen] = useState(() => vars.length === 0 || readLocal(GUIDE_KEY) !== 'closed');
   const toggleGuide = (open: boolean) => {
     setGuideOpen(open);
     writeLocal(GUIDE_KEY, open ? 'open' : 'closed');
   };
-  const dirty = JSON.stringify(draft) !== JSON.stringify(vars);
-  const close = () => {
-    if (dirty && !window.confirm('Bỏ các thay đổi chưa lưu?')) return;
-    onClose();
+
+  const original = draft ? vars.find((x) => x.id === draft.id) ?? null : null;
+  const isNew = !!draft && !original;
+  const dirty = !!draft && (isNew || JSON.stringify(draft) !== JSON.stringify(original));
+  // Danh sách "như thể đã lưu bản nháp" — để Thử / kiểm trùng tên / chèn thấy được biến đang sửa.
+  const withDraft = useMemo(() => {
+    if (!draft) return vars;
+    return vars.some((x) => x.id === draft.id) ? vars.map((x) => (x.id === draft.id ? draft : x)) : [...vars, draft];
+  }, [vars, draft]);
+  const draftProblem = draft ? queryVarProblem(draft, withDraft) : null;
+  // Đổi tên biến mà biến khác đang dùng tên cũ → nhắc (không tự sửa query của biến khác).
+  const renamedUsers = original && draft && original.name !== draft.name
+    ? varUsers(original.name, vars.filter((x) => x.id !== draft.id)) : [];
+
+  /** Chạy `next` — nếu đang có bản nháp chưa lưu thì hỏi ngay trong hộp thoại trước. */
+  const guard = (next: () => void) => {
+    if (dirty) setAskDiscard(() => next);
+    else next();
   };
+  const connName = (id: string) => conns.find((c) => c.id === id)?.name ?? '';
+
+  const saveDraft = () => {
+    if (!draft || draftProblem) return;
+    onSave(withDraft);
+    savedRef.current = withDraft;
+    setNotice(`Đã lưu biến ${draft.name}.`);
+    setDraft(null);
+  };
+  const remove = (v: QueryVar) => {
+    const list = savedRef.current.filter((x) => x.id !== v.id);
+    onSave(list);
+    savedRef.current = list;
+    if (draft?.id === v.id) setDraft(null);
+    setNotice(`Đã xoá biến ${v.name}.`);
+  };
+  const duplicate = (v: QueryVar) => guard(() => {
+    const list = savedRef.current;
+    const fresh = newQueryVar(list);
+    let name = `${v.name}_copy`;
+    for (let i = 2; list.some((x) => x.name === name); i++) name = `${v.name}_copy${i}`;
+    setDraft({ ...v, id: fresh.id, name });
+    setNotice(null);
+  });
 
   return (
-    <div className="modal-backdrop" onClick={close}>
+    <div className="modal-backdrop" onClick={() => guard(onClose)}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ width: 'min(860px, 96vw)', maxHeight: '90vh', overflow: 'auto' }}>
         <div className="status-line" style={{ marginBottom: 10 }}>
           <h3 style={{ margin: 0, flex: 1 }}>𝑥 Biến truy vấn</h3>
-          <button className="ghost sm" onClick={close}>✕</button>
+          <button className="ghost sm" onClick={() => guard(onClose)}>✕</button>
         </div>
         <VarGuide open={guideOpen} onToggle={toggleGuide} />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {draft.map((v) => (
-            <VarRow
+
+        <div className="status-line" style={{ marginBottom: 6, gap: 8 }}>
+          <b style={{ fontSize: 13 }}>Biến đã lưu ({vars.length})</b>
+          <span className="xhint" style={{ flex: 1 }}>lưu lâu dài, dùng chung cho tab ES · MongoDB · PostgreSQL và xuất file</span>
+          <button className="ghost sm" onClick={() => guard(() => { setDraft(newQueryVar(savedRef.current)); setNotice(null); })}>+ Biến mới</button>
+        </div>
+        {vars.length === 0 && !draft && <div className="xhint">Chưa có biến nào — bấm "+ Biến mới".</div>}
+        <div className="qv-list">
+          {vars.map((v) => (
+            <VarListItem
               key={v.id}
               v={v}
-              all={draft}
-              patch={(p) => setDraft((list) => list.map((x) => (x.id === v.id ? { ...x, ...p } : x)))}
-              remove={() => setDraft((list) => list.filter((x) => x.id !== v.id))}
-              onInsert={() => onInsert(draft, v)}
+              all={vars}
+              connName={connName(v.connectionId)}
+              editing={draft?.id === v.id}
+              onEdit={() => { if (draft?.id !== v.id) guard(() => { setDraft(v); setNotice(null); }); }}
+              onDuplicate={() => duplicate(v)}
+              onDelete={() => remove(v)}
+              onInsert={() => guard(() => onInsert(savedRef.current, v))}
               insertBlocked={insertBlocked}
               insertInto={insertInto}
             />
           ))}
         </div>
+        {notice && <div className="xhint" style={{ marginTop: 6 }}>✓ {notice}</div>}
+
+        {askDiscard && (
+          <div className="qv-ask">
+            Biến <b>{draft?.name}</b> đang sửa chưa lưu.
+            <button className="sm" disabled={!!draftProblem}
+              onClick={() => { const next = askDiscard; setAskDiscard(null); saveDraft(); next(); }}>Lưu rồi tiếp</button>
+            <button className="ghost sm" onClick={() => { const next = askDiscard; setAskDiscard(null); setDraft(null); next(); }}>Bỏ thay đổi</button>
+            <button className="ghost sm" onClick={() => setAskDiscard(null)}>Ở lại sửa tiếp</button>
+          </div>
+        )}
+
+        {draft && (
+          <div className="qv-editor">
+            <div className="status-line" style={{ marginBottom: 6 }}>
+              <b style={{ fontSize: 13 }}>{isNew ? 'Biến mới' : <>Sửa biến <code>{original!.name}</code></>}</b>
+            </div>
+            <VarRow
+              key={draft.id}
+              v={draft}
+              all={withDraft}
+              patch={(p) => setDraft((d) => (d ? { ...d, ...p } : d))}
+              onInsert={() => { if (!draftProblem) { onInsert(withDraft, draft); } }}
+              insertBlocked={insertBlocked}
+              insertInto={insertInto}
+            />
+            {renamedUsers.length > 0 && (
+              <span className="xerr">⚠ biến {renamedUsers.join(', ')} đang dùng tên cũ {`{{${original!.name}}}`} — đổi tên thì nhớ sửa query của chúng.</span>
+            )}
+            <div className="status-line" style={{ marginTop: 8, gap: 8 }}>
+              <span style={{ marginLeft: 'auto' }} />
+              <button className="ghost sm" onClick={() => setDraft(null)}>{dirty ? 'Huỷ thay đổi' : 'Đóng form'}</button>
+              <button className="sm" disabled={!dirty || !!draftProblem} title={draftProblem ?? undefined} onClick={saveDraft}>💾 Lưu biến</button>
+            </div>
+          </div>
+        )}
+
         <div className="status-line" style={{ marginTop: 12, gap: 8 }}>
-          <button className="ghost sm" onClick={() => setDraft((list) => [...list, newQueryVar(list)])}>+ Thêm biến</button>
           <span style={{ marginLeft: 'auto' }} />
-          <button className="ghost sm" onClick={close}>Huỷ</button>
-          <button className="sm" disabled={!dirty} onClick={() => onSave(draft)}>Lưu</button>
+          <button className="ghost sm" onClick={() => guard(onClose)}>Đóng</button>
         </div>
       </div>
     </div>
