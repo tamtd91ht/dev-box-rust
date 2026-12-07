@@ -88,12 +88,45 @@ function git(cwd: string, args: string[], opts: GitOpts = {}): Promise<string> {
  * effort: resolves true on success, false when it fails (offline, no remote) so
  * callers can still fall back to a local-only status read. */
 async function fetchRepo(repo: string): Promise<boolean> {
+  await acquireFetchSlot();
   try {
-    await git(repo, ['fetch', '--prune']);
+    // Nền, không ai ngồi trả lời: cấm git/GCM bật hộp thoại đăng nhập.
+    await git(repo, ['fetch', '--prune'], { env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } });
     return true;
   } catch {
     return false;
+  } finally {
+    releaseFetchSlot();
   }
+}
+
+/**
+ * Tối đa FETCH_CONCURRENCY lệnh `git fetch` chạy cùng lúc trong cả server.
+ *
+ * statusAll/pullAll fetch mọi repo của project song song (project "service" có
+ * 23 repo). Mỗi `git fetch` qua https bật một `git-credential-manager.exe` —
+ * bản của Git for Windows là app .NET Framework 32-bit. Vài chục tiến trình .NET
+ * khởi động cùng một lúc làm Windows cạn tài nguyên khởi tạo, và GCM hiện hộp
+ * thoại ".NET Framework Initialization Error — mscoreei.dll could not be loaded"
+ * (mỗi lượt tự pull 10 phút lại bật vài cái). Xếp hàng thì chậm hơn vài giây
+ * nhưng không còn bão tiến trình.
+ */
+const FETCH_CONCURRENCY = 3;
+let fetchActive = 0;
+const fetchQueue: (() => void)[] = [];
+
+function acquireFetchSlot(): Promise<void> {
+  if (fetchActive < FETCH_CONCURRENCY) {
+    fetchActive++;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => fetchQueue.push(resolve));
+}
+
+function releaseFetchSlot(): void {
+  const next = fetchQueue.shift();
+  if (next) next(); // trao thẳng slot cho lượt đang chờ, fetchActive giữ nguyên
+  else fetchActive--;
 }
 
 /** True when `dir` is the top level of a git working tree. */

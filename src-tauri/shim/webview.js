@@ -185,7 +185,7 @@
     if (el.__s) return el;
     Object.setPrototypeOf(el, Proto);
     el.__s = { id: null, creating: null, waiters: [], loadWaiters: [], url: '', title: '', loading: false,
-      canBack: false, canFwd: false, zoom: 1, muted: false, findReq: 0, findText: '', findIdx: 0, last: '', tick: 0, hiddenStyle: false };
+      canBack: false, canFwd: false, zoom: 1, muted: false, findReq: 0, findText: '', findIdx: 0, last: '', hiddenStyle: false };
     return el;
   }
 
@@ -197,6 +197,8 @@
     s.url = src;
     s.lastSrc = src;
     live.add(el);
+    if (ro) ro.observe(el);
+    kick();
     s.creating = inv('wv_create', { opts: {
       partition: el.getAttribute('partition') || '',
       src: src,
@@ -209,6 +211,7 @@
       byId.set(id, el);
       if (s.wantConsole) inv('wv_cmd', { id: id, cmd: 'console', arg: true });
       s.waiters.splice(0).forEach(function (w) { w.res(id); });
+      kick();
       var ev = new Event('did-attach'); el.dispatchEvent(ev);
     }, function (err) {
       s.creating = null;
@@ -220,6 +223,7 @@
   function destroy(el) {
     var s = st(el);
     live.delete(el);
+    if (ro) ro.unobserve(el);
     if (s.id != null) { inv('wv_destroy', { id: s.id }); byId.delete(s.id); s.id = null; s.last = ''; }
     // Còn đang tạo: create() tự huỷ khi xong (live không còn el).
   }
@@ -235,21 +239,59 @@
     return { x: r.left * d, y: r.top * d, w: r.width * d, h: r.height * d };
   }
 
-  function frame() {
+  // ── Đồng bộ vị trí guest ─────────────────────────────────────────────────
+  // KHÔNG đo mỗi khung hình mãi mãi: getBoundingClientRect ép trình duyệt tính
+  // lại bố cục, và mỗi lần vị trí đổi là một lần dời/đổi cỡ WebView2 con (nháy
+  // trắng). Chỉ đo từng khung trong ACTIVE_FRAMES khung sau một tín hiệu có thể
+  // làm dời chỗ (DOM/class/style đổi, resize, cuộn, transition/animation,
+  // ResizeObserver) — còn đang dời thì gia hạn. Ngoài ra một lượt đo POLL_MS
+  // làm lưới an toàn cho thay đổi bố cục không phát tín hiệu nào.
+  var ACTIVE_FRAMES = 20;
+  var POLL_MS = 500;
+  var framesLeft = 0;
+  var rafOn = false;
+  var boundsSeq = 0;
+
+  function check() {
+    var moved = false;
     live.forEach(function (el) {
       var s = st(el);
-      if ((s.tick++ % 15) === 0) {
-        var cs = getComputedStyle(el);
-        s.hiddenStyle = cs.visibility === 'hidden' || cs.display === 'none';
-      }
+      var cs = getComputedStyle(el);
+      s.hiddenStyle = cs.visibility === 'hidden' || cs.display === 'none';
       if (s.id == null) return;
       var r = rectOf(el);
       var key = r ? [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)].join(',') : 'hidden';
-      if (key !== s.last) { s.last = key; inv('wv_bounds', { id: s.id, rect: r }); }
+      if (key !== s.last) {
+        s.last = key;
+        moved = true;
+        // seq: lệnh chạy bất đồng bộ phía Rust, có thể tới lệch thứ tự → Rust bỏ lệnh cũ.
+        inv('wv_bounds', { id: s.id, rect: r, seq: ++boundsSeq }).catch(function () {});
+      }
     });
-    requestAnimationFrame(frame);
+    return moved;
   }
-  requestAnimationFrame(frame);
+
+  function frame() {
+    rafOn = false;
+    if (!live.size) { framesLeft = 0; return; }
+    if (check()) framesLeft = Math.max(framesLeft, ACTIVE_FRAMES);
+    if (framesLeft-- > 0) { rafOn = true; requestAnimationFrame(frame); }
+  }
+
+  function kick() {
+    framesLeft = ACTIVE_FRAMES;
+    if (!rafOn && live.size) { rafOn = true; requestAnimationFrame(frame); }
+  }
+
+  var ro = typeof ResizeObserver === 'function' ? new ResizeObserver(kick) : null;
+  addEventListener('resize', kick);
+  addEventListener('scroll', kick, { capture: true, passive: true });
+  ['transitionrun', 'transitionend', 'animationstart', 'animationend'].forEach(function (t) {
+    document.addEventListener(t, kick, true);
+  });
+  document.addEventListener('visibilitychange', kick);
+  setInterval(function () { if (!rafOn && live.size && check()) kick(); }, POLL_MS);
+  new MutationObserver(kick).observe(document, { attributes: true, subtree: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
 
   function scan(node, fn) {
     if (node.nodeType !== 1) return;
@@ -269,6 +311,7 @@
         else if (src && src !== s.lastSrc) { s.lastSrc = src; el.loadURL(src); }
         return;
       }
+      kick();
       rec.removedNodes.forEach(function (n) { scan(n, function (el) { if (!el.isConnected && el.__s) destroy(el); }); });
       rec.addedNodes.forEach(function (n) { scan(n, function (el) { upgrade(el); if (el.isConnected) create(el); }); });
     });

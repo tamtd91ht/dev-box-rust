@@ -219,9 +219,20 @@ unsafe fn attach_inner(app: AppHandle, guests: SharedGuests, id: u32, ctl: &ICor
             if let Some(args) = args {
                 let _ = args.ProcessFailedKind(&mut kind);
             }
-            let reason = if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE { "unresponsive" } else { "crashed" };
-            emit_host(&a, id, "render-process-gone", json!({ "details": { "reason": reason } }));
-            emit_host(&a, id, "crashed", json!({}));
+            // Chỉ renderer của CHÍNH trang chết mới là "render-process-gone" (component
+            // tự nạp lại trang khi nhận sự kiện này). Trước đây mọi loại đều bị coi là
+            // crash, nên trang treo vài giây (UNRESPONSIVE), GPU process khởi động lại
+            // (bắn cho MỌI webview) hay iframe chết đều làm guest nạp lại, trắng màn hình,
+            // mất trạng thái. Electron cũng tách 'unresponsive' khỏi 'render-process-gone'.
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                emit_host(&a, id, "render-process-gone", json!({ "details": { "reason": "crashed" } }));
+                emit_host(&a, id, "crashed", json!({}));
+            } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
+                println!("[guest {id}] trang không phản hồi (renderer treo)");
+                emit_host(&a, id, "unresponsive", json!({}));
+            } else {
+                println!("[guest {id}] tiến trình phụ của WebView2 thoát (kind={})", kind.0);
+            }
             Ok(())
         })),
         &mut tok,

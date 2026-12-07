@@ -191,6 +191,10 @@ export default function WorkspaceView({
       } catch {
         /* not attached yet */
       }
+      // Bản v2 (Tauri, có shim `__dvbxShim`): guest là WebView2 riêng, Rust đặt
+      // đúng kích thước theo khung → KHÔNG cần nắn. Nắn ở đây là bắt Zalo dựng lại
+      // bố cục hai lần mỗi lần mở tab Workspace (đơ + nháy trắng).
+      if ((window as unknown as { __dvbxShim?: boolean }).__dvbxShim) return;
       // Force a distinct size then restore CSS sizing → two resize events make
       // Electron recompute the guest's viewport to match the visible box.
       nudging = true;
@@ -232,15 +236,23 @@ export default function WorkspaceView({
     if (!el) return;
     const expr = plugin.unreadScript ?? (plugin.capture ? buildCollectorScript(plugin.capture) : DEFAULT_UNREAD_EXPR);
     let stopped = false;
+    // Trang đang bận/treo thì lượt trước chưa xong: đừng xếp thêm lượt mới, không
+    // thì lúc trang tỉnh lại sẽ phải chạy dồn cả chục lượt quét DOM một lúc.
+    let inFlight = false;
 
     const poll = () => {
-      if (stopped) return;
+      if (stopped || inFlight) return;
       let p: Promise<unknown> | undefined;
       try {
         p = el.executeJavaScript(expr, false);
       } catch {
         return; // guest not attached yet
       }
+      inFlight = !!p;
+      const clear = () => {
+        inFlight = false;
+      };
+      p?.then(clear, clear);
       p?.then((raw) => {
         // Both shapes are accepted so a plugin can use either collector.
         const res = typeof raw === 'number' ? { u: raw, m: [] } : (raw as CollectResult | null);

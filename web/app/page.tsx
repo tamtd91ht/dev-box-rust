@@ -1284,7 +1284,7 @@ export default function Home() {
           <HardReloadButton />
           {/* Desktop only: chế độ server (prod/dev/turbo), nhớ cho lần mở sau. */}
           <ServerModeButton />
-          {/* Desktop only: log của shell + next dev, ẩn mặc định. */}
+          {/* Log của shell + next (luôn hiện nút; drawer ẩn mặc định). */}
           <DesktopConsole />
           {/* Trợ lý AI: mở/đóng bảng chat neo bên phải (components/AiChat.tsx).
               Đặt CUỐI footer = góc phải dưới cửa sổ: luôn thấy ở mọi tab, mọi vị

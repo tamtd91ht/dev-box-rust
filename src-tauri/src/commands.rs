@@ -19,14 +19,22 @@ pub async fn wv_create(app: AppHandle, g: State<'_, SharedGuests>, opts: CreateO
     g.inner().create(&app, opts).await
 }
 
-#[tauri::command]
-pub fn wv_destroy(g: State<'_, SharedGuests>, id: u32) {
-    g.destroy(id);
-}
+// Lệnh `fn` thường của Tauri chạy trên LUỒNG GIAO DIỆN: lệnh nào chậm là cả cửa
+// sổ đơ. Mọi lệnh ở đây là `async` (chạy trên pool tokio); thao tác webview bên
+// trong tự được Tauri chuyển về luồng giao diện, còn việc có thể chặn
+// (ShellExecute, file system) đi qua `spawn_blocking`.
 
 #[tauri::command]
-pub fn wv_bounds(g: State<'_, SharedGuests>, id: u32, rect: Option<Rect>) {
-    g.set_bounds(id, rect);
+pub async fn wv_destroy(g: State<'_, SharedGuests>, id: u32) -> R<()> {
+    g.destroy(id);
+    Ok(())
+}
+
+/// `seq` tăng dần từ shim: lệnh async có thể tới lệch thứ tự, lệnh cũ hơn lệnh đã áp thì bỏ.
+#[tauri::command]
+pub async fn wv_bounds(g: State<'_, SharedGuests>, id: u32, rect: Option<Rect>, seq: Option<u64>) -> R<()> {
+    g.set_bounds(id, rect, seq);
+    Ok(())
 }
 
 /// DevTools Protocol thô: executeJavaScript, sendInputEvent, capturePage… đều đi qua đây.
@@ -38,7 +46,7 @@ pub async fn wv_cdp(g: State<'_, SharedGuests>, id: u32, method: String, params:
 }
 
 #[tauri::command]
-pub fn wv_cmd(g: State<'_, SharedGuests>, id: u32, cmd: String, arg: Option<Value>) -> R<()> {
+pub async fn wv_cmd(g: State<'_, SharedGuests>, id: u32, cmd: String, arg: Option<Value>) -> R<()> {
     let wv = guest(&g, id)?;
     let arg = arg.unwrap_or(Value::Null);
     match cmd.as_str() {
@@ -139,13 +147,14 @@ pub async fn ws_cookies(g: State<'_, SharedGuests>, partition: String, names: Op
 }
 
 #[tauri::command]
-pub fn ws_open_external(url: String) -> Value {
+pub async fn ws_open_external(url: String) -> R<Value> {
     let l = url.to_lowercase();
     if ["javascript:", "data:", "file:", "blob:"].iter().any(|p| l.starts_with(p)) {
-        return json!({ "ok": false, "error": "scheme bị chặn" });
+        return Ok(json!({ "ok": false, "error": "scheme bị chặn" }));
     }
-    crate::desktop::open_external(&url);
-    json!({ "ok": true })
+    // ShellExecuteW có thể chặn vài giây (mở trình duyệt, ứng dụng xử lý giao thức).
+    tauri::async_runtime::spawn_blocking(move || crate::desktop::open_external(&url)).await.map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
 }
 
 #[tauri::command]
@@ -231,15 +240,19 @@ pub async fn ext_reload(g: State<'_, SharedGuests>) -> R<Value> {
 }
 
 #[tauri::command]
-pub fn ext_open_dir() -> Value {
-    let d = crate::extensions::dir();
-    match std::fs::create_dir_all(&d) {
-        Ok(()) => {
-            crate::desktop::open_external(&d.to_string_lossy());
-            json!({ "ok": true })
+pub async fn ext_open_dir() -> R<Value> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let d = crate::extensions::dir();
+        match std::fs::create_dir_all(&d) {
+            Ok(()) => {
+                crate::desktop::open_external(&d.to_string_lossy());
+                json!({ "ok": true })
+            }
+            Err(e) => json!({ "ok": false, "error": e.to_string() }),
         }
-        Err(e) => json!({ "ok": false, "error": e.to_string() }),
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// `window.browserExtCookies.get` — chỉ partition browser-*, bắt buộc có domain.

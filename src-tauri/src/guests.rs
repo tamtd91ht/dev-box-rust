@@ -9,12 +9,12 @@
 //!     liệu riêng: mọi guest dùng chung MỘT browser process (cookie vẫn tách
 //!     biệt). Electron tách mỗi partition một session nhưng vẫn phải mang theo
 //!     Chromium riêng của nó.
-//!   • Guest bị ẩn (tab khác, modal đè) → `MemoryUsageTargetLevel=Low`. Guest
-//!     thường (Browser, Links…) còn bị `IsVisible=false` (Chromium giảm tốc
+//!   • Guest thường (Browser, Links…) bị ẩn (tab khác, modal đè) →
+//!     `MemoryUsageTargetLevel=Low` và `IsVisible=false` (Chromium giảm tốc
 //!     timer/render), ẩn quá `suspend_after()` (mặc định 5 phút) thì `TrySuspend` (đóng băng hẳn,
 //!     hiện lại là chạy tiếp).
 //!   • Guest **workspace** (`ws-*`, `zaloapi-*`: Zalo, Telegram…) KHÔNG bị đóng
-//!     băng hay giảm tốc: automation đọc/gửi tin trong đó khi người dùng đang ở
+//!     băng, giảm tốc hay hạ bộ nhớ xuống Low: automation đọc/gửi tin trong đó khi người dùng đang ở
 //!     tab khác. Chỉ dời ra ngoài màn hình — đúng như bản Electron
 //!     (`backgroundThrottling:false`).
 //!
@@ -83,6 +83,8 @@ struct Guest {
     hidden_since: Option<Instant>,
     suspended: bool,
     rect: Option<Rect>,
+    /// `seq` của lệnh wv_bounds đã áp gần nhất (lệnh tới trễ, cũ hơn thì bỏ).
+    bounds_seq: u64,
     /// Popup extension (`chrome-extension://…` trong guest browser-*): không bắt
     /// phím tắt kiểu trình duyệt, không được tự điều hướng ra web.
     ext_popup: bool,
@@ -326,6 +328,7 @@ impl Guests {
                 hidden_since: if o.rect.is_some() { None } else { Some(Instant::now()) },
                 suspended: false,
                 rect: o.rect,
+                bounds_seq: 0,
                 ext_popup,
             },
         );
@@ -375,9 +378,15 @@ impl Guests {
     }
 
     /// Đặt vị trí (toạ độ vật lý trong cửa sổ). `None`/0×0 = ẩn.
-    pub fn set_bounds(&self, id: u32, rect: Option<Rect>) {
+    pub fn set_bounds(&self, id: u32, rect: Option<Rect>, seq: Option<u64>) {
         let mut m = self.map.lock().unwrap();
         let Some(g) = m.get_mut(&id) else { return };
+        if let Some(seq) = seq {
+            if seq <= g.bounds_seq {
+                return;
+            }
+            g.bounds_seq = seq;
+        }
         let visible = rect.is_some_and(|r| r.w >= 1.0 && r.h >= 1.0);
         if visible {
             let r = rect.unwrap();
@@ -387,7 +396,9 @@ impl Guests {
             }
             if g.hidden_since.is_some() {
                 let _ = g.webview.show();
-                crate::guest_events::set_memory_low(&g.webview, false);
+                if !keep_running(&g.partition) {
+                    crate::guest_events::set_memory_low(&g.webview, false);
+                }
                 g.hidden_since = None;
                 g.suspended = false; // hiện lại thì WebView2 tự resume
             }
@@ -396,11 +407,13 @@ impl Guests {
             g.hidden_since = Some(Instant::now());
             if keep_running(&g.partition) {
                 // Workspace: dời ra ngoài, vẫn "đang hiện" với Chromium → không giảm tốc.
+                // Cũng KHÔNG hạ bộ nhớ xuống LOW: trang vẫn chạy automation, bộ nhớ bị
+                // đẩy ra pagefile rồi kéo vào liên tục làm cả máy ì.
                 let _ = g.webview.set_position(PhysicalPosition::new(OFFSCREEN, OFFSCREEN));
             } else {
                 let _ = g.webview.hide();
+                crate::guest_events::set_memory_low(&g.webview, true);
             }
-            crate::guest_events::set_memory_low(&g.webview, true);
         }
     }
 
