@@ -354,41 +354,37 @@ export async function getStatus(fetch = false): Promise<UpdateStatus> {
 /**
  * Suy ra việc cần làm tiếp từ danh sách file đã đổi.
  *
- * Thứ tự ưu tiên là có chủ đích — nặng nhất thắng: đụng package.json thì phải
- * cài lại rồi mới khởi động lại được, nên 'install' bao trùm 'restart'.
+ * `git diff --name-only` trả đường dẫn tính từ GỐC repo (`web/…`, `src-tauri/…`),
+ * dù git chạy trong `web/`.
  *
- *   package.json / package-lock.json → 'install'  (cần npm install)
- *   electron/**                      → 'restart'  (main process không hot-reload)
- *   còn lại, server DEV              → 'reload'   (next dev tự biên dịch, F5 là đủ)
- *   còn lại, server PRODUCTION       → 'restart'  (đang phục vụ bản build cũ —
- *                                       khởi động lại để shell `next build` lại)
+ * v2 (vỏ Rust): mở lại app là vỏ tự làm hết theo `src-tauri/src/autobuild.rs`:
+ * build lại exe Rust, `npm install` khi package.json/lock đổi, `next build` khi code
+ * giao diện đổi. Nên mọi thay đổi chỉ cần 'restart'; riêng server DEV mà chỉ đổi
+ * giao diện thì F5 là đủ ('reload').
  */
 function decideFollowUp(files: string[]): { followUp: FollowUp; reason: string } {
   const norm = files.map((f) => f.replace(/\\/g, '/'));
 
-  const deps = norm.filter((f) => f === 'package.json' || f === 'package-lock.json');
-  if (deps.length > 0) {
-    return {
-      followUp: 'install',
-      reason: 'Danh sách thư viện đã đổi — cần cài lại rồi khởi động lại app.',
-    };
-  }
-
-  const electron = norm.filter((f) => f.startsWith('electron/'));
-  if (electron.length > 0) {
+  if (norm.some((f) => /^(web\/)?package(-lock)?\.json$/.test(f))) {
     return {
       followUp: 'restart',
-      reason: 'Phần vỏ desktop đã đổi — cần khởi động lại app để nhận.',
+      reason: 'Danh sách thư viện đã đổi — mở lại app, app tự npm install rồi build lại (vài phút).',
     };
   }
 
-  // `next start` (mặc định của desktop shell từ khi tối ưu RAM) phục vụ code
-  // ĐÃ build — F5 vẫn là trang cũ. Khởi động lại thì shell thấy HEAD lệch
-  // build-info và tự build lại trước khi start.
+  if (norm.some((f) => f.startsWith('src-tauri/') || f.startsWith('electron/'))) {
+    return {
+      followUp: 'restart',
+      reason: 'Phần vỏ desktop (Rust) đã đổi — mở lại app, app tự build lại lõi rồi mở bản mới.',
+    };
+  }
+
+  // `next start` phục vụ code ĐÃ build — F5 vẫn là trang cũ. Mở lại app thì vỏ thấy
+  // code mới hơn .next/BUILD_ID và tự build lại trước khi start.
   if (process.env.NODE_ENV === 'production') {
     return {
       followUp: 'restart',
-      reason: 'App đang chạy bản build — cần khởi động lại (tự build lại) để nhận giao diện mới.',
+      reason: 'App đang chạy bản build — mở lại app (tự build lại) để nhận giao diện mới.',
     };
   }
 

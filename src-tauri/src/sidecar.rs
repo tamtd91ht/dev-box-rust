@@ -2,8 +2,11 @@
 //!
 //! Chạy bằng Node hệ thống (`node`, hoặc `DEVBOX_NODE`) chứ không phải
 //! Electron-làm-Node như bản cũ. Mặc định chế độ prod (`next start`), vì `next dev`
-//! giữ cả bộ biên dịch webpack trong RAM (thường 1–2 GB). Chưa có bản build thì
-//! build một lần trước.
+//! giữ cả bộ biên dịch webpack trong RAM (thường 1–2 GB).
+//!
+//! Trước khi start, bản chạy từ repo tự làm cho code mới nhất chạy được: build lại exe
+//! Rust, `npm install`, `next build` khi cần. Quy tắc "khi nào cần" chỉ nằm ở
+//! `autobuild.rs`; file này chỉ chạy các bước theo thứ tự.
 //!
 //! Tiến trình con nằm chung Job Object với app (xem `job::adopt_children`), nên
 //! app chết kiểu gì thì Node cũng chết theo, không để lại tiến trình mồ côi giữ cổng.
@@ -17,6 +20,9 @@ use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
+use tauri::AppHandle;
+
+use crate::autobuild;
 use crate::config::{AppConfig, NextMode};
 
 const LOG_CAP: usize = 300;
@@ -68,13 +74,13 @@ impl Sidecar {
         self.inner.lock().unwrap().log.iter().cloned().collect()
     }
 
-    fn set(&self, phase: Phase, message: impl Into<String>) {
+    pub(crate) fn set(&self, phase: Phase, message: impl Into<String>) {
         let mut g = self.inner.lock().unwrap();
         g.phase = Some(phase);
         g.message = message.into();
     }
 
-    fn push_log(&self, line: String) {
+    pub(crate) fn push_log(&self, line: String) {
         let mut g = self.inner.lock().unwrap();
         if g.log.len() >= LOG_CAP {
             g.log.pop_front();
@@ -83,12 +89,19 @@ impl Sidecar {
     }
 
     /// Khởi động Next ở nền; trả về ngay. Trạng thái đọc qua `status()`.
-    pub fn spawn(&self, cfg: &AppConfig) {
+    pub fn spawn(&self, cfg: &AppConfig, app: AppHandle) {
         let me = self.clone();
         let web = cfg.web_dir.clone();
         let port = cfg.next_port;
         let mode = cfg.next_mode;
         tauri::async_runtime::spawn(async move {
+            // 1. Lõi Rust mới → build lại rồi mở exe mới; Next chưa chạy nên không tốn gì thêm.
+            autobuild::cleanup_old_exe();
+            if let Some(job) = autobuild::rust_job() {
+                if let autobuild::RustOutcome::Relaunched = autobuild::rebuild_rust(&me, &app, job).await {
+                    return;
+                }
+            }
             if let Err(e) = me.run(web, port, mode).await {
                 me.push_log(format!("[devbox] {e}"));
                 me.set(Phase::Failed, format!("Không chạy được server giao diện: {e}"));
@@ -97,6 +110,11 @@ impl Sidecar {
     }
 
     async fn run(&self, web: std::path::PathBuf, port: u16, mode: NextMode) -> Result<(), String> {
+        let repo = autobuild::repo_mode();
+        // 2. Thư viện web đổi (package.json / lock) → npm install.
+        if repo && autobuild::deps_stale(&web) {
+            autobuild::install_deps(self, &web).await?;
+        }
         let next_bin = web.join("node_modules").join("next").join("dist").join("bin").join("next");
         if !next_bin.is_file() {
             return Err(format!(
@@ -105,8 +123,13 @@ impl Sidecar {
             ));
         }
 
+        // 3. Code giao diện mới hơn bản build → next build. Bản cài không bao giờ build
+        //    (chỉ có node_modules production): thiếu .next là bộ cài hỏng.
         let first = !web.join(".next").join("BUILD_ID").is_file();
-        if mode == NextMode::Prod && (first || build_stale(&web)) {
+        if mode == NextMode::Prod && first && !repo {
+            return Err("bản cài thiếu web/.next — cài lại bộ cài".into());
+        }
+        if mode == NextMode::Prod && (first || (repo && autobuild::web_stale(&web))) {
             self.set(
                 Phase::Building,
                 if first { "Lần đầu chạy: đang build giao diện (vài phút)…" } else { "Có code giao diện mới: đang build lại (vài phút)…" },
@@ -157,10 +180,18 @@ impl Sidecar {
     /// Chạy `node <args>` trong `web/`, đẩy stdout/stderr vào log. Trả về mã thoát.
     async fn run_node(&self, web: &std::path::Path, args: &[&str]) -> Result<Option<i32>, String> {
         let node = node_path(web);
-        let mut cmd = Command::new(&node);
+        self.run_cmd(std::path::Path::new(&node), args, web, "next").await
+    }
+
+    /// Chạy một chương trình (không qua shell, không cửa sổ console), đẩy stdout/stderr
+    /// vào log với nhãn `tag`. Trả về mã thoát.
+    pub(crate) async fn run_cmd(&self, program: &std::path::Path, args: &[&str], cwd: &std::path::Path, tag: &'static str) -> Result<Option<i32>, String> {
+        let node = program.display().to_string();
+        let mut cmd = Command::new(program);
         cmd.args(args)
-            .current_dir(web)
+            .current_dir(cwd)
             .env("NEXT_TELEMETRY_DISABLED", "1")
+            .env("CARGO_TERM_COLOR", "never")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -173,8 +204,8 @@ impl Sidecar {
         let mut child = cmd.spawn().map_err(|e| format!("không chạy được `{node}`: {e} (cài Node hoặc đặt DEVBOX_NODE)"))?;
 
         for (stream, tag) in [
-            (child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), "next"),
-            (child.stderr.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), "next!"),
+            (child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), tag),
+            (child.stderr.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), tag),
         ] {
             if let Some(s) = stream {
                 let me = self.clone();
@@ -194,30 +225,7 @@ impl Sidecar {
 
 /// Node dùng cho sidecar: `DEVBOX_NODE` → `node/node.exe` cạnh `web/` (bản cài
 /// bằng installer mang Node theo) → `node` trên PATH.
-/// Code giao diện trong `web/` mới hơn bản build `.next` → phải build lại trước khi `next start`
-/// (chạy thẳng từ repo: sửa code xong chỉ cần đóng / mở app, giống v1).
-fn build_stale(web: &std::path::Path) -> bool {
-    let Ok(built) = std::fs::metadata(web.join(".next").join("BUILD_ID")).and_then(|m| m.modified()) else {
-        return true;
-    };
-    const SRC: &[&str] = &[
-        "app", "components", "lib", "bot", "comfy", "public", "types",
-        "instrumentation.ts", "next.config.js", "package.json", "package-lock.json", "tsconfig.json",
-    ];
-    SRC.iter().any(|p| newer_than(&web.join(p), built))
-}
-
-fn newer_than(p: &std::path::Path, t: std::time::SystemTime) -> bool {
-    let Ok(m) = std::fs::symlink_metadata(p) else { return false };
-    if m.is_dir() {
-        let Ok(rd) = std::fs::read_dir(p) else { return false };
-        rd.flatten().any(|e| e.file_name() != "node_modules" && newer_than(&e.path(), t))
-    } else {
-        m.modified().map(|x| x > t).unwrap_or(false)
-    }
-}
-
-fn node_path(web: &std::path::Path) -> String {
+pub(crate) fn node_path(web: &std::path::Path) -> String {
     if let Ok(p) = std::env::var("DEVBOX_NODE") {
         if !p.trim().is_empty() {
             return p;

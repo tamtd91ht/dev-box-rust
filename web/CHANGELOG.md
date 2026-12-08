@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Desktop v2 — mở lại app là chạy code mới nhất, kể cả phần Rust.** Lúc mở, bản chạy từ repo tự làm
+  theo thứ tự: build lại exe Rust (rồi mở lại bằng exe mới), `npm install` khi package.json/lock đổi,
+  `next build` khi code giao diện đổi. Một quy tắc chung cho cả ba bước: nguồn mới hơn sản phẩm thì làm lại
+  (`src-tauri/src/autobuild.rs`, xem README "Quy tắc chung"). Build Rust lỗi thì vẫn chạy bản cũ, hiện toast và
+  không thử lại tới khi code đổi. Bản cài không bao giờ tự build. Nút Cập nhật giờ báo "mở lại app" cho mọi
+  thay đổi (trước đây nhận sai đường dẫn `web/package.json` của v2). `features.rs` được tách thành
+  `features/` theo chủ đề.
+  _Chưa kiểm:_ chưa chạy trọn luồng tự build Rust trong app thật (app của người dùng đang mở). Mới kiểm bằng
+  `cargo test` (có test cho quy tắc mtime), type-check web, và `cargo build --release`.
+
+### Security
+
+- **Desktop v2 — guest không còn gọi được lệnh IPC của app.** Capability trước khai theo cửa sổ `main`, nên
+  guest (trang web ngoài, webview con trong cửa sổ đó) cũng được quyền. Chỉ danh sách URL `127.0.0.1` chặn,
+  nên trang mở ở `http://127.0.0.1:xxxx` trong tab Browser gọi được mọi lệnh (CDP, cookie, giải mã mật khẩu…).
+  Giờ capability khai theo webview: `main`, `tf`, `term-*`. Địa chỉ Remote bắt đầu bằng `-` hay `/` bị từ chối,
+  để không thành cờ dòng lệnh của AnyDesk/TeamViewer/VNC.
+  _Chưa kiểm:_ chưa thử trong app thật rằng cửa sổ chính, dịch nổi, terminal rời vẫn gọi được lệnh.
+
 ### Added
 
 - **MongoDB › Dữ liệu — ô Projection nhận danh sách field cách nhau bởi dấu phẩy.** Ngoài JSON như cũ

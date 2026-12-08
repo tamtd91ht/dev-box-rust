@@ -1,6 +1,7 @@
 // Ẩn cửa sổ console ở bản release (bản debug giữ console để xem log).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autobuild;
 mod bridge;
 mod commands;
 mod config;
@@ -135,7 +136,7 @@ fn main() {
             });
 
             features::wipe_build_if_requested(&cfg.web_dir, cfg.next_mode);
-            side.spawn(&cfg);
+            side.spawn(&cfg, app.handle().clone());
             // Bảng dịch nổi: chỉ tạo khi server giao diện đã lên (trang phải nạp được).
             {
                 let (h, side, url, js) = (app.handle().clone(), side.clone(), gateway_url.clone(), init.clone());

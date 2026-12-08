@@ -47,11 +47,31 @@ cargo build --release                    # → src-tauri/target/release/vhs-devb
 exe tự tạo shortcut **"VHS DevBox 2"** ở Start Menu (+ Desktop lần đầu), kèm AppUserModelID
 `com.vihat.vhs-devbox` cho toast, và đăng ký "Open with → VHS DevBox 2" cho các đuôi file
 (`open_with.rs`, cùng khoá HKCU với `installer-hooks.nsh`). App đọc `web\.env.local` và `web\configs\` của repo mỗi lần mở.
-Thêm tính năng thì chỉ cần đóng / mở app, giống v1:
+Thêm tính năng thì **chỉ cần đóng rồi mở lại app**: lúc mở, vỏ tự làm cho code mới nhất của
+repo chạy được (`src-tauri/src/autobuild.rs`). Màn hình chờ hiện bước đang chạy và log.
 
-- Sửa `web/`: lúc mở app, code trong `web/` mới hơn `.next/BUILD_ID` thì tự `next build` trước.
-- Sửa Rust: exe đang chạy vẫn đổi tên được, nên `mv vhs-devbox.exe vhs-devbox.exe.old` rồi
-  `cargo build --release`, không cần đóng app trước.
+| Thứ tự | Đổi gì | App tự làm | Nguồn ⟶ sản phẩm (so mtime) |
+|---|---|---|---|
+| 1 | Rust (`src-tauri/src`, `shim`, `capabilities`, `Cargo.*`, `build.rs`…) | `cargo build --release`, rồi mở lại bằng exe mới | `RUST_SOURCES` ⟶ exe đang chạy |
+| 2 | `web/package.json`, `package-lock.json` | `npm install` (npm-cli.js cạnh node.exe) | ⟶ `web/node_modules/.package-lock.json` |
+| 3 | Code giao diện (`app`, `components`, `lib`, `public`…) | `next build` (chỉ chế độ Prod) | `WEB_SOURCES` ⟶ `web/.next/BUILD_ID` |
+
+- **Một quy tắc duy nhất: nguồn mới hơn sản phẩm thì làm lại.** Tính cả mtime thư mục, nên xoá
+  một file cũng bị nhận ra. Không có file stamp riêng: build tay (`npm run build`, `cargo build --release`)
+  cũng được tính, mở app không build lại lần nữa.
+- **Build Rust khi exe đang chạy**: exe được đổi tên thành `vhs-devbox.exe.old` rồi chép lại một bản ở
+  tên cũ, sau đó cargo ghi đè bản chép đó. Build bị ngắt giữa chừng thì shortcut vẫn mở được bản cũ.
+  Lần mở sau tự xoá `.old`.
+- **Build Rust lỗi** thì app vẫn chạy bản cũ, hiện toast và ghi log (`/__devbox/logs`). Nó cũng để lại
+  dấu `target/release/vhs-devbox.build-failed`, nên lần mở sau không build lại cùng một đống code lỗi.
+  Sửa code xong (mtime mới hơn dấu) thì nó thử lại.
+- Cần `cargo` trên PATH (hoặc `%USERPROFILE%\.cargo\bin`). Không có cargo thì bỏ qua bước 1.
+- **Bản cài không bao giờ tự cài / build** (`config::is_installed`): nó chỉ có `node_modules` production
+  và không có cargo. Bản cài thiếu `web\.next` thì báo cài lại.
+- Đổi `.env.local` **không** kích hoạt build: cờ server được đọc lúc chạy.
+
+Muốn build tay khi app đang mở thì làm như vỏ: đổi tên `vhs-devbox.exe` thành `vhs-devbox.exe.old`
+rồi `cargo build --release`.
 
 `find_root` bỏ qua `target/<profile>/web` (bản sao do build bộ cài để lại) để luôn lấy `web/` của repo.
 
@@ -105,15 +125,15 @@ với v1.
 | Tab Workspace (Zalo/Telegram…), Browser, Links: `<webview>` giả lập trên WebView2 con | ✅ Rust |
 | Niêm phong mật khẩu (tương thích safeStorage v1), phím tắt trong guest | ✅ Rust |
 | Extension trình duyệt: danh sách, nạp/tắt/gỡ/nạp lại, popup, `chrome.tabs`/`chrome.cookies` | ✅ Rust |
-| fetchImage (avatar), xuất Google Doc + link ẩn, htmlToPdf, 🔕 tắt thông báo, openRemote | ✅ Rust (`features.rs`) |
-| Chụp vùng cửa sổ chính cho trợ lý AI, cửa sổ terminal rời, nháy taskbar khi Monitor critical | ✅ Rust (`features.rs`) |
-| Khởi động lại, Nạp lại sạch (kể cả xoá cache build), chế độ server Prod/Dev/Turbo, cài đặt tải file | ✅ Rust (`features.rs`) |
+| fetchImage (avatar), xuất Google Doc + link ẩn, htmlToPdf, 🔕 tắt thông báo, openRemote | ✅ Rust (`features/`) |
+| Chụp vùng cửa sổ chính cho trợ lý AI, cửa sổ terminal rời, nháy taskbar khi Monitor critical | ✅ Rust (`features/`) |
+| Khởi động lại, Nạp lại sạch (kể cả xoá cache build), chế độ server Prod/Dev/Turbo, cài đặt tải file | ✅ Rust (`features/`) |
 | Dịch nổi (Ctrl+Shift+Y, kéo chấm, chừa chỗ cho trợ lý AI) | ✅ Rust (`translate.rs`) |
 | Mở file từ Explorer ("Open with", một app duy nhất), kéo thả file vào cửa sổ | ✅ Rust + hook NSIS |
 | Ctrl+click / chuột giữa trong Links mở tab trong app | ✅ Rust |
 | Nút "文 Dịch" cạnh chữ bôi đen trong guest | ✅ Rust (`guests.rs`, isolated world `dbx-tf`) |
 | Menu chuột phải "Dịch" | ❌ chưa có (dùng nút 文 hoặc Ctrl+Shift+Y) |
-| Toast Windows khi Monitor critical | ✅ Rust (`features.rs`, `tauri-winrt-notification`) |
+| Toast Windows khi Monitor critical | ✅ Rust (`features/notify.rs`, `tauri-winrt-notification`) |
 | DevTools dock trong khung | ⛔ WebView2 không nhúng được DevTools vào webview — giữ cửa sổ DevTools rời |
 
 ### `<webview>` trên WebView2
@@ -188,6 +208,34 @@ renderer chạy ngay lúc mở app.
   thả native và đưa từng file qua kênh "Open with", nên vùng thả trong trang không còn đổi màu khi rê file.
 - **Ctrl+click**: WebView2 không báo "mở tab nền", nên `GUEST_INIT` tự mở link với dấu `#__dvbxbg:` và
   Rust gỡ dấu trước khi định tuyến.
+
+## Quy tắc chung (để các commit không đá nhau)
+
+Mỗi việc chỉ có **một chỗ quyết định**. Thêm tính năng thì sửa đúng chỗ đó, đừng viết thêm
+một quy tắc song song ở nơi khác.
+
+| Việc | Chỗ duy nhất |
+|---|---|
+| Khi nào `npm install` / `next build` / `cargo build` lúc mở app | `src-tauri/src/autobuild.rs` (`WEB_SOURCES`, `RUST_SOURCES`, `deps_stale`, `web_stale`, `rust_job`) |
+| Thứ tự các bước lúc khởi động (Rust → npm → next build → next start) | `Sidecar::spawn` / `Sidecar::run` trong `sidecar.rs` |
+| Nút Cập nhật báo cần làm gì sau `git pull` | `decideFollowUp` trong `web/lib/selfUpdate.ts` (v2 chỉ còn `restart` / `reload`, vì mở lại app là đủ) |
+| Mở lại app (nút Khởi động lại, sau build Rust) | `features::relaunch` / `relaunch_exe`, luôn mở exe ở tên thật (`autobuild::canonical_exe`) |
+| Ai được gọi lệnh IPC | `capabilities/default.json`, khai theo **webview** (`main`, `tf`, `term-*`) |
+| Bản cài hay bản repo | `config::is_installed` (có `uninstall.exe` cạnh exe) |
+
+- **Thêm lệnh IPC mới**: viết `#[tauri::command]` trong module hợp chủ đề dưới `src/features/`
+  (`guest_fetch`, `remote`, `notify`, `app_windows`, `lifecycle`, `downloads`, `shortcuts`), hoặc tạo module
+  mới, rồi khai ở **cả ba chỗ**: `generate_handler!` trong `main.rs`, `build.rs`, `capabilities/default.json`.
+  Thiếu chỗ nào thì lệnh bị chặn mà không báo gì rõ ràng.
+- **Capability khai theo webview, không theo cửa sổ.** Guest (`guest-N`, trang web ngoài) là webview
+  con nằm *trong* cửa sổ `main`. Khai `"windows": ["main"]` là guest cũng có quyền gọi mọi lệnh, chỉ
+  còn danh sách URL `127.0.0.1` chặn: guest mở `http://127.0.0.1:xxxx` là gọi được hết. Webview mới
+  của app cần IPC thì thêm label của nó vào `"webviews"`. Guest thì không bao giờ được thêm.
+- **Thêm thư mục nguồn mới** cho `web/` (vd `web/hooks/`) hoặc `src-tauri/` thì thêm vào
+  `WEB_SOURCES` / `RUST_SOURCES`, không thì sửa trong đó mà mở app không build lại. Thư mục sinh ra
+  lúc build (như `gen/`, `permissions/autogenerated`) thì **không** thêm, kẻo build lại mãi.
+- **Đừng thêm bước build / cài ở chỗ khác** (script, nút UI, hook…). Cần thì thêm vào `autobuild.rs`
+  và gọi từ `Sidecar::spawn`.
 
 ## Cách port tiếp một nhóm route
 

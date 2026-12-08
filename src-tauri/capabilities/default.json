@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-gateway",
-  "description": "Cửa sổ chính và cửa sổ terminal rời (term-*) nạp UI từ gateway Rust (127.0.0.1). Chỉ origin này được gọi lệnh của app.",
-  "windows": [
+  "description": "Chỉ webview của app được gọi lệnh: cửa sổ chính (main), bảng dịch nổi (tf), terminal rời (term-*), nạp UI từ gateway 127.0.0.1. Khai theo WEBVIEW chứ không theo cửa sổ: guest (guest-N, trang web ngoài) là webview con nằm TRONG cửa sổ main, khai \"windows\": [\"main\"] là guest cũng được quyền, chỉ còn danh sách URL chặn (guest mở http://127.0.0.1:xxxx là gọi được hết lệnh).",
+  "webviews": [
     "main",
+    "tf",
     "term-*"
   ],
   "remote": {
