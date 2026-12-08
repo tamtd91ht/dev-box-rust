@@ -498,15 +498,74 @@ pub async fn ws_open_terminal(app: AppHandle, info: State<'_, AppInfo>, id: Stri
 
 // ── Cảnh báo critical của Monitor ─────────────────────────────────────────────
 
-/// Cửa sổ không ở trước mặt → nháy nút taskbar tới khi người dùng quay lại.
+/// Cửa sổ không ở trước mặt → nháy nút taskbar tới khi người dùng quay lại, kèm
+/// một toast Windows (tối đa một toast mỗi 15s: chập chờn đỏ/xanh thì chỉ nháy).
+/// Bấm toast → đưa app lên và mở tab Monitor (kênh `alert:open`).
 #[tauri::command]
 pub fn app_alert_critical(app: AppHandle, title: Option<String>, body: Option<String>) {
-    let _ = (title, body);
     let Some(w) = app.get_window("main") else { return };
     if w.is_focused().unwrap_or(false) && !w.is_minimized().unwrap_or(false) {
         return;
     }
     let _ = w.request_user_attention(Some(tauri::UserAttentionType::Critical));
+
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap();
+        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    let title = title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "DevBox Monitor".into());
+    let body = body.unwrap_or_default();
+    // WinRT chặn vài chục ms — không làm trên luồng gọi lệnh.
+    std::thread::spawn(move || {
+        if let Err(e) = show_toast(&app, &title, &body) {
+            eprintln!("[devbox] toast lỗi: {e}");
+        }
+    });
+}
+
+/// AppUserModelID của toast. Bản cài: shortcut Start Menu do bộ cài tạo mang ID
+/// `com.vihat.vhs-devbox` → toast hiện tên + icon app, bấm toast mà app đã tắt thì
+/// Windows mở lại app. Chạy từ source (không có shortcut, không có uninstall.exe): mượn ID của PowerShell
+/// để toast vẫn hiện được.
+#[cfg(windows)]
+fn toast_app_id(app: &AppHandle) -> String {
+    // Bản cài NSIS luôn đặt uninstall.exe cạnh exe của app.
+    let installed = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("uninstall.exe").is_file())).unwrap_or(false);
+    if installed {
+        app.config().identifier.clone()
+    } else {
+        tauri_winrt_notification::Toast::POWERSHELL_APP_ID.to_string()
+    }
+}
+
+#[cfg(windows)]
+fn show_toast(app: &AppHandle, title: &str, body: &str) -> R<()> {
+    use tauri_winrt_notification::{Sound, Toast};
+    let h = app.clone();
+    Toast::new(&toast_app_id(app))
+        .title(title)
+        .text1(body)
+        .sound(Some(Sound::Default))
+        .on_activated(move |_| {
+            if let Some(w) = h.get_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            crate::guests::emit_channel(&h, "alert:open", json!(null));
+            Ok(())
+        })
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+fn show_toast(_: &AppHandle, _: &str, _: &str) -> R<()> {
+    Ok(())
 }
 
 // ── Vòng đời app: khởi động lại, dọn cache, chế độ server ─────────────────────

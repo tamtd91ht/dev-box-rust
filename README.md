@@ -89,8 +89,9 @@ với v1.
 | Dịch nổi (Ctrl+Shift+Y, kéo chấm, chừa chỗ cho trợ lý AI) | ✅ Rust (`translate.rs`) |
 | Mở file từ Explorer ("Open with", một app duy nhất), kéo thả file vào cửa sổ | ✅ Rust + hook NSIS |
 | Ctrl+click / chuột giữa trong Links mở tab trong app | ✅ Rust |
-| Nút "文 Dịch" cạnh chữ bôi đen trong guest, menu chuột phải "Dịch" | ❌ chưa có (dùng Ctrl+Shift+Y) |
-| Toast Windows khi Monitor critical (hiện chỉ nháy taskbar) | ❌ chưa có |
+| Nút "文 Dịch" cạnh chữ bôi đen trong guest | ✅ Rust (`guests.rs`, isolated world `dbx-tf`) |
+| Menu chuột phải "Dịch" | ❌ chưa có (dùng nút 文 hoặc Ctrl+Shift+Y) |
+| Toast Windows khi Monitor critical | ✅ Rust (`features.rs`, `tauri-winrt-notification`) |
 | DevTools dock trong khung | ⛔ WebView2 không nhúng được DevTools vào webview — giữ cửa sổ DevTools rời |
 
 ### `<webview>` trên WebView2
@@ -150,6 +151,13 @@ renderer chạy ngay lúc mở app.
 - **🔕**: chặn ở sự kiện `NotificationReceived` (WebView2 ≥ 1.0.2420), đọc cờ mỗi lần nên bật/tắt ăn ngay.
 - **Dịch nổi**: webview con trong suốt label `tf`. Guest tạo sau vẽ đè lên nó, nên mỗi lần tạo guest
   thì `translate::raise` đưa nó lên lại. Lệnh `tf_*` chỉ nhận từ view `tf` (`tf_inset` chỉ từ `main`).
+- **Nút 文 Dịch**: script chạy trong isolated world `dbx-tf` (trang không đụng được), bấm nút thì in
+  dòng console có token `key_mark()`; `guest_events.rs` bắt dòng đó rồi `translate::open_with`.
+  Script đăng ký bằng `Page.addScriptToEvaluateOnNewDocument` **phải có `Page.enable` trước**, không
+  thì sang trang mới là mất (lỗi này từng làm hỏng cả phím tắt tab Browser).
+- **Toast critical**: chỉ hiện khi cửa sổ chính không ở trước mặt, tối đa 1 cái / 15 giây, bấm vào thì
+  mở app + Monitor. Bản cài dùng AUMID = identifier (shortcut Start Menu do NSIS tạo); chạy dev thì
+  mượn AUMID của PowerShell.
 - **Khởi động lại**: Job Object có `BREAKAWAY_OK`. Bản mới được tạo với `CREATE_BREAKAWAY_FROM_JOB`
   và cờ `--dvbx-wait=<pid>`, chờ bản cũ thoát rồi mới lấy khoá single-instance và cổng.
 - **"Open with"**: bộ cài ghi `OpenWithProgids` cho ProgID `VhsDevBox2.Document` (HKCU, không giành

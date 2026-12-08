@@ -119,6 +119,100 @@ fn browser_key_script() -> String {
     )
 }
 
+/// Nút "文 Dịch" nổi cạnh đoạn chữ vừa bôi đen — port TF_SELECTION_SCRIPT của v1.
+///
+/// Không dựa vào menu chuột phải: Zalo (và nhiều web app) tự chặn chuột phải. Chạy
+/// trong isolated world `dbx-tf` (JS của trang không thấy/không sửa được), nút nằm
+/// trong shadow root đóng nên CSS của trang không làm méo nó. Bấm nút → một dòng
+/// console mang token `key_mark()` + `tf:` → guest_events mở bảng dịch với chữ đó.
+fn translate_bubble_script() -> String {
+    format!(
+        r#"(() => {{
+  if (window.__devboxTranslateBubble) return;
+  window.__devboxTranslateBubble = true;
+  const MARK = {mark};
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;';
+  const root = host.attachShadow({{ mode: 'closed' }});
+  root.innerHTML = '<style>button{{all:initial;position:fixed;display:none;box-sizing:border-box;'
+    + 'font:600 12px/1 system-ui,"Segoe UI",sans-serif;color:#fff;cursor:pointer;user-select:none;white-space:nowrap;'
+    + 'padding:6px 10px;border-radius:999px;background:linear-gradient(135deg,#6366f1,#0ea5e9);'
+    + 'box-shadow:0 4px 14px rgba(0,0,0,.3)}}button:hover{{filter:brightness(1.12)}}</style>'
+    + '<button type="button" title="Dịch đoạn đang bôi đen (Ctrl+Shift+Y)">文 Dịch</button>';
+  const btn = root.querySelector('button');
+  let text = '';
+  const hide = () => {{ btn.style.display = 'none'; text = ''; }};
+  const current = () => {{
+    const el = document.activeElement;
+    if (el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && /^(text|search|url|email)?$/i.test(el.type || '')))) {{
+      const s = el.selectionStart, e = el.selectionEnd;
+      if (s == null || e == null || s === e) return null;
+      return {{ t: el.value.slice(s, e), r: el.getBoundingClientRect() }};
+    }}
+    const sel = getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    const range = sel.getRangeAt(0);
+    const rects = range.getClientRects();
+    return {{ t: String(sel), r: rects.length ? rects[rects.length - 1] : range.getBoundingClientRect() }};
+  }};
+  const show = () => {{
+    const c = current();
+    const t = c && c.t.trim();
+    if (!t || !c.r || (!c.r.width && !c.r.height)) return hide();
+    if (!host.isConnected) (document.body || document.documentElement).appendChild(host);
+    text = t;
+    btn.style.display = 'block';
+    const w = btn.offsetWidth || 64, h = btn.offsetHeight || 24;
+    const x = Math.max(4, Math.min(c.r.right + 6, innerWidth - w - 4));
+    const y = c.r.bottom + 6 + h > innerHeight - 4 ? Math.max(4, c.r.top - h - 6) : c.r.bottom + 6;
+    btn.style.left = x + 'px';
+    btn.style.top = y + 'px';
+  }};
+  const attach = () => (document.body || document.documentElement).appendChild(host);
+  if (document.documentElement) attach(); else document.addEventListener('DOMContentLoaded', attach, {{ once: true }});
+  const fromBubble = (e) => e.composedPath && e.composedPath().includes(host);
+  document.addEventListener('mouseup', (e) => {{ if (!fromBubble(e) && e.button === 0) setTimeout(show, 0); }}, true);
+  document.addEventListener('keyup', (e) => {{ if (e.shiftKey || e.key === 'Shift' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a')) setTimeout(show, 0); }}, true);
+  document.addEventListener('mousedown', (e) => {{ if (!fromBubble(e)) hide(); }}, true);
+  document.addEventListener('scroll', hide, true);
+  document.addEventListener('selectionchange', () => {{ if (text && !current()) hide(); }});
+  btn.addEventListener('mousedown', (e) => {{ e.preventDefault(); e.stopPropagation(); }});
+  btn.addEventListener('click', (e) => {{
+    e.preventDefault();
+    e.stopPropagation();
+    if (text) console.log(MARK + 'tf:' + JSON.stringify(text.slice(0, 2000)));
+    hide();
+  }});
+}})()"#,
+        mark = serde_json::to_string(key_mark()).unwrap()
+    )
+}
+
+/// Cài một script vào isolated world `world` của guest: cho mọi tài liệu sau
+/// (addScriptToEvaluateOnNewDocument) và cả tài liệu đang nạp (script có cờ chống
+/// cài hai lần). Bật Runtime để nhận dòng console báo về.
+///
+/// PHẢI `Page.enable` trước: tắt domain Page thì Chromium vẫn tạo isolated world
+/// cho tài liệu mới nhưng KHÔNG chạy script đã đăng ký (đã đo trên Zalo: trang tự
+/// chuyển chat.zalo.me → id.zalo.me là mất nút dịch / phím tắt).
+async fn install_isolated(wv: &Webview, world: &str, script: String) {
+    use crate::guest_events::cdp;
+    let _ = cdp(wv, "Page.enable", "{}").await;
+    let src = json!({ "source": script, "worldName": world }).to_string();
+    let _ = cdp(wv, "Page.addScriptToEvaluateOnNewDocument", &src).await;
+    let _ = cdp(wv, "Runtime.enable", "{}").await;
+    let Ok(tree) = cdp(wv, "Page.getFrameTree", "{}").await else { return };
+    let tree: Value = serde_json::from_str(&tree).unwrap_or_default();
+    let Some(frame) = tree["frameTree"]["frame"]["id"].as_str() else { return };
+    let p = json!({ "frameId": frame, "worldName": world }).to_string();
+    let Ok(w) = cdp(wv, "Page.createIsolatedWorld", &p).await else { return };
+    let w: Value = serde_json::from_str(&w).unwrap_or_default();
+    if let Some(ctx) = w["executionContextId"].as_i64() {
+        let p = json!({ "expression": script, "contextId": ctx }).to_string();
+        let _ = cdp(wv, "Runtime.evaluate", &p).await;
+    }
+}
+
 #[derive(Default)]
 pub struct Guests {
     /// Guest mà trang chính đang nghe 'console-message'.
@@ -384,26 +478,19 @@ impl Guests {
                 let _ = crate::guest_events::cdp(&wv, "Runtime.enable", "{}").await;
                 let _ = wv.navigate(url);
             });
-        } else if is_browser(&self.partition_of(id).unwrap_or_default()) {
-            crate::extensions::on_browser_guest(self.partition_of(id).unwrap_or_default(), webview.clone());
+        } else {
+            let browser = is_browser(&self.partition_of(id).unwrap_or_default());
+            if browser {
+                crate::extensions::on_browser_guest(self.partition_of(id).unwrap_or_default(), webview.clone());
+            }
             let wv = webview.clone();
             tauri::async_runtime::spawn(async move {
-                let src = json!({ "source": browser_key_script(), "worldName": "dbx-keys" }).to_string();
-                let _ = crate::guest_events::cdp(&wv, "Page.addScriptToEvaluateOnNewDocument", &src).await;
-                let _ = crate::guest_events::cdp(&wv, "Runtime.enable", "{}").await;
-                // addScriptToEvaluateOnNewDocument chỉ áp cho tài liệu SAU; trang đầu
-                // thường đã bắt đầu nạp → cài luôn vào tài liệu hiện tại (cờ
-                // __dbxKeysArmed chống cài hai lần nếu trùng).
-                let Ok(tree) = crate::guest_events::cdp(&wv, "Page.getFrameTree", "{}").await else { return };
-                let tree: serde_json::Value = serde_json::from_str(&tree).unwrap_or_default();
-                let Some(frame) = tree["frameTree"]["frame"]["id"].as_str() else { return };
-                let p = json!({ "frameId": frame, "worldName": "dbx-keys" }).to_string();
-                let Ok(world) = crate::guest_events::cdp(&wv, "Page.createIsolatedWorld", &p).await else { return };
-                let world: serde_json::Value = serde_json::from_str(&world).unwrap_or_default();
-                if let Some(ctx) = world["executionContextId"].as_i64() {
-                    let p = json!({ "expression": browser_key_script(), "contextId": ctx }).to_string();
-                    let _ = crate::guest_events::cdp(&wv, "Runtime.evaluate", &p).await;
+                // Tab Browser: phím tắt kiểu trình duyệt mà trang bỏ qua (Ctrl+F/L/D…).
+                if browser {
+                    install_isolated(&wv, "dbx-keys", browser_key_script()).await;
                 }
+                // Mọi guest: nút "文 Dịch" cạnh chữ bôi đen.
+                install_isolated(&wv, "dbx-tf", translate_bubble_script()).await;
             });
         }
         Ok(id)
@@ -553,3 +640,4 @@ mod tests {
         assert!(!same_app("google.com", "chat.zalo.me"));
     }
 }
+

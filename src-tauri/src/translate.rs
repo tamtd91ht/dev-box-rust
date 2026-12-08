@@ -182,6 +182,21 @@ pub fn toggle(app: &AppHandle, prefill: Option<String>) {
     }
 }
 
+/// Nút "文 Dịch" bấm trong guest: mở bảng (đang mở thì giữ) và đổ chữ vào ô dịch.
+pub fn open_with(app: &AppHandle, text: &str) {
+    let t: String = text.trim().chars().take(2000).collect();
+    if t.is_empty() || app.get_webview(LABEL).is_none() {
+        return;
+    }
+    state().lock().unwrap().open = true;
+    layout(app);
+    send(app, Some(json!({ "prefill": t })));
+    raise(app);
+    if let Some(tf) = app.get_webview(LABEL) {
+        let _ = tf.set_focus();
+    }
+}
+
 /// Ctrl+Shift+Y bấm trong một guest: lấy chữ đang chọn ở guest đó rồi bật/tắt.
 pub fn toggle_from(app: &AppHandle, source: Option<Webview>) {
     let app = app.clone();

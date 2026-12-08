@@ -353,6 +353,13 @@ unsafe fn attach_inner(app: AppHandle, guests: SharedGuests, id: u32, ctl: &ICor
             // Phím KHÔNG giữ chặt mà trang bỏ qua (script trong isolated world, có token).
             if let Some(s) = v["args"][0]["value"].as_str() {
                 if let Some(rest) = s.strip_prefix(crate::guests::key_mark()) {
+                    // Nút "文 Dịch" (isolated world dbx-tf) → mở bảng dịch với chữ đó.
+                    if let Some(t) = rest.strip_prefix("tf:") {
+                        if let Ok(text) = serde_json::from_str::<String>(t) {
+                            crate::translate::open_with(&a, &text);
+                        }
+                        return Ok(());
+                    }
                     if let Ok(k) = serde_json::from_str::<Value>(rest) {
                         let key = k["key"].as_str().unwrap_or("");
                         let code = match k["code"].as_str().unwrap_or("") {
