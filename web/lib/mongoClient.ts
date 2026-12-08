@@ -187,6 +187,26 @@ function parseDoc(raw: unknown, label: string): Document {
   return doc as Document;
 }
 
+/**
+ * Projection nhận hai dạng:
+ *   1. JSON/EJSON như filter: {"fullname": 1, "address.district": 1}
+ *   2. Danh sách field cách nhau bởi dấu phẩy, field con đi qua dấu chấm:
+ *      fullname, agency, address.district → {"fullname":1,"agency":1,"address.district":1}
+ */
+export function parseProjection(raw: unknown): Document {
+  if (typeof raw !== 'string' || raw.trim().startsWith('{')) return parseDoc(raw, 'projection');
+  const out: Document = {};
+  for (const part of raw.split(',')) {
+    const f = part.trim().replace(/^(["'`])(.*)\1$/, '$2').trim();
+    if (!f) continue;
+    if (f.startsWith('$') || f.split('.').some((seg) => !seg)) {
+      throw new Error(`projection: field "${f}" không hợp lệ (không bắt đầu bằng $, không có đoạn rỗng quanh dấu chấm)`);
+    }
+    out[f] = 1;
+  }
+  return out;
+}
+
 /** Parse a client-supplied EJSON/JSON string into an array (for pipelines). */
 function parseArray(raw: unknown, label: string): Document[] {
   let arr: unknown = raw;
@@ -604,7 +624,7 @@ export async function find(conn: MongoConnection, dbName: string, collName: stri
   const coll = requireName(collName, 'collection');
   const filter = parseDoc(input.filter, 'filter');
   forbidKeyDeep(filter, FILTER_FORBIDDEN, 'filter');
-  const projection = parseDoc(input.projection, 'projection');
+  const projection = parseProjection(input.projection);
   const sort = parseDoc(input.sort, 'sort') as Sort;
   const limit = clampLimit(input.limit);
   const skip = clampSkip(input.skip);

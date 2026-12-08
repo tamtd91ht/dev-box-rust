@@ -903,7 +903,7 @@ function BrowserViewInner({
                       {jsonError && <span className="mongo-json-err">{jsonError}</span>}
                       <div className="mongo-form-row">
                         <label className="mongo-field" style={{ flex: 1 }}><span>Projection</span>
-                          <input className="input mono" value={projection} onChange={(e) => setProjection(e.target.value)} placeholder='{"name": 1, "phone": 1}' />
+                          <input className="input mono" value={projection} onChange={(e) => setProjection(e.target.value)} placeholder='{"name": 1, "phone": 1}  hoặc  name, phone, address.district' title='JSON, hoặc danh sách field cách nhau bởi dấu phẩy (field con dùng dấu chấm): fullname, agency, address.district' />
                         </label>
                         <label className="mongo-field" style={{ flex: 1 }}><span>Sort</span>
                           <input className="input mono" value={sort} onChange={(e) => setSort(e.target.value)} placeholder='{"createdAt": -1}' />

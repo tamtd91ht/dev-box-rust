@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **MongoDB › Dữ liệu — ô Projection nhận danh sách field cách nhau bởi dấu phẩy.** Ngoài JSON như cũ
+  (`{"fullname": 1}`), giờ gõ được `fullname, agency, address.district` (field con đi qua dấu chấm) và server
+  đổi thành `{"fullname":1,"agency":1,"address.district":1}`. Field có thể bọc trong dấu nháy; field bắt đầu
+  bằng `$` hoặc có đoạn rỗng quanh dấu chấm (`a..b`, `address.`) bị từ chối. Ô bắt đầu bằng `{` vẫn đọc như JSON.
+  _Chưa kiểm:_ mới thử hàm đọc (`parseProjection` trong `lib/mongoClient.ts`) bằng script và qua type-check,
+  chưa chạy query thật trên giao diện.
+
 - **Biến truy vấn — danh sách biến đã lưu, sửa / nhân bản / xoá từng biến.** Hộp 𝑥 Biến giờ mở ra danh sách
   **Biến đã lưu** (tên, nguồn, index/collection, field, ghi chú). Mỗi dòng có ✎ Sửa · ⧉ Nhân bản · ⤵ Chèn · 🗑 Xoá.
   Sửa một biến trên form riêng, bấm **💾 Lưu biến** là ghi ngay (hộp thoại vẫn mở để sửa tiếp biến khác). Biến vẫn
