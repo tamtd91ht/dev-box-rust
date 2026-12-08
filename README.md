@@ -43,9 +43,10 @@ cargo build --release                    # → src-tauri/target/release/vhs-devb
 
 ### Chạy thẳng từ repo (cách dùng hằng ngày)
 
-`cargo build --release` trong `src-tauri/` rồi mở `src-tauri	argeteleasehs-devbox.exe` một lần:
+`cargo build --release` trong `src-tauri/` rồi mở `src-tauri\target\release\vhs-devbox.exe` một lần:
 exe tự tạo shortcut **"VHS DevBox 2"** ở Start Menu (+ Desktop lần đầu), kèm AppUserModelID
-`com.vihat.vhs-devbox` cho toast. App đọc `web\.env.local` và `web\configs\` của repo mỗi lần mở.
+`com.vihat.vhs-devbox` cho toast, và đăng ký "Open with → VHS DevBox 2" cho các đuôi file
+(`open_with.rs`, cùng khoá HKCU với `installer-hooks.nsh`). App đọc `web\.env.local` và `web\configs\` của repo mỗi lần mở.
 Thêm tính năng thì chỉ cần đóng / mở app, giống v1:
 
 - Sửa `web/`: lúc mở app, code trong `web/` mới hơn `.next/BUILD_ID` thì tự `next build` trước.

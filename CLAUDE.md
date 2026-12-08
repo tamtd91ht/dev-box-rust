@@ -37,7 +37,7 @@ xem `README.md`.
   ra khỏi màn hình (`keep_running` trong `guests.rs`).
 - Khi cửa sổ đã có webview con, `get_webview_window("main")` trả `None`: dùng
   `get_webview("main")`.
-- Người dùng chạy app từ `src-tauri	argeteleasehs-devbox.exe` của repo (shortcut "VHS DevBox 2"),
+- Người dùng chạy app từ `src-tauri\target\release\vhs-devbox.exe` của repo (shortcut "VHS DevBox 2"),
   không dùng bộ cài: sửa Rust xong thì đổi tên exe đang chạy thành `.old` rồi `cargo build --release`,
   sửa `web/` thì app tự build lại khi mở. Xem README "Chạy thẳng từ repo".
 - Kiểm tra: `cargo test` trong `src-tauri/`. Sửa `web/` thì `npm run build` trong `web/`

@@ -1080,6 +1080,9 @@ pub fn register_shortcuts() {
                 eprintln!("[devbox] không tạo được shortcut {}: {e}", l.display());
             }
         }
+        if let Err(e) = crate::open_with::register(&exe, SHORTCUT_NAME) {
+            eprintln!("[devbox] không đăng ký được Open with: {e}");
+        }
     });
 }
 

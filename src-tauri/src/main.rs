@@ -13,6 +13,8 @@ mod guests;
 mod job;
 mod keys;
 mod memory;
+#[cfg(windows)]
+mod open_with;
 mod proxy;
 mod redis;
 mod sidecar;
