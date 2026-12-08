@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tf-drag-end"
+description = "Enables the tf_drag_end command without any pre-configured scope."
+commands.allow = ["tf_drag_end"]
+
+[[permission]]
+identifier = "deny-tf-drag-end"
+description = "Denies the tf_drag_end command without any pre-configured scope."
+commands.deny = ["tf_drag_end"]

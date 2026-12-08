@@ -41,6 +41,19 @@ cd ../src-tauri && cargo run             # bản debug, có console log
 cargo build --release                    # → src-tauri/target/release/vhs-devbox.exe
 ```
 
+### Bộ cài Windows (.exe)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build-installer.ps1   # -SkipWebBuild nếu web/ đã build
+# → src-tauri\target\release\bundle\nsis\VHS DevBox_<version>_x64-setup.exe
+```
+
+Bộ cài NSIS cài theo user vào `%LOCALAPPDATA%\Programs\VHS DevBox` (không cần admin,
+vì app ghi `web\configs`, `web\data` cạnh nó), mang theo `web\` đã build + `node_modules`
+production và `node\node.exe`, nên máy đích không cần cài Node. Không đóng gói
+`.env.local`, `configs\*` (trừ `*.shared.json`), `data\`. Cài đè bản mới giữ nguyên các file đó.
+Cấu hình bundle nằm ở `src-tauri/tauri.installer.conf.json`, chỉ dùng khi build bộ cài.
+
 File `.exe` tự tìm thư mục `web/` bằng cách đi ngược lên từ chỗ nó nằm. Có thể
 đặt `DEVBOX_ROOT` để chỉ định thẳng.
 
@@ -48,8 +61,8 @@ File `.exe` tự tìm thư mục `web/` bằng cách đi ngược lên từ ch�
 |---|---|---|
 | `DEVBOX_PORT` | 3210 | Cổng gateway = origin của UI. Đổi cổng thì mất localStorage của UI. |
 | `DEVBOX_NEXT_PORT` | 3211 | Cổng nội bộ của Next |
-| `DEVBOX_NEXT_MODE` | `prod` | `dev` để chạy `next dev` (hot reload, tốn RAM hơn nhiều) |
-| `DEVBOX_NODE` | `node` | Đường dẫn node.exe |
+| `DEVBOX_NEXT_MODE` | chế độ đã lưu, không có thì `prod` | `dev` (`next dev`, hot reload, tốn RAM hơn nhiều) hoặc `turbo` (`next dev --turbopack`). Thắng chế độ chọn ở nút footer (`%LOCALAPPDATA%\com.vihat.vhs-devbox\server-mode.json`). |
+| `DEVBOX_NODE` | `node\node.exe` cạnh `web\` nếu có, không thì `node` | Đường dẫn node.exe |
 | `DEVBOX_ROOT` | tự tìm | Thư mục chứa `web/` |
 | `DEVBOX_SUSPEND_SECS` | 300 | Webview tab Browser/Links bị ẩn quá số giây này thì cho ngủ (`TrySuspend`). `0` = không bao giờ. Không áp cho Workspace. |
 | `DEVBOX_V1_LOCAL_STATE` | tự tìm | File `Local State` của v1, dùng để lấy khoá giải mã mật khẩu đã lưu ở v1 |
@@ -70,11 +83,15 @@ với v1.
 | Tab Workspace (Zalo/Telegram…), Browser, Links: `<webview>` giả lập trên WebView2 con | ✅ Rust |
 | Niêm phong mật khẩu (tương thích safeStorage v1), phím tắt trong guest | ✅ Rust |
 | Extension trình duyệt: danh sách, nạp/tắt/gỡ/nạp lại, popup, `chrome.tabs`/`chrome.cookies` | ✅ Rust |
-| DevTools dock (hiện mở cửa sổ DevTools rời) | ❌ chưa có |
-| fetchImage (avatar), xuất Google Doc, htmlToPdf, tắt thông báo, openRemote | ❌ chưa có |
-| Cửa sổ terminal rời, dịch nổi, mở file từ Explorer, tự cập nhật | ❌ chưa có |
-| Ctrl+click trong Links mở tab trong app (hiện mở trình duyệt ngoài) | ❌ chưa có |
-| Chụp màn hình cửa sổ chính cho trợ lý AI | ❌ chưa có |
+| fetchImage (avatar), xuất Google Doc + link ẩn, htmlToPdf, 🔕 tắt thông báo, openRemote | ✅ Rust (`features.rs`) |
+| Chụp vùng cửa sổ chính cho trợ lý AI, cửa sổ terminal rời, nháy taskbar khi Monitor critical | ✅ Rust (`features.rs`) |
+| Khởi động lại, Nạp lại sạch (kể cả xoá cache build), chế độ server Prod/Dev/Turbo, cài đặt tải file | ✅ Rust (`features.rs`) |
+| Dịch nổi (Ctrl+Shift+Y, kéo chấm, chừa chỗ cho trợ lý AI) | ✅ Rust (`translate.rs`) |
+| Mở file từ Explorer ("Open with", một app duy nhất), kéo thả file vào cửa sổ | ✅ Rust + hook NSIS |
+| Ctrl+click / chuột giữa trong Links mở tab trong app | ✅ Rust |
+| Nút "文 Dịch" cạnh chữ bôi đen trong guest, menu chuột phải "Dịch" | ❌ chưa có (dùng Ctrl+Shift+Y) |
+| Toast Windows khi Monitor critical (hiện chỉ nháy taskbar) | ❌ chưa có |
+| DevTools dock trong khung | ⛔ WebView2 không nhúng được DevTools vào webview — giữ cửa sổ DevTools rời |
 
 ### `<webview>` trên WebView2
 
@@ -125,6 +142,22 @@ v1 dùng thẻ `<webview>` của Electron. WebView2 không có thẻ này, nên 
 Mở lại app thì thanh tab hiện đủ các tab cũ, nhưng **chỉ tab đang xem được tạo webview**.
 Tab nào được bấm vào thì mới tải (giống Chrome). Trước đây 15 tab khôi phục là 15 tiến trình
 renderer chạy ngay lúc mở app.
+
+### Ghi chú các tính năng desktop đã port
+
+- **Tải bằng phiên của guest** (avatar, xuất Google Sheets/Docs): CDP `Network.loadNetworkResource`
+  trên chính guest. Không có CORS, gửi đúng cookie. `fetchImage` cần tài khoản Workspace đó đang mở (có guest).
+- **🔕**: chặn ở sự kiện `NotificationReceived` (WebView2 ≥ 1.0.2420), đọc cờ mỗi lần nên bật/tắt ăn ngay.
+- **Dịch nổi**: webview con trong suốt label `tf`. Guest tạo sau vẽ đè lên nó, nên mỗi lần tạo guest
+  thì `translate::raise` đưa nó lên lại. Lệnh `tf_*` chỉ nhận từ view `tf` (`tf_inset` chỉ từ `main`).
+- **Khởi động lại**: Job Object có `BREAKAWAY_OK`. Bản mới được tạo với `CREATE_BREAKAWAY_FROM_JOB`
+  và cờ `--dvbx-wait=<pid>`, chờ bản cũ thoát rồi mới lấy khoá single-instance và cổng.
+- **"Open with"**: bộ cài ghi `OpenWithProgids` cho ProgID `VhsDevBox2.Document` (HKCU, không giành
+  mặc định, xem `src-tauri/windows/installer-hooks.nsh`). Lần chạy thứ hai chuyển argv sang bản đang chạy.
+- **Kéo thả file**: WebView2 không cho trang biết đường dẫn thật (`pathForFile` trả `''`). Vỏ bắt sự kiện
+  thả native và đưa từng file qua kênh "Open with", nên vùng thả trong trang không còn đổi màu khi rê file.
+- **Ctrl+click**: WebView2 không báo "mở tab nền", nên `GUEST_INIT` tự mở link với dấu `#__dvbxbg:` và
+  Rust gỡ dấu trước khi định tuyến.
 
 ## Cách port tiếp một nhóm route
 

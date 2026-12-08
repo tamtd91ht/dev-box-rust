@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ws-google-export"
+description = "Enables the ws_google_export command without any pre-configured scope."
+commands.allow = ["ws_google_export"]
+
+[[permission]]
+identifier = "deny-ws-google-export"
+description = "Denies the ws_google_export command without any pre-configured scope."
+commands.deny = ["ws_google_export"]

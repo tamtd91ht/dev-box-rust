@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ws-set-notif-muted"
+description = "Enables the ws_set_notif_muted command without any pre-configured scope."
+commands.allow = ["ws_set_notif_muted"]
+
+[[permission]]
+identifier = "deny-ws-set-notif-muted"
+description = "Denies the ws_set_notif_muted command without any pre-configured scope."
+commands.deny = ["ws_set_notif_muted"]

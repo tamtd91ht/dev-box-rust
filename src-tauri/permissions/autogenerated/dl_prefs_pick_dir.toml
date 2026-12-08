@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dl-prefs-pick-dir"
+description = "Enables the dl_prefs_pick_dir command without any pre-configured scope."
+commands.allow = ["dl_prefs_pick_dir"]
+
+[[permission]]
+identifier = "deny-dl-prefs-pick-dir"
+description = "Denies the dl_prefs_pick_dir command without any pre-configured scope."
+commands.deny = ["dl_prefs_pick_dir"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tf-size"
+description = "Enables the tf_size command without any pre-configured scope."
+commands.allow = ["tf_size"]
+
+[[permission]]
+identifier = "deny-tf-size"
+description = "Denies the tf_size command without any pre-configured scope."
+commands.deny = ["tf_size"]

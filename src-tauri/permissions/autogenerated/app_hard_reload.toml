@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-app-hard-reload"
+description = "Enables the app_hard_reload command without any pre-configured scope."
+commands.allow = ["app_hard_reload"]
+
+[[permission]]
+identifier = "deny-app-hard-reload"
+description = "Denies the app_hard_reload command without any pre-configured scope."
+commands.deny = ["app_hard_reload"]

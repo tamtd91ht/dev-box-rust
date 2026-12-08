@@ -140,6 +140,26 @@ pub struct CreateOpts {
     rect: Option<Rect>,
 }
 
+impl CreateOpts {
+    /// Guest ẩn (ngoài màn hình) cho việc nền như in PDF.
+    pub fn hidden(partition: &str, src: &str) -> Self {
+        Self { partition: Some(partition.into()), src: Some(src.into()), useragent: None, rect: None }
+    }
+}
+
+/// Đánh dấu URL mở bằng Ctrl+click / chuột giữa (GUEST_INIT): fragment
+/// `#__dvbxbg:<fragment gốc>`. → (URL đã gỡ dấu, có dấu không)
+pub fn strip_bg_mark(u: &str) -> (String, bool) {
+    let Ok(mut url) = url::Url::parse(u) else { return (u.to_string(), false) };
+    let Some(rest) = url.fragment().and_then(|f| f.strip_prefix(BG_MARK)).map(str::to_string) else {
+        return (u.to_string(), false);
+    };
+    url.set_fragment(if rest.is_empty() { None } else { Some(&rest) });
+    (url.to_string(), true)
+}
+
+const BG_MARK: &str = "__dvbxbg:";
+
 /// Gửi sự kiện về custom element trong trang chính.
 pub fn emit_host(app: &AppHandle, id: u32, name: &str, payload: Value) {
     if let Some(main) = app.get_webview("main") {
@@ -190,6 +210,24 @@ const GUEST_INIT: &str = r#"
     setTimeout(function () { fake.closed = true; }, 15000);
     return fake;
   };
+  // Ctrl+click / chuột giữa vào link: WebView2 không cho biết "mở tab nền", nên
+  // tự mở qua window.open gốc với dấu ở fragment — Rust gỡ dấu rồi định tuyến
+  // (tab Links mở thành tab mới trong app như v1, nơi khác giữ luật cũ).
+  var bg = function (e) {
+    if (e.defaultPrevented || !(e.button === 1 || (e.button === 0 && (e.ctrlKey || e.metaKey)))) return;
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    var u;
+    try { u = new URL(a.href, location.href); } catch (x) { return; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.type === 'auxclick' || e.type === 'click') {
+      u.hash = '__dvbxbg:' + (u.hash ? u.hash.slice(1) : '');
+      try { orig.call(window, u.href, '_blank'); } catch (x) {}
+    }
+  };
+  window.addEventListener('click', bg, true);
+  window.addEventListener('auxclick', bg, true);
 })();
 "#;
 
@@ -314,6 +352,8 @@ impl Guests {
             _ => (PhysicalPosition::new(OFFSCREEN, OFFSCREEN), PhysicalSize::new(800, 600)),
         };
         let webview = window.add_child(b, pos, size).map_err(|e| e.to_string())?;
+        // Guest mới vẽ đè lên mọi webview con tạo trước — đưa bảng dịch nổi lên lại.
+        crate::translate::raise(app);
 
         if self.destroyed_early.lock().unwrap().remove(&id) {
             let _ = webview.close();
@@ -334,6 +374,7 @@ impl Guests {
         );
         let webview = self.by_id(id).unwrap();
         crate::guest_events::attach(app, self, id, &webview);
+        crate::features::attach_downloads(&webview);
         if ext_popup {
             // Binding cầu `__dvbxExt` được gắn lúc DOMContentLoaded (guest_events.rs):
             // trang extension chạy ở tiến trình khác với about:blank, binding gắn sớm
@@ -438,6 +479,8 @@ impl Guests {
 
     /// target=_blank / window.open trong guest — luật y bản Electron (main.cjs, setWindowOpenHandler).
     fn route_popup(&self, app: &AppHandle, id: u32, partition: &str, url: &str) {
+        let (url, background) = strip_bg_mark(url);
+        let url = url.as_str();
         let lower = url.to_lowercase();
         if !(lower.starts_with("http://") || lower.starts_with("https://")) {
             // mailto:/tel:/msteams:… → giao HĐH; chặn javascript:/data:/blob:/file:.
@@ -458,6 +501,9 @@ impl Guests {
             }
         } else if is_browser(partition) {
             emit_channel(app, "workspace:openInBrowserTab", json!({ "url": url, "opener": opener, "session": [] }));
+        } else if background && (partition.starts_with("persist:links-") || partition == "persist:ws-google-viewer") {
+            // Ctrl+click / chuột giữa trong tab Links hay viewer Google → tab mới trong tab Links.
+            emit_channel(app, "workspace:openInLinksTab", json!(url));
         } else {
             crate::desktop::open_external(url);
         }
@@ -492,6 +538,13 @@ mod tests {
     fn profile_ids_stable_and_distinct() {
         assert_eq!(profile_id("persist:ws-zalo-a"), profile_id("persist:ws-zalo-a"));
         assert_ne!(profile_id("persist:ws-zalo-a"), profile_id("persist:ws-zalo-b"));
+    }
+
+    #[test]
+    fn bg_mark_roundtrip() {
+        assert_eq!(strip_bg_mark("https://a.com/x#__dvbxbg:"), ("https://a.com/x".into(), true));
+        assert_eq!(strip_bg_mark("https://a.com/x#__dvbxbg:sec"), ("https://a.com/x#sec".into(), true));
+        assert_eq!(strip_bg_mark("https://a.com/x#sec"), ("https://a.com/x#sec".into(), false));
     }
 
     #[test]

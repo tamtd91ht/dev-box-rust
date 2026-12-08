@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tf-toggle"
+description = "Enables the tf_toggle command without any pre-configured scope."
+commands.allow = ["tf_toggle"]
+
+[[permission]]
+identifier = "deny-tf-toggle"
+description = "Denies the tf_toggle command without any pre-configured scope."
+commands.deny = ["tf_toggle"]

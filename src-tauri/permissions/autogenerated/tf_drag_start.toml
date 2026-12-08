@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tf-drag-start"
+description = "Enables the tf_drag_start command without any pre-configured scope."
+commands.allow = ["tf_drag_start"]
+
+[[permission]]
+identifier = "deny-tf-drag-start"
+description = "Denies the tf_drag_start command without any pre-configured scope."
+commands.deny = ["tf_drag_start"]

@@ -13,6 +13,11 @@ xem `README.md`.
   Rust ở `guests.rs` (tạo/vị trí/ngủ), `guest_events.rs` (sự kiện COM, CDP),
   `commands.rs` (lệnh IPC). Thêm lệnh IPC mới thì phải khai cả ở `build.rs` và
   `capabilities/default.json`, không thì bị chặn.
+- Các API desktop còn lại của v1 (fetchImage, xuất Google, htmlToPdf, openRemote, 🔕,
+  terminal rời, desktopUpdate, downloadPrefs, "Open with") ở `features.rs`. Dịch nổi ở
+  `translate.rs`. Thử các API này trong app thật: chạy exe với
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` rồi gọi
+  `window.workspace.*` trong trang chính qua CDP.
 - Extension của tab Browser nằm ở `extensions.rs` (đồng bộ profile ↔ `extensions.json`,
   shim popup `POPUP_JS`). Shim popup phải đi qua `initialization_script`: script đăng ký
   bằng CDP `Page.addScriptToEvaluateOnNewDocument` không chạy chắc chắn trên

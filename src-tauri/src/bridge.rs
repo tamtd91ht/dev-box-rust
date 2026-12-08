@@ -64,35 +64,37 @@ fn failed(e: impl Into<String>) -> FetchResult {
     FetchResult { ok: false, status: None, body: None, error: Some(e.into()) }
 }
 
+/// Gọi router trong tiến trình (không socket). → (status, body)
+pub async fn call(bridge: &Bridge, method: &str, path: &str, body: Option<String>, timeout: Duration) -> Result<(u16, String), String> {
+    let method = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
+    let mut b = Request::builder().method(method).uri(path).header(header::HOST, "127.0.0.1");
+    if body.is_some() {
+        b = b.header(header::CONTENT_TYPE, "application/json");
+    }
+    let req = b.body(Body::from(body.unwrap_or_default())).map_err(|_| "bad request".to_string())?;
+    let fut = async {
+        // Lỗi của Router là Infallible — mọi lỗi đã thành response HTTP.
+        let resp = match bridge.router.clone().oneshot(req).await {
+            Ok(r) => r,
+            Err(never) => match never {},
+        };
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 256 * 1024 * 1024).await.map_err(|e| e.to_string())?;
+        Ok::<_, String>((status.as_u16(), String::from_utf8_lossy(&bytes).into_owned()))
+    };
+    tokio::time::timeout(timeout, fut).await.map_err(|_| format!("timeout sau {}ms", timeout.as_millis()))?
+}
+
 #[tauri::command]
 pub async fn api_fetch(state: tauri::State<'_, Bridge>, opts: FetchOpts) -> Result<FetchResult, ()> {
     // Chỉ cho gọi API của chính app — không biến cầu này thành proxy đi đâu cũng được.
     if !opts.path.starts_with("/api/") {
         return Ok(failed("path must start with /api/"));
     }
-    let method = Method::from_bytes(opts.method.as_deref().unwrap_or("GET").as_bytes()).unwrap_or(Method::GET);
-    let mut b = Request::builder().method(method).uri(&opts.path).header(header::HOST, "127.0.0.1");
-    if opts.body.is_some() {
-        b = b.header(header::CONTENT_TYPE, "application/json");
-    }
-    let Ok(req) = b.body(Body::from(opts.body.unwrap_or_default())) else {
-        return Ok(failed("bad request"));
-    };
-
     let timeout = Duration::from_millis(opts.timeout_ms.unwrap_or(30_000).clamp(1_000, 600_000));
-    let fut = async {
-        // Lỗi của Router là Infallible — mọi lỗi đã thành response HTTP.
-        let resp = match state.router.clone().oneshot(req).await {
-            Ok(r) => r,
-            Err(never) => match never {},
-        };
-        let status = resp.status();
-        let bytes = axum::body::to_bytes(resp.into_body(), 256 * 1024 * 1024).await.map_err(|e| e.to_string())?;
-        Ok::<_, String>((status, String::from_utf8_lossy(&bytes).into_owned()))
-    };
-    Ok(match tokio::time::timeout(timeout, fut).await {
-        Err(_) => failed(format!("timeout sau {}ms", timeout.as_millis())),
-        Ok(Err(e)) => failed(e),
-        Ok(Ok((status, body))) => FetchResult { ok: status.is_success(), status: Some(status.as_u16()), body: Some(body), error: None },
+    let method = opts.method.as_deref().unwrap_or("GET").to_string();
+    Ok(match call(&state, &method, &opts.path, opts.body, timeout).await {
+        Err(e) => failed(e),
+        Ok((status, body)) => FetchResult { ok: (200..300).contains(&status), status: Some(status), body: Some(body), error: None },
     })
 }

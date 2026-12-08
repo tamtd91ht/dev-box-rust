@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ws-capture-app"
+description = "Enables the ws_capture_app command without any pre-configured scope."
+commands.allow = ["ws_capture_app"]
+
+[[permission]]
+identifier = "deny-ws-capture-app"
+description = "Denies the ws_capture_app command without any pre-configured scope."
+commands.deny = ["ws_capture_app"]

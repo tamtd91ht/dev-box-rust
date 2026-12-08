@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tf-init"
+description = "Enables the tf_init command without any pre-configured scope."
+commands.allow = ["tf_init"]
+
+[[permission]]
+identifier = "deny-tf-init"
+description = "Denies the tf_init command without any pre-configured scope."
+commands.deny = ["tf_init"]

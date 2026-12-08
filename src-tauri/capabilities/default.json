@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-gateway",
-  "description": "Cửa sổ chính nạp UI từ gateway Rust (127.0.0.1). Chỉ origin này được gọi lệnh của app.",
+  "description": "Cửa sổ chính và cửa sổ terminal rời (term-*) nạp UI từ gateway Rust (127.0.0.1). Chỉ origin này được gọi lệnh của app.",
   "windows": [
-    "main"
+    "main",
+    "term-*"
   ],
   "remote": {
     "urls": [
@@ -33,6 +34,31 @@
     "allow-ext-remove",
     "allow-ext-reload",
     "allow-ext-open-dir",
-    "allow-ext-cookies"
+    "allow-ext-cookies",
+    "allow-ws-fetch-image",
+    "allow-ws-google-export",
+    "allow-ws-html-to-pdf",
+    "allow-ws-open-remote",
+    "allow-ws-set-notif-muted",
+    "allow-ws-capture-app",
+    "allow-ws-open-terminal",
+    "allow-app-alert-critical",
+    "allow-app-relaunch",
+    "allow-app-hard-reload",
+    "allow-app-server-mode",
+    "allow-app-set-server-mode",
+    "allow-dl-prefs-get",
+    "allow-dl-prefs-set",
+    "allow-dl-prefs-pick-dir",
+    "allow-dl-prefs-open-dir",
+    "allow-tf-init",
+    "allow-tf-size",
+    "allow-tf-open",
+    "allow-tf-toggle",
+    "allow-tf-drag-start",
+    "allow-tf-drag-move",
+    "allow-tf-drag-end",
+    "allow-tf-inset",
+    "allow-app-take-open-file"
   ]
 }

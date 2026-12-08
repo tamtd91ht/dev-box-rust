@@ -18,7 +18,8 @@ pub struct AppConfig {
     pub gateway_port: u16,
     /// Cổng nội bộ của Next sidecar (chỉ gateway gọi tới).
     pub next_port: u16,
-    /// `prod` (next start, mặc định) hoặc `dev` (next dev, hot reload, tốn RAM hơn nhiều).
+    /// `prod` (next start, mặc định), `dev` (next dev, hot reload, tốn RAM hơn nhiều)
+    /// hoặc `turbo` (next dev --turbopack).
     pub next_mode: NextMode,
 }
 
@@ -26,6 +27,52 @@ pub struct AppConfig {
 pub enum NextMode {
     Prod,
     Dev,
+    Turbo,
+}
+
+pub fn parse_mode(s: &str) -> Option<NextMode> {
+    match s.trim().to_lowercase().as_str() {
+        "prod" => Some(NextMode::Prod),
+        "dev" => Some(NextMode::Dev),
+        "turbo" => Some(NextMode::Turbo),
+        _ => None,
+    }
+}
+
+/// Thư mục dữ liệu riêng của app (= `app_local_data_dir` của Tauri):
+/// `%LOCALAPPDATA%\com.vihat.vhs-devbox`.
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("com.vihat.vhs-devbox")
+}
+
+fn mode_file() -> PathBuf {
+    data_dir().join("server-mode.json")
+}
+
+/// Chế độ ép bằng biến môi trường `DEVBOX_NEXT_MODE` (thắng chế độ đã lưu).
+pub fn env_mode() -> Option<NextMode> {
+    std::env::var("DEVBOX_NEXT_MODE").ok().and_then(|v| parse_mode(&v))
+}
+
+/// Chế độ người dùng chọn ở nút footer (lưu cho lần mở sau).
+pub fn saved_mode() -> Option<NextMode> {
+    let s = std::fs::read_to_string(mode_file()).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&s).ok()?;
+    parse_mode(v["mode"].as_str()?)
+}
+
+pub fn save_mode(m: NextMode) -> Result<(), String> {
+    let name = match m {
+        NextMode::Prod => "prod",
+        NextMode::Dev => "dev",
+        NextMode::Turbo => "turbo",
+    };
+    std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    std::fs::write(mode_file(), serde_json::json!({ "mode": name, "at": at as u64 }).to_string()).map_err(|e| e.to_string())
 }
 
 impl AppConfig {
@@ -43,10 +90,7 @@ impl AppConfig {
 
         let gateway_port = env_u16("DEVBOX_PORT", 3210);
         let next_port = env_u16("DEVBOX_NEXT_PORT", 3211);
-        let next_mode = match std::env::var("DEVBOX_NEXT_MODE").unwrap_or_default().to_lowercase().as_str() {
-            "dev" => NextMode::Dev,
-            _ => NextMode::Prod,
-        };
+        let next_mode = env_mode().or_else(saved_mode).unwrap_or(NextMode::Prod);
         Self { web_dir, gateway_port, next_port, next_mode }
     }
 

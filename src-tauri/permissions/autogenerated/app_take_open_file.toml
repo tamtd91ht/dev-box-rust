@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-app-take-open-file"
+description = "Enables the app_take_open_file command without any pre-configured scope."
+commands.allow = ["app_take_open_file"]
+
+[[permission]]
+identifier = "deny-app-take-open-file"
+description = "Denies the app_take_open_file command without any pre-configured scope."
+commands.deny = ["app_take_open_file"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tf-inset"
+description = "Enables the tf_inset command without any pre-configured scope."
+commands.allow = ["tf_inset"]
+
+[[permission]]
+identifier = "deny-tf-inset"
+description = "Denies the tf_inset command without any pre-configured scope."
+commands.deny = ["tf_inset"]

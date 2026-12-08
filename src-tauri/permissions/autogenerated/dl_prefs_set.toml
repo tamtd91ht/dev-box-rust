@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dl-prefs-set"
+description = "Enables the dl_prefs_set command without any pre-configured scope."
+commands.allow = ["dl_prefs_set"]
+
+[[permission]]
+identifier = "deny-dl-prefs-set"
+description = "Denies the dl_prefs_set command without any pre-configured scope."
+commands.deny = ["dl_prefs_set"]

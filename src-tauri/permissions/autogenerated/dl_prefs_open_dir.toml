@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dl-prefs-open-dir"
+description = "Enables the dl_prefs_open_dir command without any pre-configured scope."
+commands.allow = ["dl_prefs_open_dir"]
+
+[[permission]]
+identifier = "deny-dl-prefs-open-dir"
+description = "Denies the dl_prefs_open_dir command without any pre-configured scope."
+commands.deny = ["dl_prefs_open_dir"]

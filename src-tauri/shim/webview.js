@@ -19,7 +19,6 @@
     if (!t || !t.invoke) return Promise.reject(new Error('tauri ipc unavailable'));
     return t.invoke(cmd, args || {});
   };
-  var unsupported = function () { return Promise.resolve({ ok: false, error: 'chưa hỗ trợ ở bản v2', shots: [] }); };
 
   /** id guest → phần tử <webview> */
   var byId = new Map();
@@ -381,13 +380,21 @@
         return { ok: true, frames: [x[0]].concat(x[1]).filter(Boolean) };
       });
     },
-    captureScreen: function (_rect, guestIds) {
-      return Promise.all((guestIds || []).map(function (id) {
+    captureScreen: function (rect, guestIds) {
+      // Như v1: chụp tối đa 2 guest đang hiện; không có guest thì chụp vùng pane của cửa sổ chính.
+      var limit = function (p) { return Promise.race([p, new Promise(function (res) { setTimeout(function () { res(null); }, 8000); })]); };
+      return Promise.all((guestIds || []).slice(0, 2).map(function (id) {
         var el = byId.get(id);
         if (!el) return null;
-        return cdp(el, 'Page.captureScreenshot', { format: 'jpeg', quality: 60 })
-          .then(function (r) { return { kind: 'web', url: st(el).url, data: r.data }; }, function () { return null; });
-      })).then(function (shots) { return { ok: true, shots: shots.filter(Boolean) }; });
+        return limit(cdp(el, 'Page.captureScreenshot', { format: 'jpeg', quality: 75 })
+          .then(function (r) { return { kind: 'web', url: st(el).url, data: r.data }; }, function () { return null; }));
+      })).then(function (shots) {
+        shots = shots.filter(Boolean);
+        if (shots.length || !rect || !(rect.width > 0) || !(rect.height > 0)) return { ok: true, shots: shots };
+        return inv('ws_capture_app', { rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } }).then(function (r) {
+          return { ok: true, shots: r && r.ok && r.data ? [{ kind: 'app', data: r.data }] : [] };
+        }, function (e) { return { ok: false, error: String(e), shots: [] }; });
+      });
     },
     wheel: function (id, x, y, dx, dy) {
       var el;
@@ -395,10 +402,12 @@
       return cdp(el, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x: x, y: y, deltaX: dx, deltaY: dy })
         .then(function () { return { ok: true, via: 'cdp' }; }, function (e) { return { ok: false, error: String(e) }; });
     },
-    exportGoogleDoc: unsupported,
-    googleLinks: unsupported,
-    setNotifMuted: function () { return Promise.resolve({ ok: true }); },
-    fetchImage: unsupported,
+    exportGoogleDoc: function (id) { return inv('ws_google_export', { id: Number(id), links: false }); },
+    googleLinks: function (id) { return inv('ws_google_export', { id: Number(id), links: true }); },
+    setNotifMuted: function (partitions, allMuted) {
+      return inv('ws_set_notif_muted', { partitions: Array.isArray(partitions) ? partitions.filter(function (p) { return typeof p === 'string'; }) : [], all: !!allMuted });
+    },
+    fetchImage: function (partition, url) { return inv('ws_fetch_image', { partition: String(partition || ''), url: String(url || '') }); },
     sendKey: function (partition, keyCode) { return inv('ws_send_key', { partition: partition, keyCode: keyCode }); },
     encryptSecret: function (plain) { return inv('ws_encrypt', { plain: String(plain || '') }); },
     decryptSecret: function (b64) { return inv('ws_decrypt', { b64: String(b64 || '') }); },
@@ -409,20 +418,41 @@
     onOpenInLinksTab: on('workspace:openInLinksTab'),
     onBrowserKey: on('browser:key'),
     onShortcut: on('desktop:shortcut'),
-    onOpenLocalFile: on('desktop:openLocalFile'),
-    htmlToPdf: unsupported,
-    openRemote: unsupported,
+    // File mở lúc khởi động nguội nằm chờ ở Rust: giao cho người đăng ký đầu tiên.
+    onOpenLocalFile: function (cb) {
+      var off = on('desktop:openLocalFile')(cb);
+      inv('app_take_open_file').then(function (p) { if (p) cb(p); }, function () {});
+      return off;
+    },
+    htmlToPdf: function (html) { return inv('ws_html_to_pdf', { html: typeof html === 'string' ? html : '' }); },
+    openRemote: function (payload) {
+      var p = payload || {};
+      // UltraViewer không nhận ID qua dòng lệnh: chép sẵn ID để người dùng dán (như v1).
+      var pre = p.kind === 'ultraviewer' && typeof p.address === 'string'
+        ? navigator.clipboard.writeText(p.address.trim()).catch(function () {}) : Promise.resolve();
+      return pre.then(function () {
+        return inv('ws_open_remote', { payload: { kind: typeof p.kind === 'string' ? p.kind : null, address: typeof p.address === 'string' ? p.address : null } });
+      });
+    },
     copyText: function (t) {
       return navigator.clipboard.writeText(String(t)).then(function () { return { ok: true }; }, function (e) { return { ok: false, error: String(e) }; });
     },
     pathForFile: function () { return ''; },
-    setFloatInset: function () {},
+    setFloatInset: function (px) { inv('tf_inset', { px: Number(px) || 0 }).catch(function () {}); },
+    // Dịch nhanh nổi (src/translate.rs). Lệnh tf_* chỉ được chấp nhận từ view `tf`.
     translateFloat: {
-      init: function () { return Promise.resolve({}); }, setSize: function () {}, setOpen: function () {},
-      dragStart: function () {}, dragMove: function () {}, dragEnd: function () { return Promise.resolve({}); },
-      onState: function () { return function () {}; },
+      init: function (pos) { return inv('tf_init', { pos: pos || null }); },
+      setSize: function (w, h) { inv('tf_size', { w: Number(w), h: Number(h) }).catch(function () {}); },
+      setOpen: function (open) { inv('tf_open', { open: !!open }).catch(function () {}); },
+      dragStart: function () { inv('tf_drag_start').catch(function () {}); },
+      dragMove: function (dx, dy) { inv('tf_drag_move', { dx: Number(dx), dy: Number(dy) }).catch(function () {}); },
+      dragEnd: function () { return inv('tf_drag_end'); },
+      onState: on('tf:state'),
     },
-    openTerminalWindow: unsupported,
+    openTerminalWindow: function (payload) {
+      var p = payload || {};
+      return inv('ws_open_terminal', { id: String(p.id || ''), title: typeof p.title === 'string' ? p.title : null });
+    },
     onDevToolsRequest: on('devtools:request'),
     onDevToolsClosed: on('devtools:closed'),
     devtoolsClaim: function () {},
@@ -430,6 +460,37 @@
     devtoolsBounds: function () {},
     devtoolsClose: function (id) { return inv('wv_cmd', { id: id, cmd: 'closeDevtools', arg: null }).then(function () { return { ok: true }; }); },
     readZaloCookies: function (partition, names) { return inv('ws_cookies', { partition: partition, names: names || null }); },
+  };
+
+  // Ctrl+Shift+Y trong trang chính / bảng dịch: bật/tắt dịch nhanh (guest bắt ở Rust).
+  window.addEventListener('keydown', function (e) {
+    if (!(e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.code === 'KeyY')) return;
+    e.preventDefault();
+    var sel = '';
+    try { sel = String(window.getSelection ? window.getSelection() : ''); } catch (x) {}
+    inv('tf_toggle', { text: sel || null }).catch(function () {});
+  }, true);
+
+  // ── Cảnh báo critical của Monitor: nháy taskbar khi cửa sổ không ở trước mặt ──
+  window.desktopAlert = {
+    critical: function (title, body) { inv('app_alert_critical', { title: String(title), body: String(body) }).catch(function () {}); },
+    onOpen: on('alert:open'),
+  };
+
+  // ── Vòng đời app (nút Cập nhật / Nạp lại sạch / chế độ server) ──────────────
+  window.desktopUpdate = {
+    relaunch: function () { return inv('app_relaunch'); },
+    hardReload: function (opts) { return inv('app_hard_reload', { opts: opts || {} }); },
+    getServerMode: function () { return inv('app_server_mode'); },
+    setServerMode: function (mode) { return inv('app_set_server_mode', { mode: String(mode || '') }); },
+  };
+
+  // ── Cài đặt tải file (bảng ⚙ trên thanh tiêu đề) ───────────────────────────
+  window.downloadPrefs = {
+    get: function () { return inv('dl_prefs_get'); },
+    set: function (payload) { return inv('dl_prefs_set', { payload: payload || {} }); },
+    pickDir: function () { return inv('dl_prefs_pick_dir'); },
+    openDir: function () { return inv('dl_prefs_open_dir'); },
   };
 
   // ── window.browserExt: extension của tab Browser (src/extensions.rs) ──────

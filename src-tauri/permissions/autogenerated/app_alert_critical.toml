@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-app-alert-critical"
+description = "Enables the app_alert_critical command without any pre-configured scope."
+commands.allow = ["app_alert_critical"]
+
+[[permission]]
+identifier = "deny-app-alert-critical"
+description = "Denies the app_alert_critical command without any pre-configured scope."
+commands.deny = ["app_alert_critical"]

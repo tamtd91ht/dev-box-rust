@@ -15,6 +15,7 @@ use webview2_com::{
     AcceleratorKeyPressedEventHandler, CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler, CoTaskMemPWSTR,
     DOMContentLoadedEventHandler, DevToolsProtocolEventReceivedEventHandler, DocumentTitleChangedEventHandler, FaviconChangedEventHandler,
     HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    NotificationReceivedEventHandler,
     ProcessFailedEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler,
 };
 use windows::core::{Interface, BOOL, HSTRING, PWSTR};
@@ -238,6 +239,23 @@ unsafe fn attach_inner(app: AppHandle, guests: SharedGuests, id: u32, ctl: &ICor
         &mut tok,
     )?;
 
+    // 🔕 Tài khoản Workspace đang ẩn thông báo: nhận thông báo của trang về host
+    // (Handled = true) thay vì để WebView2 hiện toast Windows. Đọc cờ mỗi lần nên
+    // bật/tắt ăn ngay, không cần nạp lại guest.
+    if let Ok(c24) = core.cast::<ICoreWebView2_24>() {
+        let g = guests.clone();
+        c24.add_NotificationReceived(
+            &NotificationReceivedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                if !crate::features::notif_allowed(&g.partition_of(id).unwrap_or_default()) {
+                    let _ = args.SetHandled(true);
+                }
+                Ok(())
+            })),
+            &mut tok,
+        )?;
+    }
+
     // Phím tắt trong guest: phím giữ chặt (Ctrl+T/W/R/±, Ctrl+`…) chặn ngay ở đây.
     let (a, g) = (app.clone(), guests.clone());
     ctl.add_AcceleratorKeyPressed(
@@ -258,6 +276,12 @@ unsafe fn attach_inner(app: AppHandle, guests: SharedGuests, id: u32, ctl: &ICor
                 return Ok(());
             }
             let input = crate::keys::KeyInput { key, code, control: down(VK_CONTROL), shift, alt: down(VK_MENU), meta: down(VK_LWIN) };
+            // Ctrl+Shift+Y: dịch nhanh, điền sẵn chữ đang bôi đen trong guest.
+            if input.control && input.shift && !input.alt && !input.meta && input.code == "KeyY" {
+                let _ = args.SetHandled(true);
+                crate::translate::toggle_from(&a, g.by_id(id));
+                return Ok(());
+            }
             if let Some(sc) = crate::keys::app_shortcut(&input) {
                 let _ = args.SetHandled(true);
                 crate::commands::focus_host(&a);

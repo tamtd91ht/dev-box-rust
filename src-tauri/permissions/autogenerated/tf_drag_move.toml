@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tf-drag-move"
+description = "Enables the tf_drag_move command without any pre-configured scope."
+commands.allow = ["tf_drag_move"]
+
+[[permission]]
+identifier = "deny-tf-drag-move"
+description = "Denies the tf_drag_move command without any pre-configured scope."
+commands.deny = ["tf_drag_move"]

@@ -114,9 +114,12 @@ impl Sidecar {
         }
 
         self.set(Phase::Starting, "Đang mở server giao diện…");
-        let sub = if mode == NextMode::Dev { "dev" } else { "start" };
+        let sub = if mode == NextMode::Prod { "start" } else { "dev" };
         let port_s = port.to_string();
-        let args = [next_bin.to_string_lossy().to_string(), sub.into(), "-p".into(), port_s, "-H".into(), "127.0.0.1".into()];
+        let mut args = vec![next_bin.to_string_lossy().to_string(), sub.into(), "-p".into(), port_s, "-H".into(), "127.0.0.1".into()];
+        if mode == NextMode::Turbo {
+            args.push("--turbopack".into());
+        }
         let args_ref: Vec<&str> = args.iter().map(String::as_str).collect();
 
         // Không chờ tiến trình xong — nó chạy suốt đời app. Chờ cổng trả lời.
@@ -149,7 +152,7 @@ impl Sidecar {
 
     /// Chạy `node <args>` trong `web/`, đẩy stdout/stderr vào log. Trả về mã thoát.
     async fn run_node(&self, web: &std::path::Path, args: &[&str]) -> Result<Option<i32>, String> {
-        let node = std::env::var("DEVBOX_NODE").unwrap_or_else(|_| "node".into());
+        let node = node_path(web);
         let mut cmd = Command::new(&node);
         cmd.args(args)
             .current_dir(web)
@@ -183,6 +186,23 @@ impl Sidecar {
         let status = child.wait().await.map_err(|e| e.to_string())?;
         Ok(status.code())
     }
+}
+
+/// Node dùng cho sidecar: `DEVBOX_NODE` → `node/node.exe` cạnh `web/` (bản cài
+/// bằng installer mang Node theo) → `node` trên PATH.
+fn node_path(web: &std::path::Path) -> String {
+    if let Ok(p) = std::env::var("DEVBOX_NODE") {
+        if !p.trim().is_empty() {
+            return p;
+        }
+    }
+    if let Some(root) = web.parent() {
+        let bundled = root.join("node").join(if cfg!(windows) { "node.exe" } else { "node" });
+        if bundled.is_file() {
+            return bundled.to_string_lossy().into_owned();
+        }
+    }
+    "node".into()
 }
 
 async fn probe(port: u16) -> bool {

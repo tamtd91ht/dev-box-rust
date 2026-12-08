@@ -1,5 +1,7 @@
 # Rust / Tauri
 src-tauri/target/
 src-tauri/gen/
+# Thư mục stage của build-installer.ps1
+dist-installer/
 
 # web/ có .gitignore riêng (node_modules, .next, configs/*, .env*.local…)
