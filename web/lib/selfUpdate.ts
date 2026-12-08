@@ -106,6 +106,8 @@ export type FollowUp = 'reload' | 'restart' | 'install';
 export interface UpdateStatus {
   /** false khi thư mục app không phải một git working tree (bản zip chẳng hạn). */
   isRepo: boolean;
+  /** Chạy từ bản cài .exe (vỏ Rust đặt DEVBOX_INSTALLED=1): cập nhật bằng bộ cài mới, không bằng git. */
+  installed?: boolean;
   /** Lý do không cập nhật được — chỉ có khi isRepo=false hoặc thiếu upstream. */
   reason?: string;
   branch: string;
@@ -213,6 +215,15 @@ export async function getStatus(fetch = false): Promise<UpdateStatus> {
     fetchedAt: lastFetchedAt,
     promptOnStart: PROMPT_ON_START,
   };
+
+  if (process.env.DEVBOX_INSTALLED === '1') {
+    return {
+      ...empty,
+      installed: true,
+      promptOnStart: false,
+      reason: 'Đây là bản cài bằng bộ cài .exe, không tự cập nhật bằng Git.',
+    };
+  }
 
   try {
     const inside = (await git(['rev-parse', '--is-inside-work-tree'])).trim();

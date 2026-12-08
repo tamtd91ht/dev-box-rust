@@ -71,6 +71,7 @@ type FollowUp = 'reload' | 'restart' | 'install';
 
 interface UpdateStatus {
   isRepo: boolean;
+  installed?: boolean;
   reason?: string;
   branch: string;
   upstream: string;
@@ -345,10 +346,18 @@ export default function UpdateButton() {
           ) : !st.isRepo || !st.upstream ? (
             <>
               <div className="cfgsync-row warn">{st.reason}</div>
-              <div className="cfgsync-row muted small">
-                Nút này chạy <code>git pull</code> trên chính thư mục app, nên chỉ dùng được khi app
-                được cài bằng <code>git clone</code>.
-              </div>
+              {st.installed ? (
+                <div className="cfgsync-row muted small">
+                  Để cập nhật: lấy file <code>VHS DevBox 2_…_x64-setup.exe</code> mới rồi chạy cài đè
+                  lên bản đang dùng. Cấu hình (<code>.env.local</code>, <code>configs/</code>) nằm trong
+                  thư mục dữ liệu người dùng nên được giữ nguyên.
+                </div>
+              ) : (
+                <div className="cfgsync-row muted small">
+                  Nút này chạy <code>git pull</code> trên chính thư mục app, nên chỉ dùng được khi app
+                  được cài bằng <code>git clone</code>.
+                </div>
+              )}
             </>
           ) : (
             <>

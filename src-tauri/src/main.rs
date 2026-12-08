@@ -32,6 +32,8 @@ fn main() {
     features::wait_for_previous();
     job::adopt_children();
     let cfg = config::AppConfig::load();
+    #[cfg(windows)]
+    features::register_shortcuts();
     println!(
         "[devbox] web={} gateway=:{} next=:{} mode={:?}",
         cfg.web_dir.display(),

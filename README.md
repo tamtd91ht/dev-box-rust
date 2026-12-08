@@ -41,17 +41,38 @@ cd ../src-tauri && cargo run             # bản debug, có console log
 cargo build --release                    # → src-tauri/target/release/vhs-devbox.exe
 ```
 
+### Chạy thẳng từ repo (cách dùng hằng ngày)
+
+`cargo build --release` trong `src-tauri/` rồi mở `src-tauri	argeteleasehs-devbox.exe` một lần:
+exe tự tạo shortcut **"VHS DevBox 2"** ở Start Menu (+ Desktop lần đầu), kèm AppUserModelID
+`com.vihat.vhs-devbox` cho toast. App đọc `web\.env.local` và `web\configs\` của repo mỗi lần mở.
+Thêm tính năng thì chỉ cần đóng / mở app, giống v1:
+
+- Sửa `web/`: lúc mở app, code trong `web/` mới hơn `.next/BUILD_ID` thì tự `next build` trước.
+- Sửa Rust: exe đang chạy vẫn đổi tên được, nên `mv vhs-devbox.exe vhs-devbox.exe.old` rồi
+  `cargo build --release`, không cần đóng app trước.
+
+`find_root` bỏ qua `target/<profile>/web` (bản sao do build bộ cài để lại) để luôn lấy `web/` của repo.
+
 ### Bộ cài Windows (.exe)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build-installer.ps1   # -SkipWebBuild nếu web/ đã build
-# → src-tauri\target\release\bundle\nsis\VHS DevBox_<version>_x64-setup.exe
+# → src-tauri\target\release\bundle\nsis\VHS DevBox 2_<version>_x64-setup.exe
 ```
 
-Bộ cài NSIS cài theo user vào `%LOCALAPPDATA%\Programs\VHS DevBox` (không cần admin,
-vì app ghi `web\configs`, `web\data` cạnh nó), mang theo `web\` đã build + `node_modules`
+Bộ cài NSIS cài theo user (không cần admin), tên hiển thị **"VHS DevBox 2"** để không đè
+shortcut Start Menu "VHS DevBox" của v1. Nó mang theo `web\` đã build + `node_modules`
 production và `node\node.exe`, nên máy đích không cần cài Node. Không đóng gói
-`.env.local`, `configs\*` (trừ `*.shared.json`), `data\`. Cài đè bản mới giữ nguyên các file đó.
+`.env.local`, `configs\*` (trừ `*.shared.json`), `data\`.
+
+Bản cài (nhận ra nhờ `uninstall.exe` cạnh exe, `config::is_installed`) đọc cấu hình ở thư mục
+dữ liệu người dùng `%LOCALAPPDATA%\com.vihat.vhs-devbox\`: `.env.local` ở đó, và
+`DEVBOX_CONFIG_DIR` mặc định trỏ vào `configs\` ở đó (lần đầu chép `*.shared.json` đi kèm sang).
+Nhờ vậy gỡ / cài đè không mất cấu hình. Muốn dùng y như v1 thì chép `.env.local` (và nếu cần
+`configs\`) của v1 vào thư mục đó. Bản cài cũng đặt `DEVBOX_INSTALLED=1`: nút Cập nhật không
+chạy `git pull` mà hướng dẫn cài đè bộ cài mới.
+
 Cấu hình bundle nằm ở `src-tauri/tauri.installer.conf.json`, chỉ dùng khi build bộ cài.
 
 File `.exe` tự tìm thư mục `web/` bằng cách đi ngược lên từ chỗ nó nằm. Có thể

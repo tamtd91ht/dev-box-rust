@@ -105,8 +105,12 @@ impl Sidecar {
             ));
         }
 
-        if mode == NextMode::Prod && !web.join(".next").join("BUILD_ID").is_file() {
-            self.set(Phase::Building, "Lần đầu chạy: đang build giao diện (vài phút)…");
+        let first = !web.join(".next").join("BUILD_ID").is_file();
+        if mode == NextMode::Prod && (first || build_stale(&web)) {
+            self.set(
+                Phase::Building,
+                if first { "Lần đầu chạy: đang build giao diện (vài phút)…" } else { "Có code giao diện mới: đang build lại (vài phút)…" },
+            );
             let code = self.run_node(&web, &[&next_bin.to_string_lossy(), "build"]).await?;
             if code != Some(0) {
                 return Err(format!("next build thất bại (mã {code:?}) — xem log"));
@@ -190,6 +194,29 @@ impl Sidecar {
 
 /// Node dùng cho sidecar: `DEVBOX_NODE` → `node/node.exe` cạnh `web/` (bản cài
 /// bằng installer mang Node theo) → `node` trên PATH.
+/// Code giao diện trong `web/` mới hơn bản build `.next` → phải build lại trước khi `next start`
+/// (chạy thẳng từ repo: sửa code xong chỉ cần đóng / mở app, giống v1).
+fn build_stale(web: &std::path::Path) -> bool {
+    let Ok(built) = std::fs::metadata(web.join(".next").join("BUILD_ID")).and_then(|m| m.modified()) else {
+        return true;
+    };
+    const SRC: &[&str] = &[
+        "app", "components", "lib", "bot", "comfy", "public", "types",
+        "instrumentation.ts", "next.config.js", "package.json", "package-lock.json", "tsconfig.json",
+    ];
+    SRC.iter().any(|p| newer_than(&web.join(p), built))
+}
+
+fn newer_than(p: &std::path::Path, t: std::time::SystemTime) -> bool {
+    let Ok(m) = std::fs::symlink_metadata(p) else { return false };
+    if m.is_dir() {
+        let Ok(rd) = std::fs::read_dir(p) else { return false };
+        rd.flatten().any(|e| e.file_name() != "node_modules" && newer_than(&e.path(), t))
+    } else {
+        m.modified().map(|x| x > t).unwrap_or(false)
+    }
+}
+
 fn node_path(web: &std::path::Path) -> String {
     if let Ok(p) = std::env::var("DEVBOX_NODE") {
         if !p.trim().is_empty() {

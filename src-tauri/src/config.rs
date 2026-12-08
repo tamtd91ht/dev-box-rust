@@ -83,6 +83,19 @@ impl AppConfig {
         });
         let web_dir = root.join("web");
 
+        // Bản cài: .env.local và configs/ ở thư mục dữ liệu người dùng, để gỡ / cài đè
+        // không mất. Biến set ở đây (dotenvy cũng vậy) được Next sidecar kế thừa.
+        if is_installed() {
+            let data = data_dir();
+            let _ = dotenvy::from_path(data.join(".env.local"));
+            if std::env::var("DEVBOX_CONFIG_DIR").map(|v| v.trim().is_empty()).unwrap_or(true) {
+                let cfg = data.join("configs");
+                seed_shared_configs(&web_dir.join("configs"), &cfg);
+                std::env::set_var("DEVBOX_CONFIG_DIR", &cfg);
+            }
+            std::env::set_var("DEVBOX_INSTALLED", "1");
+        }
+
         // Rust đọc chung .env.local/.env với Next để hai bên thấy cùng cờ
         // (REDIS_TOOL_ENABLED…). Biến đã có trong môi trường được ưu tiên.
         let _ = dotenvy::from_path(web_dir.join(".env.local"));
@@ -99,6 +112,29 @@ impl AppConfig {
         match std::env::var("DEVBOX_CONFIG_DIR") {
             Ok(p) if !p.trim().is_empty() => resolve(&self.web_dir, &p),
             _ => self.web_dir.join("configs"),
+        }
+    }
+}
+
+/// Chạy từ bản cài NSIS (bộ cài luôn đặt uninstall.exe cạnh exe của app).
+pub fn is_installed() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("uninstall.exe").is_file()))
+        .unwrap_or(false)
+}
+
+/// Chép `*.shared.json` đi kèm bản cài sang thư mục configs của người dùng nếu ở đó chưa có
+/// (không ghi đè: người dùng có thể đã sửa).
+fn seed_shared_configs(from: &Path, to: &Path) {
+    let _ = std::fs::create_dir_all(to);
+    let Ok(rd) = std::fs::read_dir(from) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name();
+        if !name.to_string_lossy().ends_with(".shared.json") { continue; }
+        let dst = to.join(&name);
+        if !dst.exists() {
+            let _ = std::fs::copy(e.path(), dst);
         }
     }
 }
@@ -134,7 +170,10 @@ fn find_root() -> Option<PathBuf> {
     for start in starts.into_iter().flatten() {
         let mut cur: Option<&Path> = Some(&start);
         while let Some(dir) = cur {
-            if dir.join("web").join("package.json").is_file() {
+            // `target/<profile>/web` là bản sao do build bộ cài để lại (resources), không phải repo:
+            // chạy exe trong target thì phải lấy `web/` của repo để sửa code xong mở lại là nhận.
+            let in_target = dir.parent().and_then(|p| p.file_name()).map(|n| n == "target").unwrap_or(false);
+            if !in_target && dir.join("web").join("package.json").is_file() {
                 return Some(dir.to_path_buf());
             }
             cur = dir.parent();

@@ -37,6 +37,9 @@ xem `README.md`.
   ra khỏi màn hình (`keep_running` trong `guests.rs`).
 - Khi cửa sổ đã có webview con, `get_webview_window("main")` trả `None`: dùng
   `get_webview("main")`.
+- Người dùng chạy app từ `src-tauri	argeteleasehs-devbox.exe` của repo (shortcut "VHS DevBox 2"),
+  không dùng bộ cài: sửa Rust xong thì đổi tên exe đang chạy thành `.old` rồi `cargo build --release`,
+  sửa `web/` thì app tự build lại khi mở. Xem README "Chạy thẳng từ repo".
 - Kiểm tra: `cargo test` trong `src-tauri/`. Sửa `web/` thì `npm run build` trong `web/`
   (sidecar chạy `next start`). Thử app thật xong thì đóng bằng WM_CLOSE (`taskkill`
   không `/F`): giết cứng thì localStorage của UI chưa kịp ghi xuống đĩa. Để biết route đang chạy ở Rust hay
