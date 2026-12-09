@@ -7,7 +7,7 @@
 // field (đã qua bảng đổi giá trị), cột có hàm là kết quả hàm của nó, cột STT là số thứ tự. Cột có hàm chạy theo thứ tự
 // phụ thuộc; tham chiếu vòng (A dùng B, B dùng A) hoặc tự tham chiếu bị chặn trước khi chạy.
 
-import { fnRefs, translateFn, type CellFnJob } from './cellFnCore';
+import { fnRefs, translateFn, unknownColRefs, type CellFnJob } from './cellFnCore';
 import { COMPUTED_PATH, NO_COLUMN_PATH, columnInput, type ReportColumn } from './mongoReport';
 
 export interface PlanItem { id: number; col: ReportColumn }
@@ -24,7 +24,15 @@ export function planColumnFns(
   for (const it of items) { const h = it.col.header.trim(); if (h && !byHeader.has(h)) byHeader.set(h, it); }
   const hasFn = (it: PlanItem) => it.col.path !== NO_COLUMN_PATH && !!it.col.fill?.fn?.trim();
   const deps = new Map<number, string[]>();
-  for (const it of items) if (hasFn(it)) deps.set(it.id, translateFn(it.col.fill!.fn!, aliases, headers).colRefs);
+  for (const it of items) {
+    if (!hasFn(it)) continue;
+    // [Tên] không khớp cột nào (đổi tên cột sau khi viết hàm…) — chặn, đừng để ra giá trị rác.
+    const bad = unknownColRefs(it.col.fill!.fn!, headers);
+    if (bad.length && (opts.only === undefined || opts.only === it.id)) {
+      return { error: `Cột "${it.col.header}": không có cột ${bad.map((b) => `[${b.name}]`).join(', ')} — tên cột đã đổi? Các cột: ${headers.map((h) => `[${h}]`).join(', ')}` };
+    }
+    deps.set(it.id, translateFn(it.col.fill!.fn!, aliases, headers).colRefs);
+  }
 
   // Thứ tự chạy (DFS) + chặn vòng.
   const order: PlanItem[] = [];

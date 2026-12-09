@@ -5,6 +5,7 @@
 // Từng loại chỉ cung cấp: đếm (countRows) và cách tải hết các dòng (fetchRows) — phân trang tuỳ backend.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { buildReportXlsx, explodeRows, reportFilename, columnInput, MAX_EXPORT_ROWS, NO_COLUMN_PATH, COMPUTED_PATH } from '@/lib/mongoReport';
 import { runCellFns } from '@/lib/cellFn';
 import { planColumnFns } from '@/lib/colFns';
@@ -400,11 +401,17 @@ export default function ExportDialog(props: ExportDialogProps) {
   // Lớp phủ CHỈ phủ vùng của màn hiện tại (pane-backdrop, position:absolute) chứ không phủ cả cửa sổ: menu vẫn bấm
   // được, chuyển sang menu khác rồi quay lại thì hộp xuất (và mọi thứ đang khai dở) vẫn còn nguyên — các màn được giữ
   // mount khi ẩn (app/page.tsx). Bấm ra ngoài hộp KHÔNG đóng nữa: lỡ tay là mất cả cấu hình đang khai.
+  //
+  // Lớp phủ được PORTAL thẳng vào `.workspace` của màn: hộp xuất thường nằm sâu trong một khung có position /
+  // overflow riêng (vd. bảng dữ liệu Mongo) — để nguyên chỗ đó thì lớp phủ absolute bám vào khung con và đáy hộp
+  // (nút Xuất) bị khung cắt mất. Không tìm thấy `.workspace` (cửa sổ rời…) thì phủ cả cửa sổ như modal thường.
+  const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
+  const host = useMemo(() => (anchor?.closest('.workspace') as HTMLElement | null) ?? null, [anchor]);
   const [overlayEl, setOverlayEl] = useState<HTMLDivElement | null>(null);
   // Màn (.workspace) có thể đang cuộn: lớp phủ absolute sẽ nằm ở đầu NỘI DUNG chứ không ở phần đang nhìn thấy. Ghim
   // nó vào đúng khung nhìn của màn và khoá cuộn màn trong lúc hộp mở (trả lại khi đóng).
   useEffect(() => {
-    const ws = overlayEl?.closest('.workspace') as HTMLElement | null;
+    const ws = host;
     if (!overlayEl || !ws) return;
     const prev = ws.style.overflowY;
     const place = () => {
@@ -417,11 +424,15 @@ export default function ExportDialog(props: ExportDialogProps) {
     const ro = new ResizeObserver(place);
     ro.observe(ws);
     return () => { ro.disconnect(); ws.style.overflowY = prev; };
-  }, [overlayEl]);
+  }, [overlayEl, host]);
+  if (!anchor) return <span ref={setAnchor} hidden />;
   return (
+    <>
+    <span ref={setAnchor} hidden />
+    {createPortal(
     <FnOverlayContext.Provider value={overlayEl}>
-      <div className="modal-backdrop pane-backdrop" ref={setOverlayEl}>
-        <div className="modal" onClick={(e) => e.stopPropagation()}
+      <div className={`modal-backdrop${host ? ' pane-backdrop' : ''}`} ref={setOverlayEl}>
+        <div className="modal export-modal" onClick={(e) => e.stopPropagation()}
           style={{ width: 'min(860px, 96%)', maxHeight: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div className="status-line">
             <h3 style={{ margin: 0, flex: 1 }}>📄 Xuất báo cáo — {target}</h3>
@@ -515,7 +526,8 @@ export default function ExportDialog(props: ExportDialogProps) {
 
           {error && <span className="xerr">{error}</span>}
 
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center' }}>
+          {/* Hàng nút ghim ở đáy hộp: danh sách cột / phép nối dài đến đâu nút Xuất vẫn luôn thấy. */}
+          <div className="export-modal-foot">
             {progress && <span className="badge"><span className="spinner" aria-hidden /> {progress}</span>}
             <button className="ghost sm" onClick={onClose} disabled={busy}>Huỷ</button>
             <button className="sm" disabled={!canExport} onClick={() => setConfirming(true)}
@@ -537,6 +549,9 @@ export default function ExportDialog(props: ExportDialogProps) {
           />
         )}
       </div>
-    </FnOverlayContext.Provider>
+    </FnOverlayContext.Provider>,
+    host ?? document.body,
+    )}
+    </>
   );
 }

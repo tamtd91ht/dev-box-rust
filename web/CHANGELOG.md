@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Hộp xuất Excel mất nút Xuất khi có nối bảng / tab.** Lớp phủ bám nhầm vào khung con của màn (vd. bảng dữ liệu
+  Mongo) nên đáy hộp bị cắt; giờ lớp phủ đặt thẳng vào vùng của màn, và hàng Huỷ / Xuất .xlsx ghim ở đáy hộp — cột
+  / phép nối dài đến đâu vẫn thấy nút.
+- **Ô "Tên ngắn" của phép nối** quá hẹp: tên tab dài bị cắt và dòng `→ ~tên.field` đè lên chữ bên cạnh. Ô giờ rộng
+  theo tên, cách dùng ghi ngay dưới ô.
+- **Hàm dùng `[Tên cột]` mà cột đã đổi tên** thì trước ra giá trị rác; giờ xuất bị chặn kèm tên cột đúng, ô hàm
+  gạch chân chỗ sai. Lời nhắc trong ô hàm hiện bên dưới dòng (dòng đầu không còn bị cắt). Nhãn "không tìm thấy
+  thì giữ giá trị gốc" (🔗) không còn viết hoa.
+
+_Đã kiểm:_ server thử — Mongo + nối tab @zaloapi_threads, ES + nối index / tab, luồng 🔗 trên ES; chặn `[cột
+sai]` kiểm bằng script. _Chưa kiểm:_ tab PG, app desktop.
+
 ### Added
 
 - **Xuất Excel — cửa sổ viết hàm lớn, có gợi ý.** Bấm `ƒ+` mở cửa sổ riêng gần kín vùng làm việc (không còn

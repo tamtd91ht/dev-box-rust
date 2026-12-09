@@ -16,7 +16,7 @@ import Editor, { type Monaco } from '@monaco-editor/react';
 import type { editor as MonacoEditorNs, Position as MonacoPosition, IRange } from 'monaco-editor';
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { defineEsThemes, useEsTheme, ES_MONO } from '../es/esMonaco';
-import { isIndexAccess, translateFn } from '@/lib/cellFnCore';
+import { isIndexAccess, translateFn, unknownColRefs } from '@/lib/cellFnCore';
 
 export interface FnJoinMeta { alias: string; label: string; fields: string[] }
 export interface CellFnMeta {
@@ -203,14 +203,13 @@ function lint(monaco: Monaco, model: MonacoEditorNs.ITextModel, meta: CellFnMeta
   // [Tên cột]: tên phải khớp một cột khác; sau đó che đi để chữ bên trong không bị coi là field.
   const colNames = new Set((meta.columns ?? []).map((c) => c.name));
   let masked2 = masked;
+  for (const b of unknownColRefs(text, [...colNames])) {
+    at(b.index, b.length, colNames.size
+      ? `Không có cột tên "${b.name}" — các cột khác: ${[...colNames].map((x) => `[${x}]`).join(', ')}. Gõ [ để chọn.`
+      : `Không có cột tên "${b.name}" (cột cần có tên ở ô "Tên cột").`);
+  }
   for (const m of masked.matchAll(/\[([^[\]\n]+)\]/g)) {
     if (isIndexAccess(masked.slice(0, m.index!))) continue; // x[0]
-    const name = m[1].trim();
-    if (!colNames.has(name) && !/^\s*[\d"'-]/.test(m[1])) {
-      at(m.index!, m[0].length, colNames.size
-        ? `Không có cột tên "${name}" — các cột khác: ${[...colNames].map((x) => `[${x}]`).join(', ')}. Gõ [ để chọn.`
-        : `Không có cột tên "${name}" (cột cần có tên ở ô "Tên cột").`);
-    }
     masked2 = masked2.slice(0, m.index!) + ' '.repeat(m[0].length) + masked2.slice(m.index! + m[0].length);
   }
   const joinBy = new Map(meta.joins.map((j) => [j.alias, j]));
@@ -296,6 +295,8 @@ const CellFnEditor = forwardRef<CellFnEditorHandle, {
           tabSize: 2,
           automaticLayout: true,
           fixedOverflowWidgets: true,
+          // Lời nhắc (gạch chân) hiện BÊN DƯỚI dòng — bên trên thì dòng đầu bị mép ô cắt mất.
+          hover: { above: false, delay: 300 },
           quickSuggestions: { other: true, strings: false, comments: false },
           suggestOnTriggerCharacters: true,
           wordBasedSuggestions: 'off',

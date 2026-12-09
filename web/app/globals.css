@@ -13192,3 +13192,12 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .cellfn-ph { position: absolute; top: 8px; left: 46px; margin: 0; pointer-events: none; opacity: .38; font: 13px ui-monospace, Consolas, monospace; white-space: pre-wrap; }
 .xok { color: #34d399; }
 @media (max-width: 960px) { .fnmodal-body { grid-template-columns: 1fr; } }
+/* Hàng nút của hộp xuất Excel ghim ở đáy vùng cuộn của hộp. */
+.export-modal-foot {
+  position: sticky; bottom: -16px; z-index: 2; margin: 0 -16px -16px; padding: 10px 16px;
+  display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap;
+  background: var(--bg-1); border-top: 1px solid var(--glass-brd); border-radius: 0 0 14px 14px;
+}
+.export-alias-field { flex: 0 0 auto; min-width: 110px; max-width: 260px; }
+.export-alias-field .input { width: auto; max-width: 100%; }
+.export-alias-field .export-alias-use { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

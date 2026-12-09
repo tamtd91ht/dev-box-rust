@@ -166,6 +166,25 @@ function segments(src: string): Seg[] {
 
 const PATH = '[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*';
 
+/**
+ * `[Tên]` trong phần code (ngoài chuỗi / chú thích) mà không khớp cột nào — thường do đổi tên cột sau khi viết hàm.
+ * Bỏ qua thứ trông như mảng / chỉ số: bắt đầu bằng số / nháy / dấu trừ, hoặc có dấu phẩy.
+ */
+export function unknownColRefs(src: string, headers: string[]): Array<{ name: string; index: number; length: number }> {
+  const set = new Set(headers.map((h) => h.trim()));
+  const masked = src
+    .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => ' '.repeat(m.length))
+    .replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, (m) => `"${' '.repeat(Math.max(0, m.length - 2))}"`);
+  const out: Array<{ name: string; index: number; length: number }> = [];
+  for (const m of masked.matchAll(/\[([^[\]\n]+)\]/g)) {
+    if (isIndexAccess(masked.slice(0, m.index!))) continue;
+    const name = m[1].trim();
+    if (!name || set.has(name) || /^[\d"'-]/.test(name) || name.includes(',')) continue;
+    out.push({ name, index: m.index!, length: m[0].length });
+  }
+  return out;
+}
+
 /** `[` đứng sau tên / `)` / `]` (trừ từ khoá như return) = lấy phần tử mảng chứ không phải [Tên cột]. */
 export function isIndexAccess(before: string): boolean {
   const b = before.replace(/\s+$/, '');

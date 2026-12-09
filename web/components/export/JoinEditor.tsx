@@ -189,10 +189,7 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
       )}
       {isVar && (
         <div className="xrow" style={{ alignItems: 'center' }}>
-          <div className="mongo-field" style={{ flex: '0 0 74px' }}>
-            <span title={`Dùng trong field code / hàm: ~${j.alias}.tên_field`}>Tên ngắn <small className="export-alias-use">→ ~{j.alias}.field</small></span>
-            <input className="input mono" value={j.alias} disabled={disabled} onChange={(e) => patch({ alias: e.target.value.trim() })} />
-          </div>
+          <AliasField alias={j.alias} disabled={disabled} onChange={(alias) => patch({ alias })} />
           <span className="xhint" style={{ flex: 1, minWidth: 0 }}>
             <b>𝑥 Lấy cột từ biến <code>{saved.varName}</code></b>
             {srcVar && <> — {varSource(srcVar)}. Dùng đúng các dòng mà query của biến trả về, không phải khai lại kết nối hay điều kiện.</>}
@@ -201,10 +198,7 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
         </div>
       )}
       {!isVar && <div className="xrow">
-        <div className="mongo-field" style={{ flex: '0 0 74px' }}>
-          <span title={`Dùng trong field code / hàm: ~${j.alias}.tên_field`}>Tên ngắn <small className="export-alias-use">→ ~{j.alias}.field</small></span>
-          <input className="input mono" value={j.alias} disabled={disabled} onChange={(e) => patch({ alias: e.target.value.trim() })} />
-        </div>
+        <AliasField alias={j.alias} disabled={disabled} onChange={(alias) => patch({ alias })} />
         <div className="mongo-field" style={{ flex: '1 1 200px' }}>
           <span>Nối sang kết nối</span>
           <select className="input" value={j.connectionId} disabled={disabled}
@@ -348,7 +342,7 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
           </div>
           <div className="xrow" style={{ alignItems: 'center' }}>
             {lkMode === 'replace' && (
-              <label className="xchk" title="Dòng không tìm thấy bên bảng tra thì ghi lại id gốc thay vì để trống">
+              <label className="xchk" style={{ textTransform: 'none', letterSpacing: 'normal' }} title="Dòng không tìm thấy bên bảng tra thì ghi lại id gốc thay vì để trống">
                 <input type="checkbox" checked={lkKeep} disabled={disabled} onChange={(e) => setLkKeep(e.target.checked)} /> không tìm thấy thì giữ giá trị gốc
               </label>
             )}
@@ -482,6 +476,18 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
         )}
         <button className="ghost sm" disabled={disabled} onClick={() => setJoins((js) => [...js, newJoin(js)])}>+ Nối bảng / index khác</button>
       </div>
+    </div>
+  );
+}
+
+/** Ô "Tên ngắn" của phép nối: rộng theo tên (tên tab dài vẫn đọc được), cách dùng ghi NGAY DƯỚI ô chứ không chen vào nhãn. */
+function AliasField({ alias, disabled, onChange }: { alias: string; disabled?: boolean; onChange: (alias: string) => void }) {
+  return (
+    <div className="mongo-field export-alias-field">
+      <span title={`Dùng trong field code / hàm: ~${alias}.tên_field`}>Tên ngắn</span>
+      <input className="input mono" value={alias} disabled={disabled} size={Math.min(Math.max(alias.length + 1, 8), 26)}
+        onChange={(e) => onChange(e.target.value.trim())} />
+      <small className="export-alias-use" title="Cách viết trong field code / hàm">dùng: ~{alias || 'tên'}.field</small>
     </div>
   );
 }
