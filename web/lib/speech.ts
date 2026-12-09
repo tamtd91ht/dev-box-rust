@@ -26,6 +26,17 @@ export const STT_LANGS: { id: string; label: string }[] = [
   { id: 'de', label: 'Deutsch' },
   { id: 'es', label: 'Español' },
   { id: 'th', label: 'ไทย' },
+  { id: 'lo', label: 'ລາວ (Lào)' },
+  { id: 'km', label: 'ខ្មែរ (Khmer)' },
+  { id: 'my', label: 'မြန်မာ (Myanmar)' },
+  { id: 'id', label: 'Bahasa Indonesia' },
+  { id: 'ms', label: 'Bahasa Melayu' },
+  { id: 'tl', label: 'Tagalog' },
+  { id: 'ht', label: 'Kreyòl ayisyen (Haiti)' },
+  { id: 'pt', label: 'Português' },
+  { id: 'ru', label: 'Русский' },
+  { id: 'hi', label: 'हिन्दी' },
+  { id: 'ar', label: 'العربية' },
 ];
 
 export const TTS_LANGS: { id: string; label: string }[] = [
@@ -68,6 +79,8 @@ export interface SttPoll {
   /** Độ dài âm thanh (giây). */
   seconds: number;
   elapsedMs: number;
+  /** Ngôn ngữ đã dùng để nhận dạng (dò được khi chọn "Tự nhận diện"); null = không rõ (vd nhà cung cấp API). */
+  language?: string | null;
 }
 
 // ── Gọi API ──────────────────────────────────────────────────────────────────
@@ -181,7 +194,7 @@ export async function transcribe(pcm: Int16Array, opts: TranscribeOptions): Prom
       if (aborted()) throw new Error('Đã dừng.');
       await call('stt.append', { id, data: toBase64(bytes.subarray(off, off + STEP)) }, 60_000);
       opts.onUpdate?.({
-        status: 'uploading', progress: Math.min(1, (off + STEP) / bytes.length), loadPct: null,
+        status: 'uploading', progress: Math.min(1, (off + STEP) / bytes.length), loadPct: null, language: null,
         text: '', error: null, seconds, elapsedMs: 0,
       });
     }

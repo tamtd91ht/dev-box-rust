@@ -50,6 +50,8 @@ interface Job {
   abort: AbortController | null;
   model: string;
   language: string;
+  /** Ngôn ngữ worker dò được khi language = 'auto'. */
+  detected: string | null;
   chunks: Buffer[];
   bytes: number;
   status: SttPoll['status'];
@@ -68,7 +70,7 @@ interface Job {
 type WorkerMsg =
   | { type: 'status'; id: string; status: 'loading' | 'running'; loadPct: number | null }
   | { type: 'progress'; id: string; progress: number; text: string }
-  | { type: 'done'; id: string; text: string }
+  | { type: 'done'; id: string; text: string; language?: string | null }
   | { type: 'error'; id: string; error: string };
 
 interface Store {
@@ -114,7 +116,7 @@ export function sttStart(body: Record<string, unknown>): { id: string } {
   sweep();
   const job: Job = {
     id: `stt_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
-    provider, abort: null, model, language, chunks: [], bytes: 0, status: 'uploading', progress: 0, loadPct: null,
+    provider, abort: null, model, language, detected: null, chunks: [], bytes: 0, status: 'uploading', progress: 0, loadPct: null,
     text: '', error: null, seconds: 0, createdAt: Date.now(), startedAt: null, endedAt: null,
   };
   store().jobs.set(job.id, job);
@@ -166,6 +168,7 @@ export function sttPoll(id: unknown): SttPoll {
   return {
     status: j.status, progress: j.progress, loadPct: j.loadPct, text: j.text, error: j.error,
     seconds: j.seconds, elapsedMs: j.startedAt ? (j.endedAt ?? Date.now()) - j.startedAt : 0,
+    language: j.detected ?? (j.language === 'auto' ? null : j.language),
   };
 }
 
@@ -227,7 +230,7 @@ function onMessage(m: WorkerMsg): void {
   const job = cur.job;
   if (m.type === 'status') { job.status = m.status; job.loadPct = m.loadPct; return; }
   if (m.type === 'progress') { job.progress = m.progress; job.text = m.text; return; }
-  if (m.type === 'done') { job.text = m.text; job.progress = 1; finish(job, 'done', null); }
+  if (m.type === 'done') { job.text = m.text; job.detected = m.language ?? null; job.progress = 1; finish(job, 'done', null); }
   else {
     finish(job, 'error', /fetch failed|ENOTFOUND|ECONNRESET|ETIMEDOUT|network/i.test(m.error)
       ? `Không tải được model nhận dạng (cần mạng ở lần đầu): ${m.error}`

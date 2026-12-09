@@ -29,6 +29,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Giọng nói › Import file — làm lại theo file thật (danh sách phiên gọi + link ghi âm), nhanh hơn, dễ dùng hơn, hỏi được trợ lý AI.**
+  - _Nhanh hơn:_ gộp dòng trùng (cùng file / cùng chữ + ngôn ngữ + nhà cung cấp chỉ chạy một lần, dòng sau dùng lại kết quả); chạy song song
+    1–8 việc (đổi được lúc đang chạy) — với Whisper trên máy thì file sau được tải + giải mã sẵn trong lúc file trước nhận dạng; lỗi
+    mạng tạm thời tự thử lại 2 lần. File mẫu 18 dòng chỉ còn 7 file phải nhận dạng, chạy hết khoảng 5 phút (Whisper small, CPU, có dò ngôn ngữ).
+  - _Tự nhận cột theo NỘI DUNG ô:_ cột có link / đường dẫn âm thanh → chế độ STT; không có → TTS với cột nhiều chữ nhất; tự chọn cột
+    ngôn ngữ và 3 cột "Tên…" để hiện trong bảng. Thêm màn bắt đầu (3 bước + tải file mẫu), thẻ thiết lập tự thu gọn khi chạy, tuỳ chọn
+    ít dùng gập trong "Nâng cao".
+  - _Bảng kết quả:_ thanh tiến độ + thời gian còn lại, Tạm dừng / Tiếp tục, chip lọc theo trạng thái, tìm chữ, chọn cột hiển thị, bấm
+    dòng mở chi tiết (đủ mọi cột gốc, sửa chữ STT), nghe file nguồn / file đã đọc ngay trong bảng, đánh dấu dòng dùng lại kết quả.
+  - _Chạy nền:_ dữ liệu + bộ chạy nằm ngoài React (`lib/speechBatchRun.ts`) — chuyển công cụ khác vẫn chạy tiếp, quay lại vẫn thấy.
+  - _Hỏi trợ lý AI về kết quả STT_ (`lib/speechBatchAi.ts`): vd "tìm các file ghi âm liên quan đến nhắc nợ". Trợ lý đọc chữ nhận dạng
+    + các cột hiển thị (gửi dạng file đính kèm; dòng trùng chỉ ghi "giống dòng X"), trả lời và chỉ ra dòng khớp kèm nhãn + lý do → bảng
+    đánh dấu, lọc "AI chọn", file xuất thêm cột "AI chọn" + lý do. Hỏi tiếp được (giữ hội thoại). Dùng chung hàng đợi với khung chat
+    trợ lý (hỏi ở đây sẽ dừng câu đang chạy bên khung chat).
+  - Thêm ngôn ngữ STT: Lào, Khmer, Myanmar, Indonesia, Mã Lai, Tagalog, Kreyòl (Haiti), Bồ Đào Nha, Nga, Hindi, Ả Rập. Ngôn ngữ
+    mặc định của chạy hàng loạt là "Tự nhận diện".
+  - _Chưa kiểm:_ STT qua nhà cung cấp API và TTS hàng loạt lưu lên MinIO thật chưa chạy trong lượt này; chưa bấm thử trong app
+    desktop (mới thử trên server Next riêng ở cổng 3299). Chữ nhận dạng tiếng Creole / Lào / Khmer với model small còn sai nhiều.
+
+### Fixed
+
+- **STT "Tự nhận diện" thật sự dò ngôn ngữ.** transformers.js không tự dò — bỏ trống là ép tiếng Anh, nên âm thanh tiếng khác bị
+  DỊCH sang tiếng Anh thay vì chép lại. Worker (`scripts/stt-worker.cjs`) giờ chạy một bước giải mã trên đoạn có tiếng đầu tiên, lấy
+  token ngôn ngữ có xác suất cao nhất rồi nhận dạng bằng ngôn ngữ đó; `stt.poll` trả thêm `language`. Áp cho cả chế độ từng file.
+
 - **Giọng nói › Import file — chạy STT / TTS hàng loạt từ Excel / CSV.** Thanh "Từng file | Import file" ở đầu tab.
   Chọn file (.xlsx/.xlsm/.csv), sheet, dòng tiêu đề, **cột đích** (STT: đường dẫn file âm thanh trên máy hoặc URL
   http(s), có ô "Thư mục gốc" cho đường dẫn tương đối; TTS: chữ cần đọc) và cột ngôn ngữ theo dòng (tuỳ chọn). Tối đa

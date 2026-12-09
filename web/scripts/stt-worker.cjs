@@ -11,7 +11,12 @@
 //   cha → con  { type:'run', id, model, language, pcm: Buffer(PCM 16 kHz mono 16-bit LE), modelDir, downloading }
 //   con → cha  { type:'status', id, status:'loading'|'running', loadPct }
 //              { type:'progress', id, progress: 0..1, text }
-//              { type:'done', id, text } | { type:'error', id, error }
+//              { type:'done', id, text, language } | { type:'error', id, error }
+//
+// "Tự nhận diện" (language 'auto'): transformers.js KHÔNG tự dò ngôn ngữ — bỏ
+// trống là nó ép về tiếng Anh, âm thanh tiếng khác bị DỊCH sang tiếng Anh. Nên
+// ở đây tự dò: chạy MỘT bước giải mã trên đoạn có tiếng đầu tiên rồi lấy token
+// ngôn ngữ có xác suất cao nhất (đúng cách Whisper gốc làm), dùng mã đó cho cả file.
 // Mỗi lúc một job (cha xếp hàng). Rảnh IDLE_EXIT_MS thì tự thoát để nhả RAM.
 
 'use strict';
@@ -83,6 +88,31 @@ function segmentBounds(pcm) {
   return bounds;
 }
 
+/** Dò ngôn ngữ của một đoạn ≤ 30s: logits của bước giải mã đầu, chỉ xét các token <|xx|>. */
+async function detectLanguage(pipe, seg) {
+  const tf = require('@huggingface/transformers');
+  const { input_features } = await pipe.processor(seg);
+  const gc = pipe.model.generation_config;
+  const ids = new tf.Tensor('int64', BigInt64Array.from([BigInt(gc.decoder_start_token_id)]), [1, 1]);
+  const out = await pipe.model({ input_features, decoder_input_ids: ids });
+  const logits = out.logits;
+  const vocab = logits.dims[logits.dims.length - 1];
+  const base = logits.data.length - vocab;
+  let best = null;
+  let bestV = -Infinity;
+  for (const [tok, id] of Object.entries(gc.lang_to_id || {})) {
+    const v = Number(logits.data[base + id]);
+    if (v > bestV) { bestV = v; best = tok; }
+  }
+  return best ? best.replace(/^<\|/, '').replace(/\|>$/, '') : null;
+}
+
+/** Whisper đôi khi rơi vào vòng lặp (một ký tự / cụm từ lặp hàng trăm lần, hay gặp ở
+ *  tiếng Khmer / Lào với model nhỏ) — rút về tối đa 3 lần cho khỏi rác cả ô kết quả. */
+function cleanRepeats(t) {
+  return t.replace(/(.)\1{7,}/gu, '$1$1$1').replace(/(\S.{0,30}?)(?:\s*\1){4,}/gu, '$1 $1 $1');
+}
+
 /** Whisper hay "nghe ra" mấy câu quen ở đoạn chỉ có im lặng — bỏ đoạn gần như không có tiếng. */
 function isSilent(seg) {
   let e = 0;
@@ -101,19 +131,26 @@ async function run(m) {
     const pipe = await loadAsr(m);
     process.send({ type: 'status', id: m.id, status: 'running', loadPct: null });
 
-    const language = m.language === 'auto' ? null : m.language;
+    let language = m.language === 'auto' ? null : m.language;
     const bounds = segmentBounds(pcm);
+    if (!language) {
+      // Đoạn có tiếng đầu tiên (bỏ nhạc chờ / im lặng ở đầu nếu có).
+      for (let i = 0; i < bounds.length - 1 && !language; i++) {
+        const seg = pcm.subarray(bounds[i], bounds[i + 1]);
+        if (!isSilent(seg)) language = await detectLanguage(pipe, seg).catch(() => null);
+      }
+    }
     const parts = [];
     for (let i = 0; i < bounds.length - 1; i++) {
       const seg = pcm.subarray(bounds[i], bounds[i + 1]);
       if (!isSilent(seg)) {
         const out = await pipe(seg, { language, task: 'transcribe' });
-        const text = (Array.isArray(out) ? out.map((o) => o.text).join(' ') : out.text).replace(/\s+/g, ' ').trim();
+        const text = cleanRepeats((Array.isArray(out) ? out.map((o) => o.text).join(' ') : out.text).replace(/\s+/g, ' ').trim());
         if (text) parts.push(text);
       }
       process.send({ type: 'progress', id: m.id, progress: bounds[i + 1] / pcm.length, text: parts.join(' ') });
     }
-    process.send({ type: 'done', id: m.id, text: parts.join(' ') });
+    process.send({ type: 'done', id: m.id, text: parts.join(' '), language });
   } catch (e) {
     process.send({ type: 'error', id: m.id, error: (e && e.message) || String(e) });
     // Lỗi lúc nạp/chạy → bỏ pipeline để lần sau nạp lại sạch.

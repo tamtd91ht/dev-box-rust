@@ -1,52 +1,70 @@
 'use client';
 
-// Giọng nói › Import file — chạy STT / TTS hàng loạt từ một file Excel / CSV.
+// Giọng nói › Import file — chạy STT / TTS hàng loạt từ Excel / CSV.
 //
-//   1. Chọn file, sheet, dòng tiêu đề, CỘT ĐÍCH (STT: đường dẫn / URL file âm
-//      thanh; TTS: chữ cần đọc) và — tuỳ chọn — cột ngôn ngữ theo từng dòng.
-//   2. STT: file trên máy / URL được server đọc hộ (/api/speech/source), giải mã
-//      + nhận dạng đi đúng đường của STT từng file. Chạy tuần tự từng dòng.
-//      TTS: đọc từng dòng (2 dòng song song), âm thanh lưu vào MỘT trong hai nơi:
-//        · LOCAL — thư mục chọn bằng FolderPicker, mỗi lượt một thư mục con
-//          `devbox-tts-<ngày>-<giờ>/` (/api/speech/save). Không tự xoá.
-//        · MINIO — cụm có sẵn hoặc thêm mới (form chuẩn của menu MinIO), dưới
-//          `devbox-tts/<ngày>/<lượt>/`. Luật lifecycle tự xoá sau 7 ngày chỉ áp cho
-//          prefix `devbox-tts/`, luật khác của bucket giữ nguyên. Link presigned 7 ngày.
-//          Ghi MinIO tuân đủ khoá: MINIO_TOOL_ENABLED + MINIO_ALLOW_WRITE + cụm không Read-only.
-//   3. Kết quả hiện dạng bảng (lọc theo trạng thái, STT sửa chữ được, TTS nghe
-//      thử) và xuất Excel: giữ mọi cột gốc + thêm cột kết quả & metadata, cộng
-//      sheet "Thông tin" ghi lại cấu hình của lượt chạy.
+// Luồng người dùng (thiết kế theo file thật: danh sách phiên gọi + link ghi âm):
+//   1. Thả file → app TỰ nhận chế độ + cột đích theo NỘI DUNG ô (cột có link /
+//      đường dẫn âm thanh → STT; không có → TTS với cột nhiều chữ nhất), tự chọn
+//      cột ngôn ngữ và 3 cột "nhận diện" (Tên…) để bảng dễ đọc. Mọi thứ đổi được.
+//   2. Thiết lập gọn một thẻ: cột đích (kèm mẫu + số ô có dữ liệu), ngôn ngữ,
+//      nhà cung cấp, song song; TTS chọn nơi lưu (Máy này | MinIO). Tuỳ chọn ít
+//      dùng (dòng tiêu đề, cột ngôn ngữ, thư mục gốc) gập trong "Nâng cao".
+//   3. Bảng kết quả hiện ngay từ lúc nạp file; chạy thì từng dòng đổi trạng thái,
+//      có thanh tiến độ + thời gian còn lại. Lọc theo trạng thái, tìm chữ, chọn
+//      cột hiển thị, bấm dòng để mở chi tiết (đủ mọi cột gốc, sửa chữ STT), nghe
+//      file nguồn (STT) / file đã đọc (TTS) ngay trong bảng.
+//   4. Xuất Excel bất cứ lúc nào: giữ mọi cột gốc + cột kết quả + metadata.
+//   5. STT: hỏi TRỢ LÝ AI về kết quả ("tìm các file ghi âm liên quan đến nhắc nợ",
+//      "phân loại theo chủ đề"…) — lib/speechBatchAi.ts. Trợ lý trả lời + chỉ ra
+//      dòng khớp kèm nhãn / lý do → bảng đánh dấu, lọc "AI chọn", file xuất có cột AI.
+//
+// Bộ chạy và dữ liệu nằm ở lib/speechBatchRun.ts (ngoài React) → chuyển công cụ
+// khác vẫn chạy tiếp, quay lại vẫn thấy. Ở đây chỉ giữ tuỳ chọn (localStorage).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import ConnectionForm from '../minio/ConnectionForm';
 import FolderPicker from '../FolderPicker';
+import { STT_LANGS, STT_MODELS, TTS_LANGS } from '@/lib/speech';
 import {
-  STT_LANGS, STT_MODELS, TTS_LANGS, TTS_MAX_CHARS, decodeToPcm16k, guessLang, sttStatusText, transcribe, ttsToBlob,
-} from '@/lib/speech';
-import {
-  BATCH_MAX_ROWS, STATUS_LABEL, TTS_EXPIRY_DAYS, TTS_EXPIRY_RULE, TTS_PREFIX_ROOT, cellText, colLetter, exportBatchXlsx,
-  guessLangCol, guessTargetCol, readWorkbook, tableOf, type BatchKind, type RowResult, type RowStatus, type SheetData,
+  BATCH_MAX_ROWS, STATUS_LABEL, TTS_EXPIRY_DAYS, TTS_PREFIX_ROOT, cellText, colLetter, columnStats, dedupeKey, exportBatchXlsx,
+  sampleWorkbook, sourceName, type BatchKind, type RowResult, type RowStatus,
 } from '@/lib/speechBatch';
-import { DEFAULT_PROVIDER, DEFAULT_PROVIDER_NAME, extOfMime } from '@/lib/speechProviders';
+import { fetchSource, speechBatch, type RunOptions } from '@/lib/speechBatchRun';
+import { parseAiAnswer } from '@/lib/speechBatchAi';
+import { renderMarkdown } from '@/lib/md';
+import { DEFAULT_PROVIDER, DEFAULT_PROVIDER_NAME } from '@/lib/speechProviders';
 import { speechProviders, useSpeechProviders } from '@/lib/useSpeechProviders';
 import { useSttPrefs } from '@/lib/useStt';
-import {
-  fetchMinioConnections, listMinioBuckets, minioDownloadUrl, minioEnsureExpiry, minioMakeBucket, minioPresign, uploadMinioFiles,
-  type MinioConnectionsResponse,
-} from '@/lib/minio';
+import { fetchMinioConnections, listMinioBuckets, minioDownloadUrl, type MinioConnectionsResponse } from '@/lib/minio';
 
-const KIND_KEY = 'speech.batch.kind';
-const BASEDIR_KEY = 'speech.batch.baseDir';
-const MINIO_KEY = 'speech.batch.minio';
-const STORE_KEY = 'speech.batch.store';
-const LOCALDIR_KEY = 'speech.batch.localDir';
+const PREF_KEY = 'speech.batch.prefs';
 const TTS_LANG_KEY = 'speech.ttsLang';
 const DEFAULT_BUCKET = 'devbox-speech';
-const LINK_SEC = 7 * 24 * 3600;
+
+interface Prefs {
+  sttLang: string;
+  baseDir: string;
+  store: 'local' | 'minio';
+  localDir: string;
+  connId: string;
+  bucket: string;
+  concurrency: number;
+  /** Cột hiển thị đã chọn tay, theo tên tiêu đề (để file cùng mẫu lần sau giữ nguyên). */
+  cols: string[] | null;
+}
+const DEFAULT_PREFS: Prefs = { sttLang: 'auto', baseDir: '', store: 'local', localDir: '', connId: '', bucket: DEFAULT_BUCKET, concurrency: 3, cols: null };
 
 const num = (n: number) => n.toLocaleString('vi-VN');
-const pad = (n: number, w = 2) => String(n).padStart(w, '0');
+const pad2 = (n: number) => String(n).padStart(2, '0');
 const validBucket = (b: string) => /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(b);
+
+function fmtSec(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return `${s} giây`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} phút ${pad2(s % 60)} giây`;
+  return `${Math.floor(m / 60)} giờ ${pad2(m % 60)} phút`;
+}
 
 function download(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
@@ -59,733 +77,762 @@ function download(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-/** Tên file an toàn từ đoạn đầu văn bản: bỏ dấu, chỉ chữ-số-gạch. */
-function slug(text: string): string {
-  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
-    .replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).toLowerCase() || 'audio';
-}
-
-function runPrefix(): string {
-  const d = new Date();
-  const rand = Math.random().toString(36).slice(2, 6);
-  return `${TTS_PREFIX_ROOT}${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}/${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${rand}/`;
-}
-
-async function audioSeconds(blob: Blob): Promise<number | undefined> {
-  const ctx = new AudioContext();
-  try { return (await ctx.decodeAudioData(await blob.arrayBuffer())).duration; } catch { return undefined; } finally { void ctx.close().catch(() => {}); }
-}
-
-async function fetchSource(source: string, baseDir: string, signal: AbortSignal): Promise<Blob> {
-  const r = await fetch('/api/speech/source', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source, baseDir }), signal,
-  });
-  if (!r.ok) {
-    const data = (await r.json().catch(() => ({}))) as { error?: string };
-    throw new Error(data.error || `HTTP ${r.status}`);
-  }
-  return r.blob();
-}
-
-type Store = 'local' | 'minio';
-interface MinioRun { connId: string; connName: string; bucket: string; prefix: string; expiryNote: string; expiryOk: boolean }
-interface LocalRun { dir: string; sub: string }
-
-async function saveLocal(run: LocalRun, name: string, blob: Blob): Promise<string> {
-  const form = new FormData();
-  form.set('dir', run.dir);
-  form.set('sub', run.sub);
-  form.set('name', name);
-  form.set('file', blob, name);
-  const r = await fetch('/api/speech/save', { method: 'POST', headers: { 'x-devbox-save': '1' }, body: form });
-  const data = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; result?: { path: string } };
-  if (!r.ok || !data.ok || !data.result) throw new Error(data.error || `HTTP ${r.status}`);
-  return data.result.path;
-}
-
-function localSub(): string {
-  const d = new Date();
-  return `devbox-tts-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+/** Đồng hồ chạy lại mỗi giây khi `on` — cho dòng "còn khoảng x phút". */
+function useTick(on: boolean): number {
+  const [t, setT] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    const id = setInterval(() => setT(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [on]);
+  return t;
 }
 
 export default function SpeechBatch() {
-  const [kind, setKindState] = useState<BatchKind>('stt');
-  const [fileName, setFileName] = useState('');
-  const [sheets, setSheets] = useState<SheetData[] | null>(null);
-  const [sheetIdx, setSheetIdx] = useState(0);
-  const [headerRow, setHeaderRow] = useState(1);
-  const [targetCol, setTargetCol] = useState(0);
-  const [langCol, setLangCol] = useState(-1);
-  const [baseDir, setBaseDir] = useState('');
-  const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [dropping, setDropping] = useState(false);
-  const fileRef = useRef<HTMLInputElement | null>(null);
-
-  const [results, setResults] = useState<RowResult[]>([]);
-  const [running, setRunning] = useState(false);
-  const [runErr, setRunErr] = useState<string | null>(null);
-  const [filter, setFilter] = useState<RowStatus | 'all'>('all');
-  const abortRef = useRef<AbortController | null>(null);
-  const [minioRun, setMinioRun] = useState<MinioRun | null>(null);
-  const [localRun, setLocalRun] = useState<LocalRun | null>(null);
-  const [store, setStoreState] = useState<Store>('local');
-  const [localDir, setLocalDir] = useState('');
-  const [pickingDir, setPickingDir] = useState(false);
-
-  // Nhà cung cấp + ngôn ngữ dùng chung với chế độ từng file.
+  const st = useSyncExternalStore(speechBatch.subscribe, speechBatch.getSnapshot, speechBatch.getServerSnapshot);
+  const { input, table, results, phase, suggestion, run, ai } = st;
   const providers = useSpeechProviders();
-  const prefs = useSttPrefs();
-  const [ttsLang, setTtsLang] = useState('auto');
+  const sttPrefs = useSttPrefs();
 
-  // MinIO (TTS)
+  // ── Tuỳ chọn (nhớ trên máy) ────────────────────────────────────────────────
+  const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
+  const [ttsLang, setTtsLang] = useState('auto');
+  useEffect(() => {
+    try {
+      const p = JSON.parse(window.localStorage.getItem(PREF_KEY) ?? 'null') as Partial<Prefs> | null;
+      if (p) setPrefs((cur) => ({ ...cur, ...p }));
+      if (p?.concurrency && speechBatch.getSnapshot().phase === 'idle') speechBatch.setConcurrency(p.concurrency);
+      const l = window.localStorage.getItem(TTS_LANG_KEY);
+      if (l && TTS_LANGS.some((x) => x.id === l)) setTtsLang(l);
+    } catch { /* nicety */ }
+  }, []);
+  const setPref = <K extends keyof Prefs>(k: K, v: Prefs[K]) => setPrefs((cur) => {
+    const next = { ...cur, [k]: v };
+    try { window.localStorage.setItem(PREF_KEY, JSON.stringify(next)); } catch { /* nicety */ }
+    return next;
+  });
+
+  const kind: BatchKind = input?.kind ?? 'stt';
+  const busy = phase !== 'idle';
+  const [uiErr, setUiErr] = useState<string | null>(null);
+
+  // ── MinIO (chỉ khi TTS + lưu MinIO) ────────────────────────────────────────
+  const wantMinio = !!input && kind === 'tts' && prefs.store === 'minio';
   const [minio, setMinio] = useState<MinioConnectionsResponse | null>(null);
-  const [connId, setConnId] = useState('');
-  const [bucket, setBucket] = useState(DEFAULT_BUCKET);
   const [buckets, setBuckets] = useState<string[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [minioErr, setMinioErr] = useState<string | null>(null);
-
-  // Nghe thử (TTS)
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [playing, setPlaying] = useState<number | null>(null);
-
   useEffect(() => {
-    try {
-      const k = window.localStorage.getItem(KIND_KEY);
-      if (k === 'stt' || k === 'tts') setKindState(k);
-      setBaseDir(window.localStorage.getItem(BASEDIR_KEY) ?? '');
-      const l = window.localStorage.getItem(TTS_LANG_KEY);
-      if (l && TTS_LANGS.some((x) => x.id === l)) setTtsLang(l);
-      const st = window.localStorage.getItem(STORE_KEY);
-      if (st === 'local' || st === 'minio') setStoreState(st);
-      setLocalDir(window.localStorage.getItem(LOCALDIR_KEY) ?? '');
-      const m = JSON.parse(window.localStorage.getItem(MINIO_KEY) ?? 'null') as { connId?: string; bucket?: string } | null;
-      if (m?.connId) setConnId(m.connId);
-      if (m?.bucket) setBucket(m.bucket);
-    } catch { /* nicety */ }
-  }, []);
-
-  const loadMinio = useCallback(() => {
-    fetchMinioConnections().then((v) => {
+    if (!wantMinio) return;
+    const load = () => fetchMinioConnections().then((v) => {
       setMinio(v);
-      setConnId((cur) => (cur && v.connections.some((c) => c.id === cur) ? cur : v.connections.find((c) => !c.readOnly)?.id ?? v.connections[0]?.id ?? ''));
+      setPrefs((cur) => (cur.connId && v.connections.some((c) => c.id === cur.connId) ? cur
+        : { ...cur, connId: v.connections.find((c) => !c.readOnly)?.id ?? v.connections[0]?.id ?? '' }));
     });
-  }, []);
+    void load();
+    window.addEventListener('devbox:minio-connections-changed', load);
+    return () => window.removeEventListener('devbox:minio-connections-changed', load);
+  }, [wantMinio]);
   useEffect(() => {
-    if (kind !== 'tts' || store !== 'minio') return;
-    loadMinio();
-    window.addEventListener('devbox:minio-connections-changed', loadMinio);
-    return () => window.removeEventListener('devbox:minio-connections-changed', loadMinio);
-  }, [kind, store, loadMinio]);
-
-  useEffect(() => {
-    if (kind !== 'tts' || store !== 'minio' || !connId || !minio?.enabled) { setBuckets(null); return; }
+    if (!wantMinio || !prefs.connId || !minio?.enabled) { setBuckets(null); return; }
     let alive = true;
     setBuckets(null);
     setMinioErr(null);
-    listMinioBuckets(connId)
+    listMinioBuckets(prefs.connId)
       .then((l) => alive && setBuckets(l.map((b) => b.name)))
       .catch((e) => { if (alive) { setBuckets([]); setMinioErr(`Không liệt kê được bucket: ${(e as Error).message}`); } });
     return () => { alive = false; };
-  }, [kind, store, connId, minio?.enabled]);
+  }, [wantMinio, prefs.connId, minio?.enabled]);
+  const conn = minio?.connections.find((c) => c.id === prefs.connId) ?? null;
 
-  useEffect(() => {
-    try { window.localStorage.setItem(MINIO_KEY, JSON.stringify({ connId, bucket })); } catch { /* nicety */ }
-  }, [connId, bucket]);
-
-  // Rời tab thì dừng lượt đang chạy.
-  useEffect(() => () => abortRef.current?.abort(), []);
-
-  const sheet = sheets?.[sheetIdx] ?? null;
-  const fullTable = useMemo(() => (sheet ? tableOf(sheet, headerRow) : null), [sheet, headerRow]);
-  const table = useMemo(
-    () => (fullTable && fullTable.rows.length > BATCH_MAX_ROWS ? { ...fullTable, rows: fullTable.rows.slice(0, BATCH_MAX_ROWS) } : fullTable),
-    [fullTable],
-  );
-  const truncated = (fullTable?.rows.length ?? 0) > BATCH_MAX_ROWS;
-
-  // Đổi đầu vào → kết quả cũ không còn khớp dòng nào nữa.
-  useEffect(() => {
-    setResults(table ? table.rows.map(() => ({ status: 'pending' as const })) : []);
-    setMinioRun(null);
-    setLocalRun(null);
-    setRunErr(null);
-    setFilter('all');
-  }, [table, targetCol, kind]);
-
-  const setStore = (v: Store) => {
-    setStoreState(v);
-    try { window.localStorage.setItem(STORE_KEY, v); } catch { /* nicety */ }
-  };
-  const pickLocalDir = (p: string) => {
-    setLocalDir(p);
-    setPickingDir(false);
-    try { window.localStorage.setItem(LOCALDIR_KEY, p); } catch { /* nicety */ }
+  // ── Nạp file ───────────────────────────────────────────────────────────────
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const [pickingDir, setPickingDir] = useState(false);
+  const [showAdv, setShowAdv] = useState(false);
+  // Thẻ thiết lập tự thu gọn khi bắt đầu chạy — nhường chỗ cho bảng kết quả.
+  const [setupOpen, setSetupOpen] = useState(true);
+  useEffect(() => { if (phase === 'running') setSetupOpen(false); }, [phase]);
+  useEffect(() => { if (!input) setSetupOpen(true); }, [input]);
+  const openFile = (f: File | undefined) => { if (f && !busy) void speechBatch.load(f); };
+  const dropProps = {
+    onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDropping(true); } },
+    onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); },
+    onDrop: (e: React.DragEvent) => {
+      if (!e.dataTransfer.types.includes('Files')) return;
+      e.preventDefault(); e.stopPropagation(); setDropping(false);
+      openFile(e.dataTransfer.files[0]);
+    },
   };
 
-  const setKind = (k: BatchKind) => {
-    setKindState(k);
-    try { window.localStorage.setItem(KIND_KEY, k); } catch { /* nicety */ }
-    if (fullTable) {
-      setTargetCol(guessTargetCol(fullTable.headers, k));
+  // Cột hiển thị: theo lựa chọn tay (tên tiêu đề) nếu khớp file này, không thì theo gợi ý.
+  const visibleCols = useMemo(() => {
+    if (!input || !table) return [];
+    if (prefs.cols) {
+      const hit = prefs.cols.map((h) => table.headers.indexOf(h)).filter((i) => i >= 0 && i !== input.targetCol);
+      if (hit.length) return hit.sort((a, b) => a - b);
     }
-  };
+    return input.infoCols.filter((i) => i !== input.targetCol);
+  }, [input, table, prefs.cols]);
 
-  const openFile = async (f: File | undefined) => {
-    if (!f || running) return;
-    setLoadErr(null);
-    setLoading(true);
-    try {
-      const s = await readWorkbook(f);
-      setFileName(f.name);
-      setSheets(s);
-      setSheetIdx(0);
-      setHeaderRow(1);
-      const t = tableOf(s[0], 1);
-      setTargetCol(guessTargetCol(t.headers, kind));
-      setLangCol(guessLangCol(t.headers));
-    } catch (e) {
-      setLoadErr((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  // ── Ước lượng trước khi chạy ───────────────────────────────────────────────
+  const language = kind === 'stt' ? prefs.sttLang : ttsLang;
+  const targetStat = useMemo(() => (table && input ? columnStats(table)[input.targetCol] ?? null : null), [table, input]);
+  const plan = useMemo(() => {
+    if (!input || !table) return { todo: 0, jobs: 0, errors: 0 };
+    const keys = new Set<string>();
+    let todo = 0;
+    results.forEach((r, i) => {
+      if (r.status !== 'pending') return;
+      const v = cellText(table.rows[i].cells[input.targetCol]).trim();
+      if (!v) return;
+      todo++;
+      const l = input.langCol >= 0 ? cellText(table.rows[i].cells[input.langCol]).trim().toLowerCase() || language : language;
+      keys.add(dedupeKey(kind, v, l));
+    });
+    return { todo, jobs: keys.size, errors: results.filter((r) => r.status === 'error').length };
+  }, [input, table, results, kind, language]);
 
-  const patch = (i: number, p: Partial<RowResult>) => setResults((prev) => {
-    const n = prev.slice();
-    n[i] = { ...n[i], ...p };
-    return n;
-  });
+  const counts = useMemo(() => {
+    const c: Record<RowStatus, number> = { pending: 0, running: 0, done: 0, error: 0, skipped: 0 };
+    for (const r of results) c[r.status] += 1;
+    return c;
+  }, [results]);
 
-  const conn = minio?.connections.find((c) => c.id === connId) ?? null;
+  // ── Chặn chạy ──────────────────────────────────────────────────────────────
   const sttProvider = providers.stt;
   const ttsProvider = providers.tts;
-
-  /** Lý do chưa chạy được (null = chạy được). */
   const blocker = ((): string | null => {
-    if (!table) return 'Chọn file trước.';
+    if (!input || !table) return null;
     if (!table.rows.length) return 'Sheet không có dòng dữ liệu nào dưới dòng tiêu đề.';
-    if (kind === 'tts' && store === 'local') {
-      if (!localDir.trim()) return 'Chọn thư mục lưu âm thanh.';
-    } else if (kind === 'tts') {
+    if (kind === 'tts') {
+      if (prefs.store === 'local') return prefs.localDir.trim() ? null : 'Chọn thư mục lưu âm thanh.';
       if (!minio) return 'Đang tải danh sách MinIO…';
-      if (!minio.enabled) return 'Tool MinIO đang tắt — đặt MINIO_TOOL_ENABLED=true trong .env.local.';
-      if (!minio.allowWrite) return 'Ghi MinIO đang khoá — đặt MINIO_ALLOW_WRITE=true trong .env.local.';
+      if (!minio.enabled) return 'Tool MinIO đang tắt — đặt MINIO_TOOL_ENABLED=true trong .env.local, hoặc chọn lưu vào Máy này.';
+      if (!minio.allowWrite) return 'Ghi MinIO đang khoá — đặt MINIO_ALLOW_WRITE=true trong .env.local, hoặc chọn lưu vào Máy này.';
       if (!conn) return 'Chọn hoặc thêm một cụm MinIO.';
       if (conn.readOnly) return `Cụm "${conn.name}" đang Read-only — sửa cụm ở menu MinIO, bỏ chọn Read-only.`;
-      if (!validBucket(bucket.trim())) return 'Tên bucket không hợp lệ (3–63 ký tự: chữ thường, số, dấu chấm, gạch ngang).';
+      if (!validBucket(prefs.bucket.trim())) return 'Tên bucket không hợp lệ (3–63 ký tự: chữ thường, số, dấu chấm, gạch ngang).';
     }
     return null;
   })();
 
-  /** Chuẩn bị MinIO một lần mỗi lượt: bucket có chưa, luật tự xoá. Chạy lại dòng lỗi dùng lại prefix cũ. */
-  const prepareMinio = async (): Promise<MinioRun> => {
-    if (minioRun && minioRun.connId === connId && minioRun.bucket === bucket.trim()) return minioRun;
-    const b = bucket.trim();
-    const have = buckets ?? (await listMinioBuckets(connId)).map((x) => x.name);
-    if (!have.includes(b)) {
-      await minioMakeBucket(connId, b);
-      setBuckets([...have, b]);
+  const options = (): RunOptions => (kind === 'stt'
+    ? {
+      language, providerId: sttProvider?.id, providerName: sttProvider?.name ?? DEFAULT_PROVIDER_NAME.stt,
+      model: sttPrefs.model, baseDir: prefs.baseDir.trim(),
     }
-    let expiryNote: string;
-    let expiryOk = true;
-    try {
-      const r = await minioEnsureExpiry(connId, b, TTS_PREFIX_ROOT, TTS_EXPIRY_DAYS, TTS_EXPIRY_RULE);
-      expiryNote = r.changed ? `đã đặt luật tự xoá cho ${TTS_PREFIX_ROOT}` : `luật tự xoá cho ${TTS_PREFIX_ROOT} đã có sẵn`;
-    } catch (e) {
-      expiryOk = false;
-      expiryNote = `KHÔNG đặt được luật tự xoá (${(e as Error).message}) — file sẽ không tự xoá`;
-    }
-    const run: MinioRun = { connId, connName: conn?.name ?? connId, bucket: b, prefix: runPrefix(), expiryNote, expiryOk };
-    setMinioRun(run);
-    return run;
-  };
-
-  const rowLang = (i: number, fallback: string, list: { id: string }[]): string => {
-    if (langCol < 0 || !table) return fallback;
-    const v = cellText(table.rows[i].cells[langCol]).trim();
-    if (!v) return fallback;
-    const hit = list.find((l) => l.id.toLowerCase() === v.toLowerCase());
-    if (!hit) throw new Error(`ngôn ngữ "${v}" không hỗ trợ (dùng: ${list.map((l) => l.id).join(', ')})`);
-    return hit.id;
-  };
-
-  const runStt = async (i: number, signal: AbortSignal) => {
-    const t0 = performance.now();
-    const src = cellText(table!.rows[i].cells[targetCol]).trim();
-    if (!src) { patch(i, { status: 'skipped', error: 'ô đường dẫn trống' }); return; }
-    const language = rowLang(i, prefs.language, STT_LANGS);
-    patch(i, { status: 'running', step: 'Đang đọc file…', error: undefined, text: undefined });
-    const blob = await fetchSource(src, baseDir, signal);
-    patch(i, { step: 'Đang giải mã âm thanh…' });
-    const pcm = await decodeToPcm16k(blob);
-    const p = await transcribe(pcm, {
-      model: prefs.model, language, provider: sttProvider?.id, signal,
-      onUpdate: (u) => patch(i, { step: sttStatusText(u) }),
+    : {
+      language, providerId: ttsProvider?.id, providerName: ttsProvider?.name ?? DEFAULT_PROVIDER_NAME.tts, partChars: ttsProvider?.maxChars,
+      storage: prefs.store === 'local'
+        ? { type: 'local', dir: prefs.localDir.trim() }
+        : { type: 'minio', connId: prefs.connId, connName: conn?.name ?? prefs.connId, bucket: prefs.bucket.trim() },
     });
-    const text = p.text.trim();
-    patch(i, {
-      status: 'done', step: undefined, text, chars: text.length, seconds: pcm.length / 16_000,
-      elapsedMs: performance.now() - t0, at: new Date().toISOString(), language,
-      provider: sttProvider?.name ?? DEFAULT_PROVIDER_NAME.stt,
-      model: sttProvider ? undefined : prefs.model,
-      error: text ? undefined : 'không nghe ra chữ nào',
-    });
-  };
-
-  const runTts = async (i: number, signal: AbortSignal, run: MinioRun | LocalRun) => {
-    const t0 = performance.now();
-    const row = table!.rows[i];
-    const text = cellText(row.cells[targetCol]).trim();
-    if (!text) { patch(i, { status: 'skipped', error: 'ô văn bản trống' }); return; }
-    if (text.length > TTS_MAX_CHARS) throw new Error(`dài ${num(text.length)} ký tự — tối đa ${num(TTS_MAX_CHARS)}`);
-    const picked = rowLang(i, ttsLang, TTS_LANGS);
-    const language = picked === 'auto' ? guessLang(text) : picked;
-    patch(i, { status: 'running', step: 'Đang đọc…', error: undefined, url: undefined, object: undefined, file: undefined });
-    const via = ttsProvider ? { provider: ttsProvider.id, partChars: ttsProvider.maxChars } : {};
-    const blob = await ttsToBlob(text, language, (d, t) => patch(i, { step: t > 1 ? `Đang đọc… ${d}/${t}` : 'Đang đọc…' }), via);
-    if (signal.aborted) throw new Error('Đã dừng.');
-    const seconds = await audioSeconds(blob);
-    const mime = blob.type || 'audio/mpeg';
-    const name = `${pad(row.rowNo, 4)}-${slug(text)}.${extOfMime(mime)}`;
-    const meta = {
-      mime, bytes: blob.size, seconds, chars: text.length, language, provider: ttsProvider?.name ?? DEFAULT_PROVIDER_NAME.tts,
-    };
-    if (!('connId' in run)) {
-      patch(i, { step: 'Đang lưu vào máy…' });
-      const file = await saveLocal(run, name, blob);
-      patch(i, { status: 'done', step: undefined, file, ...meta, elapsedMs: performance.now() - t0, at: new Date().toISOString() });
-      return;
-    }
-    patch(i, { step: 'Đang lưu lên MinIO…' });
-    const up = await uploadMinioFiles(run.connId, run.bucket, run.prefix, [new File([blob], name, { type: mime })]);
-    const object = up.uploaded[0]?.name ?? `${run.prefix}${name}`;
-    const { url } = await minioPresign(run.connId, run.bucket, object, LINK_SEC);
-    patch(i, {
-      status: 'done', step: undefined, connId: run.connId, bucket: run.bucket, object, url, urlExpires: new Date(Date.now() + LINK_SEC * 1000).toISOString(),
-      mime, bytes: blob.size, seconds, chars: text.length, elapsedMs: performance.now() - t0,
-      at: new Date().toISOString(), language, provider: ttsProvider?.name ?? DEFAULT_PROVIDER_NAME.tts,
-    });
-  };
-
-  const start = async (indices: number[]) => {
-    if (!table || running || blocker || !indices.length) return;
-    const ac = new AbortController();
-    abortRef.current = ac;
-    setRunning(true);
-    setRunErr(null);
-    setResults((prev) => prev.map((r, i) => (indices.includes(i) ? { status: 'pending' } : r)));
-    try {
-      let run: MinioRun | LocalRun | null = null;
-      if (kind === 'tts' && store === 'minio') run = await prepareMinio();
-      else if (kind === 'tts') {
-        run = localRun && localRun.dir === localDir.trim() ? localRun : { dir: localDir.trim(), sub: localSub() };
-        setLocalRun(run);
-      }
-      let next = 0;
-      const worker = async () => {
-        while (!ac.signal.aborted) {
-          const k = next++;
-          if (k >= indices.length) return;
-          const i = indices[k];
-          try {
-            if (run) await runTts(i, ac.signal, run);
-            else await runStt(i, ac.signal);
-          } catch (e) {
-            if (ac.signal.aborted) patch(i, { status: 'stopped', step: undefined });
-            else patch(i, { status: 'error', step: undefined, error: (e as Error).message, at: new Date().toISOString() });
-          }
-        }
-      };
-      await Promise.all(Array.from({ length: kind === 'tts' ? 2 : 1 }, worker));
-    } catch (e) {
-      setRunErr((e as Error).message);
-    } finally {
-      if (ac.signal.aborted) {
-        setResults((prev) => prev.map((r, i) => (indices.includes(i) && (r.status === 'pending' || r.status === 'running') ? { status: 'stopped' } : r)));
-      }
-      abortRef.current = null;
-      setRunning(false);
-    }
-  };
-
-  const counts = useMemo(() => {
-    const c: Record<RowStatus, number> = { pending: 0, running: 0, done: 0, error: 0, skipped: 0, stopped: 0 };
-    for (const r of results) c[r.status] += 1;
-    return c;
-  }, [results]);
-  const total = results.length;
-  const finished = counts.done + counts.error + counts.skipped;
-  const redo = results.map((r, i) => (r.status === 'error' || r.status === 'stopped' ? i : -1)).filter((i) => i >= 0);
-  const anyResult = counts.done + counts.error > 0;
 
   const exportXlsx = async () => {
-    if (!table || !sheet) return;
+    if (!input || !table) return;
+    const sheet = input.sheets[input.sheetIdx];
+    const o = st.lastOptions ?? options();
+    const s = st.storage;
     try {
       const blob = await exportBatchXlsx(table, results, {
         kind,
-        sourceFile: fileName,
-        sheet: sheet.name,
-        headerRow,
-        targetHeader: `${table.headers[targetCol]} (cột ${colLetter(targetCol)})`,
-        langHeader: langCol >= 0 ? `${table.headers[langCol]} (cột ${colLetter(langCol)})` : null,
-        provider: kind === 'stt' ? sttProvider?.name ?? DEFAULT_PROVIDER_NAME.stt : ttsProvider?.name ?? DEFAULT_PROVIDER_NAME.tts,
-        language: kind === 'stt' ? prefs.language : ttsLang,
-        model: kind === 'stt' && !sttProvider ? prefs.model : undefined,
-        baseDir: kind === 'stt' ? baseDir || undefined : undefined,
-        local: kind === 'tts' && store === 'local' && localRun ? { folder: `${localRun.dir.replace(/[\\/]+$/, '')}\\${localRun.sub}` } : undefined,
-        minio: kind === 'tts' && store === 'minio' && minioRun ? {
-          connection: minioRun.connName, bucket: minioRun.bucket, prefix: minioRun.prefix,
-          expiryDays: TTS_EXPIRY_DAYS, expiryNote: minioRun.expiryNote,
-        } : undefined,
+        sourceFile: input.fileName,
+        sheet: sheet?.name ?? '',
+        headerRow: input.headerRow,
+        targetHeader: `${table.headers[input.targetCol]} (cột ${colLetter(input.targetCol)})`,
+        langHeader: input.langCol >= 0 ? `${table.headers[input.langCol]} (cột ${colLetter(input.langCol)})` : null,
+        provider: o.providerName,
+        language: o.language,
+        model: o.model && kind === 'stt' && !o.providerId ? o.model : undefined,
+        baseDir: kind === 'stt' ? o.baseDir || undefined : undefined,
+        local: s?.type === 'local' ? { folder: `${s.dir.replace(/[\\/]+$/, '')}\\${s.sub}` } : undefined,
+        ai: ai.tags && ai.tagQuestion ? { question: ai.tagQuestion, tags: ai.tags } : undefined,
+        minio: s?.type === 'minio' ? { connection: s.connName, bucket: s.bucket, prefix: s.prefix, expiryDays: TTS_EXPIRY_DAYS, expiryNote: s.expiryNote } : undefined,
       });
-      download(blob, `${fileName.replace(/\.[^.]+$/, '') || 'giong-noi'}-ket-qua-${kind}.xlsx`);
+      download(blob, `${input.fileName.replace(/\.[^.]+$/, '') || 'giong-noi'}-ket-qua.xlsx`);
     } catch (e) {
-      setRunErr(`Xuất Excel lỗi: ${(e as Error).message}`);
+      setUiErr(`Xuất Excel lỗi: ${(e as Error).message}`);
     }
   };
 
-  const play = async (i: number) => {
-    const r = results[i];
+  // ── Tiến độ ────────────────────────────────────────────────────────────────
+  const now = useTick(phase === 'running');
+  const progress = (() => {
+    if (!run || !run.jobs) return null;
+    const elapsed = ((run.endedAt ?? now) - run.startedAt) / 1000;
+    const left = run.jobs - run.finished;
+    const eta = run.finished > 0 && left > 0 ? (elapsed / run.finished) * left : null;
+    return { elapsed, left, eta, pct: run.finished / run.jobs };
+  })();
+  const activeJobs = results.filter((r) => r.status === 'running' && !r.dupOf).length;
+
+  // ── Bảng ───────────────────────────────────────────────────────────────────
+  const [filter, setFilter] = useState<RowStatus | 'all' | 'ai'>('all');
+  const [aiQ, setAiQ] = useState('');
+  const aiCount = ai.tags ? Object.keys(ai.tags).length : 0;
+  const aiView = useMemo(() => (ai.raw ? parseAiAnswer(ai.raw).answer : ''), [ai.raw]);
+  useEffect(() => { if (filter === 'ai' && !ai.tags) setFilter('all'); }, [filter, ai.tags]);
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState<number | null>(null);
+  const [colsMenu, setColsMenu] = useState(false);
+  const rows = useMemo(() => {
+    if (!table || !input) return [];
+    const q = query.trim().toLowerCase();
+    const out: number[] = [];
+    results.forEach((r, i) => {
+      if (filter === 'ai') { if (!ai.tags?.[i]) return; } else if (filter !== 'all' && r.status !== filter) return;
+      if (q) {
+        const tag = ai.tags?.[i];
+        const hay = `${table.rows[i].cells.map(cellText).join(' ')} ${r.text ?? ''} ${r.error ?? ''} ${tag?.label ?? ''} ${tag?.reason ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return;
+      }
+      out.push(i);
+    });
+    return out;
+  }, [table, input, results, filter, query, ai.tags]);
+
+  // Nghe: nguồn (STT) hoặc file đã đọc (TTS) — một trình phát dùng chung.
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const play = async (id: string, get: () => Promise<string>) => {
     const a = audioRef.current;
-    if (!a || !r) return;
-    if (playing === i) { a.pause(); setPlaying(null); return; }
+    if (!a) return;
+    if (playing === id) { a.pause(); setPlaying(null); return; }
     if (a.src.startsWith('blob:')) URL.revokeObjectURL(a.src);
-    if (r.file) {
-      // File trên máy: đọc lại qua route nguồn của STT (chỉ nhận đuôi âm thanh).
-      try { a.src = URL.createObjectURL(await fetchSource(r.file, '', new AbortController().signal)); } catch (e) { patch(i, { error: (e as Error).message }); return; }
-    } else if (r.object && r.connId && r.bucket) {
-      a.src = minioDownloadUrl(r.connId, r.bucket, r.object, true);
-    } else return;
-    void a.play().then(() => setPlaying(i)).catch(() => setPlaying(null));
+    try {
+      setPlaying(id);
+      a.src = await get();
+      await a.play();
+    } catch (e) {
+      setPlaying(null);
+      setUiErr(`Không phát được: ${(e as Error).message}`);
+    }
+  };
+  const playSource = (i: number) => {
+    if (!table || !input) return;
+    const v = cellText(table.rows[i].cells[input.targetCol]).trim().replace(/^["']|["']$/g, '');
+    void play(`src-${i}`, async () => (/^https?:\/\//i.test(v) ? v : URL.createObjectURL(await fetchSource(v, prefs.baseDir.trim()))));
+  };
+  const playOutput = (i: number, r: RowResult) => {
+    void play(`out-${i}`, async () => {
+      if (r.file) return URL.createObjectURL(await fetchSource(r.file, ''));
+      if (r.object && r.connId && r.bucket) return minioDownloadUrl(r.connId, r.bucket, r.object, true);
+      throw new Error('chưa có file');
+    });
   };
 
-  const shown = (results.map((r, i) => [r, i] as const)).filter(([r]) => filter === 'all' || r.status === filter);
-  const locked = running;
+  const fileInput = (
+    <input ref={fileRef} type="file" hidden accept=".xlsx,.xlsm,.csv,.tsv"
+      onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = ''; }} />
+  );
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // Chưa có file: màn hình bắt đầu
+  // ════════════════════════════════════════════════════════════════════════════
+  if (!input || !table) {
+    return (
+      <section className={`epoch-card spb-empty${dropping ? ' on' : ''}`} {...dropProps}>
+        <div className="spb-empty-body">
+          <div className="spb-empty-ico" aria-hidden>📥</div>
+          <h3>Chạy giọng nói hàng loạt từ file Excel</h3>
+          <p className="spb-empty-sub">Mỗi dòng một lượt. Kết quả hiện thành bảng và xuất lại Excel kèm đủ cột gốc.</p>
+          <ol className="spb-steps">
+            <li><b>Thả file</b><span>.xlsx hoặc .csv, tối đa {num(BATCH_MAX_ROWS)} dòng</span></li>
+            <li><b>Kiểm tra cột</b><span>app tự nhận cột link ghi âm (STT) hoặc cột chữ (TTS)</span></li>
+            <li><b>Chạy &amp; xuất</b><span>song song, gộp file trùng, xuất Excel kết quả</span></li>
+          </ol>
+          <div className="sp-row" style={{ justifyContent: 'center' }}>
+            <button className="sp-cta" disabled={st.loading} onClick={() => fileRef.current?.click()}>
+              {st.loading ? 'Đang đọc file…' : 'Chọn file'}
+            </button>
+          </div>
+          <p className="small spb-empty-sub">
+            Chưa có file? Tải mẫu{' '}
+            <button className="spb-link" onClick={() => void sampleWorkbook('stt').then((b) => download(b, 'mau-stt.xlsx'))}>Âm thanh → Chữ</button>
+            {' · '}
+            <button className="spb-link" onClick={() => void sampleWorkbook('tts').then((b) => download(b, 'mau-tts.xlsx'))}>Chữ → Âm thanh</button>
+          </p>
+          {st.error && <div className="sp-error" role="alert"><span>{st.error}</span></div>}
+        </div>
+        {fileInput}
+      </section>
+    );
+  }
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // Đã có file
+  // ════════════════════════════════════════════════════════════════════════════
+  const headers = table.headers;
+  const total = results.length;
+  const finishedRows = counts.done + counts.error + counts.skipped;
+  const autoKind = suggestion?.kind === kind;
+  const langList = kind === 'stt' ? STT_LANGS : TTS_LANGS;
+  const resumable = counts.pending > 0 && finishedRows > 0;
+  const unit = kind === 'stt' ? 'file' : 'đoạn';
 
   return (
-    <div className="spb">
-      {/* ── 1. Đầu vào ────────────────────────────────────────────────────── */}
-      <section className="epoch-card sp-card">
-        <div className="tools-pane-head">
-          📥 Import file{' '}
-          <span className="tools-pane-hint">Excel / CSV · mỗi dòng một lượt {kind === 'stt' ? 'nhận dạng' : 'đọc'}, tối đa {num(BATCH_MAX_ROWS)} dòng</span>
+    <div className="spb" {...dropProps}>
+      {/* ── Thẻ thiết lập ─────────────────────────────────────────────────── */}
+      <section className={`epoch-card sp-card${dropping ? ' spb-dropping' : ''}`}>
+        <div className="spb-file">
+          <span className="spb-file-ico" aria-hidden>📄</span>
+          <div className="spb-file-meta">
+            <b title={input.fileName}>{input.fileName}</b>
+            <span className="small">
+              {num(st.totalRows)} dòng · {num(headers.length)} cột
+              {st.totalRows > BATCH_MAX_ROWS && <> · <span className="sp-warn">chỉ chạy {num(BATCH_MAX_ROWS)} dòng đầu</span></>}
+            </span>
+          </div>
+          {input.sheets.length > 1 && (
+            <select className="input spb-mini" value={input.sheetIdx} disabled={busy} aria-label="Sheet"
+              onChange={(e) => speechBatch.update({ sheetIdx: Number(e.target.value) })}>
+              {input.sheets.map((s, i) => <option key={i} value={i}>Sheet: {s.name}</option>)}
+            </select>
+          )}
+          <button className="ghost sm" disabled={busy} onClick={() => fileRef.current?.click()}>Đổi file</button>
+          <button className="ghost sm" disabled={busy} onClick={() => speechBatch.clear()} title="Đóng file, xoá bảng">✕</button>
+          {fileInput}
         </div>
+
         <div className="epoch-card-body sp-card-body">
-          <div className="spb-seg" role="tablist" aria-label="Chế độ">
-            <button role="tab" aria-selected={kind === 'stt'} className={kind === 'stt' ? 'on' : ''} disabled={locked} onClick={() => setKind('stt')}>
-              🎙 STT · Âm thanh → Chữ
-            </button>
-            <button role="tab" aria-selected={kind === 'tts'} className={kind === 'tts' ? 'on' : ''} disabled={locked} onClick={() => setKind('tts')}>
-              🔊 TTS · Chữ → Âm thanh
-            </button>
-          </div>
-
-          <div
-            className={`sp-drop spb-drop${dropping ? ' on' : ''}`}
-            onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDropping(true); } }}
-            onDragLeave={() => setDropping(false)}
-            onDrop={(e) => {
-              if (!e.dataTransfer.types.includes('Files')) return;
-              e.preventDefault(); e.stopPropagation(); setDropping(false);
-              void openFile(e.dataTransfer.files[0]);
-            }}
-          >
-            <p className="sp-drop-title">{fileName ? `📄 ${fileName}` : 'Thả file Excel / CSV vào đây'}</p>
-            <p className="sp-drop-sub">
-              {kind === 'stt'
-                ? 'Một cột chứa đường dẫn file âm thanh trên máy (D:\\rec\\a.mp3) hoặc URL http(s).'
-                : 'Một cột chứa đoạn chữ cần đọc. Âm thanh lưu vào thư mục trên máy hoặc MinIO (tự xoá sau 7 ngày).'}
-            </p>
-            <div className="sp-row">
-              <button className="sp-cta" disabled={locked || loading} onClick={() => fileRef.current?.click()}>
-                {loading ? 'Đang đọc…' : fileName ? 'Đổi file' : 'Chọn file'}
-              </button>
+          {!setupOpen ? (
+            <div className="spb-summary">
+              <span>{kind === 'stt' ? '🎙 Âm thanh → Chữ' : '🔊 Chữ → Âm thanh'}</span>
+              <span>cột {colLetter(input.targetCol)} · {headers[input.targetCol]}</span>
+              <span>{langList.find((l) => l.id === language)?.label ?? language}</span>
+              <span>{(kind === 'stt' ? sttProvider?.name : ttsProvider?.name) ?? DEFAULT_PROVIDER_NAME[kind]}{kind === 'stt' && !sttProvider ? ` · ${STT_MODELS.find((m) => m.id === sttPrefs.model)?.label ?? ''}` : ''}</span>
+              {kind === 'tts' && <span>lưu {prefs.store === 'local' ? 'máy này' : `MinIO ${prefs.bucket}`}</span>}
+              <span>{st.concurrency} song song</span>
+              <button className="spb-link" onClick={() => setSetupOpen(true)}>⚙ {busy ? 'Xem thiết lập' : 'Sửa thiết lập'}</button>
             </div>
-            <input ref={fileRef} type="file" hidden accept=".xlsx,.xlsm,.csv,.tsv"
-              onChange={(e) => { void openFile(e.target.files?.[0]); e.target.value = ''; }} />
+          ) : (<>
+          <div className="spb-kindrow">
+            <div className="spb-seg" role="tablist" aria-label="Chế độ">
+              <button role="tab" aria-selected={kind === 'stt'} className={kind === 'stt' ? 'on' : ''} disabled={busy}
+                onClick={() => speechBatch.update({ kind: 'stt' })}>🎙 Âm thanh → Chữ</button>
+              <button role="tab" aria-selected={kind === 'tts'} className={kind === 'tts' ? 'on' : ''} disabled={busy}
+                onClick={() => speechBatch.update({ kind: 'tts' })}>🔊 Chữ → Âm thanh</button>
+            </div>
+            {autoKind && suggestion && <span className="small spb-hint">✨ Tự chọn vì {suggestion.why}</span>}
           </div>
-          {loadErr && <div className="sp-error" role="alert"><span>{loadErr}</span></div>}
 
-          {sheets && fullTable && (
-            <>
-              <div className="sp-opts">
-                {sheets.length > 1 && (
-                  <label className="sp-field">
-                    <span>Sheet</span>
-                    <select className="input" value={sheetIdx} disabled={locked} onChange={(e) => setSheetIdx(Number(e.target.value))}>
-                      {sheets.map((s, i) => <option key={i} value={i}>{s.name}</option>)}
-                    </select>
-                  </label>
-                )}
-                <label className="sp-field spb-narrow">
-                  <span>Dòng tiêu đề</span>
-                  <input className="input" type="number" min={1} max={50} value={headerRow} disabled={locked}
-                    onChange={(e) => setHeaderRow(Math.min(50, Math.max(1, Number(e.target.value) || 1)))} />
-                </label>
-                <label className="sp-field sp-field-wide">
-                  <span>Cột đích — {kind === 'stt' ? 'đường dẫn / URL file âm thanh' : 'chữ cần đọc'}</span>
-                  <select className="input" value={targetCol} disabled={locked} onChange={(e) => setTargetCol(Number(e.target.value))}>
-                    {fullTable.headers.map((h, i) => <option key={i} value={i}>{colLetter(i)} · {h}</option>)}
-                  </select>
-                </label>
-                <label className="sp-field">
-                  <span>Cột ngôn ngữ (tuỳ chọn)</span>
-                  <select className="input" value={langCol} disabled={locked} onChange={(e) => setLangCol(Number(e.target.value))}>
-                    <option value={-1}>— dùng ngôn ngữ chung —</option>
-                    {fullTable.headers.map((h, i) => <option key={i} value={i}>{colLetter(i)} · {h}</option>)}
-                  </select>
-                </label>
-              </div>
-              <p className="small epoch-note">
-                {num(fullTable.rows.length)} dòng dữ liệu
-                {truncated && <> — <b>chỉ chạy {num(BATCH_MAX_ROWS)} dòng đầu</b>, chia file nếu cần chạy hết</>}.
-                {langCol >= 0 && <> Ô ngôn ngữ ghi mã như <code>vi</code>, <code>en</code>; ô trống dùng ngôn ngữ chung.</>}
-              </p>
-            </>
-          )}
-
-          {/* ── 2. Cấu hình chạy ──────────────────────────────────────────── */}
-          {kind === 'stt' ? (
-            <>
-              <div className="sp-opts">
-                <label className="sp-field sp-field-wide">
-                  <span>Nhà cung cấp</span>
-                  <select className="input" value={sttProvider?.id ?? DEFAULT_PROVIDER} disabled={locked}
-                    onChange={(e) => speechProviders.select('stt', e.target.value)}>
-                    <option value={DEFAULT_PROVIDER}>{DEFAULT_PROVIDER_NAME.stt}</option>
-                    {providers.of('stt').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
-                </label>
-                <label className="sp-field">
-                  <span>Ngôn ngữ nói</span>
-                  <select className="input" value={prefs.language} disabled={locked} onChange={(e) => prefs.setLanguage(e.target.value)}>
-                    {STT_LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-                  </select>
-                </label>
-                {!sttProvider && (
-                  <label className="sp-field">
-                    <span>Model</span>
-                    <select className="input" value={prefs.model} disabled={locked} onChange={(e) => prefs.setModel(e.target.value)}>
-                      {STT_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-                    </select>
-                  </label>
-                )}
-              </div>
-              <label className="sp-field">
-                <span>Thư mục gốc — cho đường dẫn tương đối (bỏ trống nếu cột đích là đường dẫn tuyệt đối / URL)</span>
-                <input className="input mono" value={baseDir} disabled={locked} placeholder="D:\ghi-am\2026-12"
-                  onChange={(e) => { setBaseDir(e.target.value); try { window.localStorage.setItem(BASEDIR_KEY, e.target.value); } catch { /* nicety */ } }} />
-              </label>
-            </>
-          ) : (
-            <>
-              <div className="sp-opts">
-                <label className="sp-field sp-field-wide">
-                  <span>Nhà cung cấp</span>
-                  <select className="input" value={ttsProvider?.id ?? DEFAULT_PROVIDER} disabled={locked}
-                    onChange={(e) => speechProviders.select('tts', e.target.value)}>
-                    <option value={DEFAULT_PROVIDER}>{DEFAULT_PROVIDER_NAME.tts}</option>
-                    {providers.of('tts').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
-                </label>
-                <label className="sp-field">
-                  <span>Ngôn ngữ đọc</span>
-                  <select className="input" value={ttsLang} disabled={locked}
-                    onChange={(e) => { setTtsLang(e.target.value); try { window.localStorage.setItem(TTS_LANG_KEY, e.target.value); } catch { /* nicety */ } }}>
-                    {TTS_LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-                  </select>
-                </label>
-              </div>
-
-              <div className="spb-minio">
-                <div className="sp-row">
-                  <span className="small" style={{ fontWeight: 600 }}>Lưu âm thanh vào</span>
-                  <div className="spb-seg" role="tablist" aria-label="Nơi lưu âm thanh">
-                    <button role="tab" aria-selected={store === 'local'} className={store === 'local' ? 'on' : ''} disabled={locked} onClick={() => setStore('local')}>💻 Máy này</button>
-                    <button role="tab" aria-selected={store === 'minio'} className={store === 'minio' ? 'on' : ''} disabled={locked} onClick={() => setStore('minio')}>🪣 MinIO</button>
-                  </div>
-                </div>
-                {store === 'local' ? (
-                  <>
-                    <div className="sp-opts">
-                      <label className="sp-field sp-field-wide">
-                        <span>Thư mục lưu</span>
-                        <input className="input mono" value={localDir} readOnly placeholder="Chưa chọn thư mục" onClick={() => !locked && setPickingDir(true)} />
-                      </label>
-                      <button className="ghost sm" disabled={locked} onClick={() => setPickingDir(true)}>📂 Chọn thư mục</button>
-                    </div>
-                    <p className="small epoch-note">
-                      Mỗi lượt chạy tạo một thư mục con <code>devbox-tts-&lt;ngày&gt;-&lt;giờ&gt;</code>, mỗi dòng một file. File local không tự xoá;
-                      cột kết quả trong Excel là đường dẫn file (bấm để mở trên máy này).
-                      {localRun && <> Lượt này: <code>{`${localRun.dir.replace(/[\\/]+$/, '')}\\${localRun.sub}`}</code></>}
-                    </p>
-                  </>
-                ) : (
-                <>
-                <div className="sp-opts">
-                  <label className="sp-field sp-field-wide">
-                    <span>MinIO lưu âm thanh</span>
-                    <select className="input" value={connId} disabled={locked || !minio?.enabled} onChange={(e) => setConnId(e.target.value)}>
-                      {!minio && <option value="">Đang tải…</option>}
-                      {minio && minio.connections.length === 0 && <option value="">— chưa có cụm nào —</option>}
-                      {minio?.connections.map((c) => (
-                        <option key={c.id} value={c.id}>{c.name}{c.project ? ` (${c.project})` : ''} — {c.host}:{c.port}{c.readOnly ? ' · Read-only' : ''}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <button className="ghost sm" disabled={locked || !minio?.enabled} onClick={() => setAdding((v) => !v)}>
-                    {adding ? 'Đóng form' : '＋ Cụm mới'}
-                  </button>
-                  <label className="sp-field">
-                    <span>Bucket {connId && buckets === null && minio?.enabled && <span className="spinner" aria-hidden />}</span>
-                    <input className="input mono" list="spb-buckets" value={bucket} disabled={locked}
-                      onChange={(e) => setBucket(e.target.value.toLowerCase())} placeholder={DEFAULT_BUCKET} />
-                    <datalist id="spb-buckets">{(buckets ?? []).map((b) => <option key={b} value={b} />)}</datalist>
-                  </label>
-                </div>
-                {adding && (
-                  <div className="wk-newconn">
-                    {/* Form chuẩn của menu MinIO — cụm mới hiện luôn bên menu MinIO. */}
-                    <ConnectionForm
-                      initial={null}
-                      onCancel={() => setAdding(false)}
-                      onError={(m) => setMinioErr(m)}
-                      onSaved={({ list, activeId }) => {
-                        setMinio((v) => (v ? { ...v, connections: list } : v));
-                        setConnId(activeId);
-                        setAdding(false);
-                        setMinioErr(null);
-                        window.dispatchEvent(new Event('devbox:minio-connections-changed'));
-                      }}
-                    />
-                  </div>
-                )}
-                <p className="small epoch-note">
-                  Âm thanh nằm dưới <code>{bucket.trim() || DEFAULT_BUCKET}/{TTS_PREFIX_ROOT}&lt;ngày&gt;/&lt;lượt&gt;/</code> và tự xoá sau {TTS_EXPIRY_DAYS} ngày
-                  (luật lifecycle chỉ áp cho <code>{TTS_PREFIX_ROOT}</code>, không đụng object khác của bucket). Link trong kết quả hết hạn sau {TTS_EXPIRY_DAYS} ngày
-                  và chỉ mở được từ mạng nhìn thấy MinIO này.
-                  {buckets && validBucket(bucket.trim()) && !buckets.includes(bucket.trim()) && <> Bucket <b>{bucket.trim()}</b> chưa có — sẽ được tạo khi chạy.</>}
-                </p>
-                {minioErr && <p className="small sp-warn" role="alert">{minioErr}</p>}
-                </>
-                )}
-              </div>
-              {pickingDir && (
-                <FolderPicker
-                  initial={localDir || undefined}
-                  title="Chọn thư mục lưu âm thanh TTS"
-                  onPick={pickLocalDir}
-                  onClose={() => setPickingDir(false)}
-                />
+          <div className="spb-grid">
+            <label className="sp-field spb-span2">
+              <span>{kind === 'stt' ? 'Cột chứa link / đường dẫn file âm thanh' : 'Cột chứa chữ cần đọc'}</span>
+              <select className="input" value={input.targetCol} disabled={busy} onChange={(e) => speechBatch.update({ targetCol: Number(e.target.value) })}>
+                {headers.map((h, i) => <option key={i} value={i}>{colLetter(i)} · {h}</option>)}
+              </select>
+              {targetStat && (
+                <span className="spb-preview">
+                  {targetStat.samples[0]
+                    ? <>vd: <code title={targetStat.samples[0]}>{kind === 'stt' ? sourceName(targetStat.samples[0]) : targetStat.samples[0].slice(0, 80)}</code></>
+                    : <span className="sp-warn">cột này trống</span>}
+                  {' · '}{num(targetStat.filled)}/{num(total)} ô có dữ liệu
+                  {kind === 'stt' && targetStat.filled > 0 && targetStat.audio < 0.5 && <span className="sp-warn"> · ít ô trông như file âm thanh</span>}
+                </span>
               )}
-            </>
+            </label>
+            <label className="sp-field">
+              <span>Ngôn ngữ{input.langCol >= 0 ? ' (cho ô trống)' : ''}</span>
+              <select className="input" value={language} disabled={busy}
+                onChange={(e) => {
+                  if (kind === 'stt') setPref('sttLang', e.target.value);
+                  else { setTtsLang(e.target.value); try { window.localStorage.setItem(TTS_LANG_KEY, e.target.value); } catch { /* nicety */ } }
+                }}>
+                {langList.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+              </select>
+            </label>
+            <label className="sp-field">
+              <span>Nhà cung cấp</span>
+              <select className="input" value={(kind === 'stt' ? sttProvider : ttsProvider)?.id ?? DEFAULT_PROVIDER} disabled={busy}
+                onChange={(e) => speechProviders.select(kind, e.target.value)}>
+                <option value={DEFAULT_PROVIDER}>{DEFAULT_PROVIDER_NAME[kind]}</option>
+                {providers.of(kind).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+            {kind === 'stt' && !sttProvider && (
+              <label className="sp-field">
+                <span>Model</span>
+                <select className="input" value={sttPrefs.model} disabled={busy} onChange={(e) => sttPrefs.setModel(e.target.value)}>
+                  {STT_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                </select>
+              </label>
+            )}
+            <label className="sp-field">
+              <span>Song song</span>
+              <select className="input" value={st.concurrency}
+                onChange={(e) => { const n = Number(e.target.value); speechBatch.setConcurrency(n); setPref('concurrency', n); }}>
+                {[1, 2, 3, 4, 6, 8].map((n) => <option key={n} value={n}>{n} việc cùng lúc</option>)}
+              </select>
+            </label>
+          </div>
+          {kind === 'stt' && !sttProvider && (
+            <p className="small epoch-note">
+              Whisper trên máy nhận dạng lần lượt từng file; chạy song song để file sau được tải + giải mã sẵn trong lúc file trước đang nhận dạng.
+              Cần nhanh hơn nữa: chọn model <b>Nhanh</b> hoặc một nhà cung cấp API (song song thật).
+            </p>
           )}
 
-          {/* ── Nút chạy ─────────────────────────────────────────────────── */}
-          <div className="sp-row sp-actions">
-            {running ? (
-              <button className="sp-cta" onClick={() => abortRef.current?.abort()}>■ Dừng</button>
+          {kind === 'tts' && (
+            <div className="spb-minio">
+              <div className="sp-row">
+                <span className="small" style={{ fontWeight: 600 }}>Lưu âm thanh vào</span>
+                <div className="spb-seg" role="tablist" aria-label="Nơi lưu âm thanh">
+                  <button role="tab" aria-selected={prefs.store === 'local'} className={prefs.store === 'local' ? 'on' : ''} disabled={busy} onClick={() => setPref('store', 'local')}>💻 Máy này</button>
+                  <button role="tab" aria-selected={prefs.store === 'minio'} className={prefs.store === 'minio' ? 'on' : ''} disabled={busy} onClick={() => setPref('store', 'minio')}>🪣 MinIO</button>
+                </div>
+              </div>
+              {prefs.store === 'local' ? (
+                <>
+                  <div className="sp-opts">
+                    <label className="sp-field sp-field-wide">
+                      <span>Thư mục lưu</span>
+                      <input className="input mono" value={prefs.localDir} readOnly placeholder="Chưa chọn — bấm để chọn" onClick={() => !busy && setPickingDir(true)} />
+                    </label>
+                    <button className="ghost sm" disabled={busy} onClick={() => setPickingDir(true)}>📂 Chọn thư mục</button>
+                  </div>
+                  <p className="small epoch-note">Mỗi lượt tạo thư mục con <code>devbox-tts-&lt;ngày&gt;-&lt;giờ&gt;</code>. File trên máy không tự xoá.</p>
+                </>
+              ) : (
+                <>
+                  <div className="sp-opts">
+                    <label className="sp-field sp-field-wide">
+                      <span>Cụm MinIO</span>
+                      <select className="input" value={prefs.connId} disabled={busy || !minio?.enabled} onChange={(e) => setPref('connId', e.target.value)}>
+                        {!minio && <option value="">Đang tải…</option>}
+                        {minio && minio.connections.length === 0 && <option value="">— chưa có cụm nào —</option>}
+                        {minio?.connections.map((c) => (
+                          <option key={c.id} value={c.id}>{c.name}{c.project ? ` (${c.project})` : ''} — {c.host}:{c.port}{c.readOnly ? ' · Read-only' : ''}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <button className="ghost sm" disabled={busy || !minio?.enabled} onClick={() => setAdding((v) => !v)}>{adding ? 'Đóng form' : '＋ Cụm mới'}</button>
+                    <label className="sp-field">
+                      <span>Bucket {prefs.connId && buckets === null && minio?.enabled && <span className="spinner" aria-hidden />}</span>
+                      <input className="input mono" list="spb-buckets" value={prefs.bucket} disabled={busy}
+                        onChange={(e) => setPref('bucket', e.target.value.toLowerCase())} placeholder={DEFAULT_BUCKET} />
+                      <datalist id="spb-buckets">{(buckets ?? []).map((b) => <option key={b} value={b} />)}</datalist>
+                    </label>
+                  </div>
+                  {adding && (
+                    <div className="wk-newconn">
+                      {/* Form chuẩn của menu MinIO — cụm mới hiện luôn bên menu MinIO. */}
+                      <ConnectionForm
+                        initial={null}
+                        onCancel={() => setAdding(false)}
+                        onError={(m) => setMinioErr(m)}
+                        onSaved={({ list, activeId }) => {
+                          setMinio((v) => (v ? { ...v, connections: list } : v));
+                          setPref('connId', activeId);
+                          setAdding(false);
+                          setMinioErr(null);
+                          window.dispatchEvent(new Event('devbox:minio-connections-changed'));
+                        }}
+                      />
+                    </div>
+                  )}
+                  <p className="small epoch-note">
+                    File nằm dưới <code>{TTS_PREFIX_ROOT}</code>, tự xoá sau {TTS_EXPIRY_DAYS} ngày (luật chỉ áp cho thư mục này). Link trong Excel hết hạn sau {TTS_EXPIRY_DAYS} ngày.
+                    {buckets && validBucket(prefs.bucket.trim()) && !buckets.includes(prefs.bucket.trim()) && <> Bucket <b>{prefs.bucket.trim()}</b> chưa có — sẽ được tạo.</>}
+                  </p>
+                  {minioErr && <p className="small sp-warn" role="alert">{minioErr}</p>}
+                </>
+              )}
+            </div>
+          )}
+
+          <button className="spb-link spb-advtoggle" onClick={() => setShowAdv((v) => !v)} aria-expanded={showAdv}>
+            {showAdv ? '▾' : '▸'} Nâng cao
+            <span className="small"> — dòng tiêu đề {input.headerRow}{input.langCol >= 0 ? `, ngôn ngữ theo cột ${colLetter(input.langCol)}` : ''}{kind === 'stt' && prefs.baseDir ? ', có thư mục gốc' : ''}</span>
+          </button>
+          {showAdv && (
+            <div className="spb-grid">
+              <label className="sp-field">
+                <span>Dòng tiêu đề</span>
+                <input className="input" type="number" min={1} max={50} value={input.headerRow} disabled={busy}
+                  onChange={(e) => speechBatch.update({ headerRow: Math.min(50, Math.max(1, Number(e.target.value) || 1)) })} />
+              </label>
+              <label className="sp-field spb-span2">
+                <span>Ngôn ngữ theo từng dòng (ô ghi mã như vi, en, lo)</span>
+                <select className="input" value={input.langCol} disabled={busy} onChange={(e) => speechBatch.update({ langCol: Number(e.target.value) })}>
+                  <option value={-1}>— không, dùng một ngôn ngữ cho cả file —</option>
+                  {headers.map((h, i) => <option key={i} value={i}>{colLetter(i)} · {h}</option>)}
+                </select>
+              </label>
+              {kind === 'stt' && (
+                <label className="sp-field spb-span3">
+                  <span>Thư mục gốc — chỉ cần khi cột đích là đường dẫn tương đối (vd <code>2026-12\a.mp3</code>)</span>
+                  <input className="input mono" value={prefs.baseDir} disabled={busy} placeholder="D:\ghi-am" onChange={(e) => setPref('baseDir', e.target.value)} />
+                </label>
+              )}
+            </div>
+          )}
+
+          {run && <button className="spb-link spb-advtoggle" onClick={() => setSetupOpen(false)}>▴ Thu gọn thiết lập</button>}
+          </>)}
+
+          {/* ── Nút chính ─────────────────────────────────────────────────── */}
+          <div className="spb-actions">
+            {phase === 'running' ? (
+              <button className="sp-cta" onClick={() => speechBatch.pause()}>⏸ Tạm dừng</button>
+            ) : phase === 'pausing' ? (
+              <button className="sp-cta" disabled>Đang dừng…</button>
             ) : (
-              <button className="sp-cta" disabled={!!blocker} onClick={() => void start(results.map((_, i) => i))}
-                title={blocker ?? undefined}>
-                ▶ Chạy {total ? `${num(total)} dòng` : ''}
+              <button className="sp-cta spb-go" disabled={!!blocker || plan.todo === 0}
+                onClick={() => void speechBatch.start('pending', options())}>
+                {plan.todo === 0 && finishedRows > 0 ? '✓ Đã chạy hết' : <>▶ {resumable ? 'Tiếp tục' : 'Bắt đầu'}</>}
+                {plan.todo > 0 && <span className="spb-go-sub">{num(plan.jobs)} {unit}{plan.jobs < plan.todo ? ` cho ${num(plan.todo)} dòng` : ''}</span>}
               </button>
             )}
-            {!running && redo.length > 0 && (
-              <button className="ghost sm" disabled={!!blocker} onClick={() => void start(redo)}>↻ Chạy lại {num(redo.length)} dòng lỗi / dừng</button>
+            {!busy && plan.errors > 0 && (
+              <button className="ghost sm" disabled={!!blocker} onClick={() => void speechBatch.start('errors', options())}>↻ Chạy lại {num(plan.errors)} dòng lỗi</button>
             )}
             <span style={{ flex: 1 }} />
-            <button className="ghost sm" disabled={!anyResult || running} onClick={() => void exportXlsx()}
-              title="Giữ mọi cột gốc, thêm cột kết quả + metadata, kèm sheet Thông tin">
-              ⬇ Xuất Excel
-            </button>
+            <button className="ghost sm" disabled={counts.done + counts.error === 0} onClick={() => void exportXlsx()}
+              title="Giữ mọi cột gốc, thêm cột kết quả + metadata, kèm sheet Thông tin">⬇ Xuất Excel</button>
           </div>
-          {blocker && table && !running && <p className="small sp-warn">{blocker}</p>}
-          {runErr && <div className="sp-error" role="alert"><span>{runErr}</span></div>}
-          {store === 'minio' && minioRun && !minioRun.expiryOk && <p className="small sp-warn" role="alert">⚠ {minioRun.expiryNote}</p>}
-          {(running || finished > 0) && total > 0 && (
-            <div className="sp-progress" role="status">
-              <div className="sp-progress-row">
-                <span>
-                  {running ? 'Đang chạy' : 'Đã chạy'} {num(finished)}/{num(total)} · ✓ {num(counts.done)}
-                  {counts.error > 0 && <> · ✗ {num(counts.error)} lỗi</>}
-                  {counts.skipped > 0 && <> · {num(counts.skipped)} bỏ qua</>}
-                  {counts.stopped > 0 && <> · {num(counts.stopped)} đã dừng</>}
-                </span>
-              </div>
-              <div className="sp-bar" aria-hidden><i style={{ width: `${Math.round((finished / total) * 100)}%` }} /></div>
+          {plan.todo > 0 && plan.jobs < plan.todo && !busy && (
+            <p className="small epoch-note">♻ {num(plan.todo - plan.jobs)} dòng trùng {kind === 'stt' ? 'file' : 'nội dung'} với dòng khác — chỉ chạy một lần rồi dùng lại kết quả.</p>
+          )}
+          {blocker && <p className="small sp-warn">{blocker}</p>}
+          {(st.error || uiErr) && (
+            <div className="sp-error" role="alert">
+              <span>{st.error ?? uiErr}</span>
+              {!st.error && <button className="ghost sm" onClick={() => setUiErr(null)}>✕</button>}
             </div>
           )}
+          {st.storage?.type === 'minio' && !st.storage.expiryOk && <p className="small sp-warn" role="alert">⚠ {st.storage.expiryNote}</p>}
         </div>
       </section>
 
-      {/* ── 3. Bảng kết quả ─────────────────────────────────────────────── */}
-      {table && table.rows.length > 0 && (
-        <section className="epoch-card sp-card spb-results">
-          <div className="tools-pane-head spb-results-head">
-            📋 Kết quả{' '}
-            <span className="tools-pane-hint">cột đích: {colLetter(targetCol)} · {table.headers[targetCol]}</span>
-            <span style={{ flex: 1 }} />
-            <select className="input spb-filter" value={filter} onChange={(e) => setFilter(e.target.value as RowStatus | 'all')} aria-label="Lọc theo trạng thái">
-              <option value="all">Tất cả ({num(total)})</option>
-              {(Object.keys(STATUS_LABEL) as RowStatus[]).filter((s) => counts[s] > 0).map((s) => (
-                <option key={s} value={s}>{STATUS_LABEL[s]} ({num(counts[s])})</option>
-              ))}
-            </select>
+      {/* ── Kết quả ───────────────────────────────────────────────────────── */}
+      <section className="epoch-card sp-card spb-results">
+        {progress && run && (
+          <div className="spb-progress" role="status">
+            <div className="spb-progress-row">
+              <b>
+                {phase === 'running' ? 'Đang chạy' : phase === 'pausing' ? 'Đang dừng' : progress.left === 0 ? '✓ Hoàn tất' : '⏸ Đã tạm dừng'}
+                {' '}{num(run.finished)}/{num(run.jobs)} {unit}
+              </b>
+              <span className="small">
+                {phase === 'running' && progress.eta !== null && <>còn khoảng {fmtSec(progress.eta)} · </>}
+                {phase === 'running' && activeJobs > 0 && <>{num(activeJobs)} đang chạy · </>}
+                {progress.left === 0 ? 'trong' : 'đã'} {fmtSec(progress.elapsed)}
+              </span>
+            </div>
+            <div className="sp-bar" aria-hidden><i style={{ width: `${Math.round(progress.pct * 100)}%` }} /></div>
           </div>
-          <div className="spb-table-wrap">
-            <table className="spb-table">
-              <thead>
-                <tr>
-                  <th className="spb-rowno">Dòng</th>
-                  {table.headers.map((h, c) => (
-                    <th key={c} className={c === targetCol ? 'spb-target' : undefined} title={`Cột ${colLetter(c)}`}>{h}</th>
-                  ))}
-                  <th className="spb-out">{kind === 'stt' ? 'Kết quả (văn bản)' : 'Âm thanh'}</th>
-                  <th className="spb-out">Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map(([r, i]) => {
-                  const row = table.rows[i];
-                  return (
-                    <tr key={row.rowNo} className={`st-${r.status}`}>
-                      <td className="spb-rowno">{row.rowNo}</td>
-                      {row.cells.map((c, ci) => {
-                        const t = cellText(c);
-                        return <td key={ci} className={ci === targetCol ? 'spb-target' : undefined} title={t.length > 60 ? t : undefined}>{t}</td>;
-                      })}
-                      <td className="spb-out spb-result">
-                        {kind === 'stt' ? (
-                          r.status === 'done' ? (
-                            <textarea className="spb-edit" value={r.text ?? ''} rows={2} aria-label={`Chữ nhận dạng dòng ${row.rowNo}`}
-                              onChange={(e) => patch(i, { text: e.target.value, chars: e.target.value.length })} />
-                          ) : null
-                        ) : r.object || r.file ? (
-                          <span className="spb-audio">
-                            <button className="ghost sm" onClick={() => void play(i)} title={r.file ?? r.object}>{playing === i ? '■' : '▶'}</button>
-                            {r.url && <a href={r.url} target="_blank" rel="noreferrer" title="Link presigned 7 ngày">link</a>}
-                            {r.file && <span className="small spb-path" title={r.file}>{r.file.split(/[\\/]/).pop()}</span>}
-                            {r.seconds !== undefined && <span className="small">{r.seconds.toFixed(1)}s</span>}
+        )}
+
+        {kind === 'stt' && (counts.done > 0 || ai.raw || ai.running) && (
+          <div className="spb-ai">
+            <div className="spb-ai-head">
+              <b>🤖 Hỏi trợ lý AI về kết quả</b>
+              <span className="small">trợ lý đọc chữ nhận dạng + các cột hiển thị, trả lời và chỉ ra dòng khớp</span>
+              <span style={{ flex: 1 }} />
+              {ai.history.length > 0 && !ai.running && (
+                <button className="ghost sm" onClick={() => { speechBatch.clearAi(true); setAiQ(''); }} title="Xoá hội thoại và đánh dấu">Hỏi lại từ đầu</button>
+              )}
+            </div>
+            {!ai.history.length && !ai.running && (
+              <div className="spb-ai-chips">
+                {[
+                  'Tìm các file ghi âm liên quan đến nhắc nợ / thu hồi công nợ',
+                  'Phân loại các file ghi âm theo chủ đề nội dung',
+                  'Tóm tắt nội dung chính của từng file ghi âm',
+                  'Dòng nào nhận dạng kém hoặc vô nghĩa, nên nghe lại?',
+                ].map((q) => (
+                  <button key={q} className="spb-chip" onClick={() => setAiQ(q)}>{q}</button>
+                ))}
+              </div>
+            )}
+            <div className="spb-ai-ask">
+              <textarea className="input" rows={2} value={aiQ} disabled={ai.running}
+                placeholder={ai.history.length ? 'Hỏi tiếp… (trợ lý nhớ câu trước)' : 'Vd: tìm các file ghi âm liên quan đến nhắc nợ'}
+                onChange={(e) => setAiQ(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && aiQ.trim() && !ai.running) { e.preventDefault(); void speechBatch.askAi(aiQ).then(() => setAiQ('')); }
+                }} />
+              {ai.running
+                ? <button className="sp-cta" onClick={() => speechBatch.stopAi()}>■ Dừng</button>
+                : <button className="sp-cta" disabled={!aiQ.trim()} onClick={() => void speechBatch.askAi(aiQ).then(() => setAiQ(''))}>Hỏi</button>}
+            </div>
+            {counts.pending + counts.running > 0 && !ai.running && (
+              <p className="small sp-warn">Còn {num(counts.pending + counts.running)} dòng chưa nhận dạng — trợ lý chỉ thấy các dòng đã xong.</p>
+            )}
+            {(ai.running || aiView || ai.error) && (
+              <div className="spb-ai-answer">
+                {ai.question && <div className="spb-ai-q">❓ {ai.question}</div>}
+                {aiView
+                  ? <div className="md-preview spb-ai-md" dangerouslySetInnerHTML={{ __html: renderMarkdown(aiView) }} />
+                  : ai.running && <p className="small"><span className="spinner" aria-hidden /> Trợ lý đang đọc {num(counts.done)} kết quả…</p>}
+                {ai.error && <p className="small spb-err">{ai.error}</p>}
+              </div>
+            )}
+            {ai.tags && !ai.running && (
+              <div className="spb-ai-tags">
+                <span>🏷 AI chọn <b>{num(aiCount)}</b> dòng</span>
+                {aiCount > 0 && <button className="ghost sm" onClick={() => setFilter(filter === 'ai' ? 'all' : 'ai')}>{filter === 'ai' ? 'Hiện tất cả' : 'Chỉ hiện các dòng này'}</button>}
+                <button className="ghost sm" onClick={() => speechBatch.clearAi()}>Bỏ đánh dấu</button>
+                <span className="small epoch-note">Xuất Excel sẽ có thêm cột "AI chọn" + lý do.</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="spb-toolbar">
+          <div className="spb-chips" role="tablist" aria-label="Lọc theo trạng thái">
+            {(['all', 'pending', 'running', 'done', 'error', 'skipped'] as const).map((k) => {
+              const n = k === 'all' ? total : counts[k];
+              if (k !== 'all' && n === 0) return null;
+              return (
+                <button key={k} role="tab" aria-selected={filter === k} className={`spb-chip ${k}${filter === k ? ' on' : ''}`} onClick={() => setFilter(k)}>
+                  {k === 'all' ? 'Tất cả' : STATUS_LABEL[k]} <b>{num(n)}</b>
+                </button>
+              );
+            })}
+          </div>
+          {ai.tags && (
+            <button className={`spb-chip ai${filter === 'ai' ? ' on' : ''}`} onClick={() => setFilter(filter === 'ai' ? 'all' : 'ai')}>🤖 AI chọn <b>{num(aiCount)}</b></button>
+          )}
+          <span style={{ flex: 1 }} />
+          <input className="input spb-search" type="search" value={query} placeholder="Tìm trong bảng…" aria-label="Tìm trong bảng" onChange={(e) => setQuery(e.target.value)} />
+          <div className="spb-colsmenu">
+            <button className="ghost sm" onClick={() => setColsMenu((v) => !v)} aria-expanded={colsMenu}>☰ Cột hiển thị ({visibleCols.length})</button>
+            {colsMenu && (
+              <div className="spb-colsmenu-pop" onMouseLeave={() => setColsMenu(false)}>
+                <p className="small epoch-note">Chỉ đổi cột hiện trong bảng. File xuất luôn có đủ mọi cột.</p>
+                {headers.map((h, i) => (i === input.targetCol ? null : (
+                  <label key={i} className="spb-colsmenu-item">
+                    <input type="checkbox" checked={visibleCols.includes(i)}
+                      onChange={(e) => {
+                        const next = e.target.checked ? [...visibleCols, i] : visibleCols.filter((c) => c !== i);
+                        setPref('cols', next.sort((a, b) => a - b).map((c) => headers[c]));
+                      }} />
+                    <span>{colLetter(i)} · {h}</span>
+                  </label>
+                )))}
+                <button className="spb-link" onClick={() => setPref('cols', null)}>↺ Về mặc định</button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="spb-table-wrap">
+          <table className="spb-table">
+            <thead>
+              <tr>
+                <th className="spb-rowno">Dòng</th>
+                {visibleCols.map((c) => <th key={c} title={`Cột ${colLetter(c)}`}>{headers[c]}</th>)}
+                <th className="spb-target">{kind === 'stt' ? 'File âm thanh' : 'Chữ cần đọc'}</th>
+                <th className="spb-out">{kind === 'stt' ? 'Kết quả nhận dạng' : 'Âm thanh'}</th>
+                {ai.tags && <th className="spb-out spb-aicol">🤖 AI</th>}
+                <th className="spb-out">Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((i) => {
+                const row = table.rows[i];
+                const r = results[i];
+                const target = cellText(row.cells[input.targetCol]).trim();
+                const isOpen = open === i;
+                return [
+                  <tr key={row.rowNo} className={`st-${r.status}${isOpen ? ' open' : ''}${ai.tags?.[i] ? ' ai-hit' : ''}`} onClick={() => setOpen(isOpen ? null : i)} title="Bấm để xem chi tiết">
+                    <td className="spb-rowno">{isOpen ? '▾' : '▸'} {row.rowNo}</td>
+                    {visibleCols.map((c) => { const t = cellText(row.cells[c]); return <td key={c} title={t}>{t}</td>; })}
+                    <td className="spb-target" title={target}>
+                      {kind === 'stt' && target ? (
+                        <span className="spb-src">
+                          <button className="spb-play" onClick={(e) => { e.stopPropagation(); playSource(i); }} aria-label="Nghe file nguồn" title="Nghe file nguồn">
+                            {playing === `src-${i}` ? '■' : '▶'}
+                          </button>
+                          <span className="spb-ellip">{sourceName(target)}</span>
+                        </span>
+                      ) : <span className="spb-ellip">{target || <i className="small">trống</i>}</span>}
+                    </td>
+                    <td className="spb-out spb-result">
+                      {kind === 'stt'
+                        ? (r.text ? <span className="spb-clamp">{r.text}</span> : null)
+                        : (r.file || r.object) ? (
+                          <span className="spb-src">
+                            <button className="spb-play" onClick={(e) => { e.stopPropagation(); playOutput(i, r); }} aria-label="Nghe" title="Nghe">
+                              {playing === `out-${i}` ? '■' : '▶'}
+                            </button>
+                            <span className="small">{r.seconds !== undefined ? `${r.seconds.toFixed(1)} giây` : 'đã lưu'}</span>
                           </span>
                         ) : null}
+                      {r.status === 'running' && r.step && <span className="small spb-step">{r.step}</span>}
+                    </td>
+                    {ai.tags && (
+                      <td className="spb-out spb-aicol">
+                        {ai.tags[i] && (
+                          <>
+                            <span className="spb-aitag">{ai.tags[i].label || 'Có'}</span>
+                            {ai.tags[i].reason && <span className="small spb-clamp">{ai.tags[i].reason}</span>}
+                          </>
+                        )}
                       </td>
-                      <td className="spb-out spb-status">
-                        <span className={`spb-badge ${r.status}`}>{STATUS_LABEL[r.status]}</span>
-                        {r.step && <div className="small">{r.step}</div>}
-                        {r.error && <div className={`small ${r.status === 'done' ? 'sp-warn' : 'spb-err'}`}>{r.error}</div>}
+                    )}
+                    <td className="spb-out spb-status">
+                      <span className={`spb-badge ${r.status}`}>{r.status === 'running' && <span className="spinner" aria-hidden />}{STATUS_LABEL[r.status]}</span>
+                      {r.dupOf && <span className="small spb-dup" title={`Cùng nguồn với dòng ${r.dupOf} — dùng lại kết quả`}>♻ như dòng {r.dupOf}</span>}
+                      {r.error && <span className={`small spb-errline${r.status === 'done' ? ' warn' : ''}`} title={r.error}>{r.error}</span>}
+                    </td>
+                  </tr>,
+                  isOpen && (
+                    <tr key={`${row.rowNo}-d`} className="spb-detail-row">
+                      <td colSpan={visibleCols.length + 4 + (ai.tags ? 1 : 0)}>
+                        <div className="spb-detail">
+                          <div className="spb-detail-main">
+                            {kind === 'stt' ? (
+                              <>
+                                <div className="spb-detail-label">Kết quả nhận dạng {r.status === 'done' && <span className="small">— sửa trực tiếp, file xuất lấy bản đã sửa</span>}</div>
+                                <textarea className="spb-edit" value={r.text ?? ''} disabled={r.status !== 'done'} rows={5}
+                                  placeholder={r.status === 'done' ? '' : 'Chưa có kết quả'} onChange={(e) => speechBatch.editText(i, e.target.value)} />
+                              </>
+                            ) : (
+                              <>
+                                <div className="spb-detail-label">Chữ cần đọc</div>
+                                <p className="spb-detail-text">{target}</p>
+                                {r.file && <p className="small">File: <code>{r.file}</code></p>}
+                                {r.url && <p className="small">Link: <a href={r.url} target="_blank" rel="noreferrer">mở (hết hạn sau {TTS_EXPIRY_DAYS} ngày)</a></p>}
+                              </>
+                            )}
+                            {r.error && <p className={`small ${r.status === 'done' ? 'sp-warn' : 'spb-err'}`}>{r.error}</p>}
+                            <p className="small epoch-note">
+                              {[r.language && `Ngôn ngữ: ${r.language}`, r.provider, r.model, r.seconds !== undefined && `${r.seconds.toFixed(1)} giây âm thanh`,
+                                r.elapsedMs !== undefined && `xử lý ${(r.elapsedMs / 1000).toFixed(1)} giây`].filter(Boolean).join(' · ')}
+                            </p>
+                          </div>
+                          <dl className="spb-detail-fields">
+                            {headers.map((h, c) => (
+                              <div key={c} className={c === input.targetCol ? 'is-target' : undefined}>
+                                <dt>{colLetter(c)} · {h}</dt>
+                                <dd>{cellText(row.cells[c]) || <i className="small">—</i>}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </div>
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {shown.length === 0 && <p className="small epoch-note" style={{ padding: 12 }}>Không có dòng nào ở trạng thái này.</p>}
-          </div>
-          <audio ref={audioRef} hidden onEnded={() => setPlaying(null)} onError={() => setPlaying(null)} />
-        </section>
+                  ),
+                ];
+              })}
+            </tbody>
+          </table>
+          {rows.length === 0 && <p className="small epoch-note" style={{ padding: 16 }}>Không có dòng nào khớp bộ lọc.</p>}
+        </div>
+        <audio ref={audioRef} hidden onEnded={() => setPlaying(null)} onError={() => setPlaying(null)} />
+      </section>
+
+      {pickingDir && (
+        <FolderPicker
+          initial={prefs.localDir || undefined}
+          title="Chọn thư mục lưu âm thanh TTS"
+          onPick={(p) => { setPref('localDir', p); setPickingDir(false); }}
+          onClose={() => setPickingDir(false)}
+        />
       )}
     </div>
   );
