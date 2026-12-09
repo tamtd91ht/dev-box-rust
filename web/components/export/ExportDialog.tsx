@@ -54,6 +54,8 @@ export interface ExportDialogProps {
    * mà query dùng. Không truyền = vẫn lấy cột từ biến được, chỉ là phải tự chọn biến và cặp field.
    */
   queryText?: string;
+  /** Tên biến của chính tab đang xuất (`@tên`) — không cho lấy cột từ chính nó (tự tham chiếu). */
+  selfVar?: string;
   onClose: () => void;
   onDone: (rows: number, filename: string) => void;
 }
@@ -61,7 +63,7 @@ export interface ExportDialogProps {
 const withKeys = (cols: MongoExportConfig['columns']): ColumnDraft[] => cols.map((c, i) => ({ ...c, key: i }));
 
 export default function ExportDialog(props: ExportDialogProps) {
-  const { target, querySummary, sortSummary, fieldSuggestions, defaultTitle, countRows, fetchRows, placeholder, allowExplode, allowJoin, extra, blocked, queryText, onClose, onDone } = props;
+  const { target, querySummary, sortSummary, fieldSuggestions, defaultTitle, countRows, fetchRows, placeholder, allowExplode, allowJoin, extra, blocked, queryText, selfVar, onClose, onDone } = props;
 
   const [title, setTitle] = useState(defaultTitle);
   const [columns, setColumns] = useState<ColumnDraft[]>(initialColumns);
@@ -77,7 +79,8 @@ export default function ExportDialog(props: ExportDialogProps) {
   // Nối cột: các phép nối + field của bên nối (để gợi ý "~alias.field" ở bảng cột).
   const [joins, setJoins] = useState<JoinDraft[]>([]);
   /** Biến truy vấn đã khai + các tab query đang mở (`@tên`) — đọc một lần khi mở hộp thoại (hộp Biến không mở chồng lên được). */
-  const [vars] = useState(() => [...loadQueryVars(), ...tabQueryVars()]);
+  // Bỏ chính tab đang xuất: lấy cột từ chính nó là tự tham chiếu, chọn vào chỉ để nhận lỗi.
+  const [vars] = useState(() => [...loadQueryVars(), ...tabQueryVars()].filter((v) => v.name !== selfVar));
   const [joinFields, setJoinFields] = useState<Record<string, SuggestOption[]>>({});
   const onTargetFields = useCallback((id: string, f: SuggestOption[]) => setJoinFields((m) => (m[id] === f ? m : { ...m, [id]: f })), []);
 
@@ -145,8 +148,9 @@ export default function ExportDialog(props: ExportDialogProps) {
   useEffect(() => {
     if (!wantSample) return;
     let alive = true;
+    // Đánh dấu đang tải NGAY (không đợi hết debounce): dòng mẫu cũ không còn khớp phép nối / field mới.
+    setSample((s) => ({ ...s, loading: true, error: null }));
     const t = setTimeout(async () => {
-      setSample((s) => ({ ...s, loading: true, error: null }));
       try {
         const got = await fetchRowsRef.current({ paths: fetchPlan.paths, max: 5, onProgress: () => {} });
         const rows = got.rows.slice(0, 5);

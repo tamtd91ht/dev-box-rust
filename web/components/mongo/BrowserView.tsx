@@ -1184,6 +1184,7 @@ function BrowserViewInner({
       {exportOpen && selected && result && sentFilter !== null && (
         <ExportModal
           connectionId={connectionId}
+          selfVar={selfTab}
           db={selected.db}
           coll={selected.coll}
           filter={sentFilter}

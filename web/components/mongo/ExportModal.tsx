@@ -26,6 +26,8 @@ export interface ExportModalProps {
   sortSummary?: string;
   /** Filter người dùng GÕ, còn nguyên `{{biến}}` (khác `filter` đã thay biến) — để đề nghị "lấy cột từ biến". */
   queryText?: string;
+  /** Tên biến của chính tab đang xuất (`@tên`) — không cho lấy cột từ chính nó (tự tham chiếu). */
+  selfVar?: string;
   /** Tóm tắt ngắn hiện ở phụ đề sheet, vd `{domain:alice}`. */
   querySummary: string;
   /** Gợi ý tên field (đã phát hiện + path của preset) cho bảng khai cột. */
@@ -48,6 +50,7 @@ export default function ExportModal(props: ExportModalProps) {
       allowExplode
       allowJoin
       queryText={props.queryText}
+      selfVar={props.selfVar}
       countRows={async () => (await countMongo(connectionId, db, coll, filter)).count}
       fetchRows={async ({ paths, max, onProgress }) => {
         // Projection: chỉ field cấp 1 được nhắc tới mới đi qua đường truyền.

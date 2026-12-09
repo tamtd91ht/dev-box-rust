@@ -38,6 +38,8 @@ export interface ExportModalProps {
   querySummary: string;
   /** Body người dùng GÕ, còn nguyên `{{biến}}` (khác `body` đã thay biến) — để đề nghị "lấy cột từ biến". */
   queryText?: string;
+  /** Tên biến của chính tab đang xuất (`@tên`) — không cho lấy cột từ chính nó (tự tham chiếu). */
+  selfVar?: string;
   /** Gợi ý field code; có thể kèm nhãn kiểu field (mapping). */
   fieldSuggestions: Array<string | SuggestOption>;
   defaultTitle: string;
@@ -136,6 +138,7 @@ export default function ExportModal(props: ExportModalProps) {
       allowExplode
       allowJoin
       queryText={props.queryText}
+      selfVar={props.selfVar}
       extra={sortBox}
       blocked={!!sortError}
       countRows={async () => (await countEs(connectionId, index, query ?? '', body)).count}

@@ -625,7 +625,7 @@ function FillEditor({ value, column, aliases, fieldSuggestions, sample, disabled
           </span>
         </div>
         {preview && preview.length > 0 && (
-          <table className="export-fill-table"><tbody>
+          <table className={`export-fill-table${sample?.loading ? ' stale' : ''}`} title={sample?.loading ? 'Kết quả cũ — đang tải lại dòng mẫu' : undefined}><tbody>
             {preview.map((p) => (
               <tr key={p.n}>
                 <td className="n">{p.n + 1}</td>

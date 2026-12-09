@@ -40,6 +40,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - **Xem trước trên 5 dòng đầu của dữ liệu thật** (đã nối biến / tab), thay cho chỉ gõ tay một giá trị (vẫn giữ ô thử tay
     cho cột thường). Chip field của dòng và của biến / tab đang nối, bấm là chèn vào chỗ con trỏ.
 
+### Fixed
+
+- Xuất Excel: danh sách "Lấy cột từ biến / tab" không còn liệt kê chính tab đang xuất (chọn vào chỉ để nhận lỗi tự tham
+  chiếu). Ô xem trước của hàm mờ đi ngay khi đổi phép nối / field và đang tải lại dòng mẫu, không còn hiện kết quả cũ như
+  thể là mới. _Chưa kiểm trên trình duyệt_ (chỉ type-check).
+
 _Chưa kiểm:_ đã thử trong trình duyệt trên server Next riêng (Mongo dev: cột tính toán, xem trước 5 dòng, nối tab
 `@zaloapi_messages` dùng trong hàm) và kiểm file Excel có cột tính toán bằng script; chưa bấm xuất file thật từ giao diện,
 chưa thử với ES / PG, chưa thử trong app desktop. Dòng mẫu được tải bằng chính hàm tải dữ liệu xuất với trần 5 dòng — với

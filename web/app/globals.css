@@ -13145,3 +13145,4 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .export-fill-table td.in { opacity: .75; width: 38%; }
 .export-fill-table td.out.err { color: #f87171; white-space: normal; }
 .qv-pre { margin: 6px 0; padding: 6px 8px; border-radius: 6px; background: rgba(0, 0, 0, .25); font: 12px ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+.export-fill-table.stale { opacity: .4; transition: opacity .15s; }

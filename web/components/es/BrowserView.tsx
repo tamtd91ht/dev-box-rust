@@ -807,6 +807,7 @@ function BrowserSession({
       {exportOpen && selected && result && (
         <ExportModal
           connectionId={connectionId}
+          selfVar={selfTab}
           index={selected}
           // Truyền BODY nguyên bản chứ không phải query rời: tab này cho gõ cả
           // sort/_source/size kiểu Dev Tools, tách lấy mỗi `query` sẽ xuất ra
