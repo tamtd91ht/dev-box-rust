@@ -13164,3 +13164,8 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .export-jcheck.stale { opacity: .5; }
 .export-jcheck code { font-size: 11px; }
 .export-lookup-modes label, .export-lookup-modes b, .export-lookup-modes small { text-transform: none; letter-spacing: normal; }
+/* Gợi ý cách viết tham chiếu tab / biến / bảng (lib/exportRefs) */
+.export-refhint { font-size: 12px; color: #fbbf24; padding: 2px 2px 0; }
+.export-refhint code { font-size: 11px; }
+.export-alias-use { font-family: ui-monospace, Consolas, monospace; opacity: .6; text-transform: none; letter-spacing: normal; font-size: 10.5px; }
+.export-join-title .htip-btn { vertical-align: middle; }

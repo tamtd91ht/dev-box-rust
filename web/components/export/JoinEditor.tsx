@@ -14,6 +14,8 @@ import {
   type JoinCheck, type JoinDraft, type JoinFilter, type JoinKeyType, type JoinSort, type JoinKind, type JoinOp, type JoinValType,
 } from '@/lib/exportJoin';
 import SuggestInput, { type SuggestOption } from '../SuggestInput';
+import RefSyntaxHelp from './RefSyntaxHelp';
+import type { JoinRefInfo } from '@/lib/exportRefs';
 import { fetchMongoConnections, listMongoDatabases, listMongoCollections, sampleMongoFields } from '@/lib/mongo';
 import { fetchEsConnections, listEsIndices, esMapping } from '@/lib/es';
 import { fetchPgConnections, listPgDatabases, listPgTables, listPgColumns, type PgTableInfo } from '@/lib/pg';
@@ -188,7 +190,7 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
       {isVar && (
         <div className="xrow" style={{ alignItems: 'center' }}>
           <div className="mongo-field" style={{ flex: '0 0 74px' }}>
-            <span>Tên ngắn</span>
+            <span title={`Dùng trong field code / hàm: ~${j.alias}.tên_field`}>Tên ngắn <small className="export-alias-use">→ ~{j.alias}.field</small></span>
             <input className="input mono" value={j.alias} disabled={disabled} onChange={(e) => patch({ alias: e.target.value.trim() })} />
           </div>
           <span className="xhint" style={{ flex: 1, minWidth: 0 }}>
@@ -200,7 +202,7 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
       )}
       {!isVar && <div className="xrow">
         <div className="mongo-field" style={{ flex: '0 0 74px' }}>
-          <span>Tên ngắn</span>
+          <span title={`Dùng trong field code / hàm: ~${j.alias}.tên_field`}>Tên ngắn <small className="export-alias-use">→ ~{j.alias}.field</small></span>
           <input className="input mono" value={j.alias} disabled={disabled} onChange={(e) => patch({ alias: e.target.value.trim() })} />
         </div>
         <div className="mongo-field" style={{ flex: '1 1 200px' }}>
@@ -400,7 +402,7 @@ function JoinCheckLine({ check, sourceField, other }: { check: JoinCheck; source
   );
 }
 
-export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFields, onAddColumn, columnPaths, disabled, vars, queryText, checks, focusId, onFocused, onApplyLookup, fnUsedAliases }: {
+export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFields, onAddColumn, columnPaths, disabled, vars, queryText, checks, focusId, onFocused, onApplyLookup, fnUsedAliases, joinInfo }: {
   joins: JoinDraft[];
   setJoins: React.Dispatch<React.SetStateAction<JoinDraft[]>>;
   srcSuggestions: Array<string | SuggestOption>;
@@ -420,6 +422,7 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
   onApplyLookup?: (j: JoinDraft, field: string, mode: LookupMode, keepRaw: boolean) => void;
   /** Alias phép nối mà hàm của các cột đang dùng. */
   fnUsedAliases?: string[];
+  joinInfo?: JoinRefInfo[];
 }) {
   // Biến mà query đang xuất dùng tới — đề nghị sẵn, kèm cặp field hai bên đoán được.
   const used = useMemo(() => (queryText ? varUsages(queryText, vars) : []), [queryText, vars]);
@@ -434,7 +437,8 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
   const offers = used.filter((u) => !joins.some((j) => j.varName === u.name));
   return (
     <div className="mongo-field">
-      <span>Lấy thêm cột từ nơi khác — từ <b>biến</b> đã khai (𝑥 Biến), từ <b>tab query đang mở</b> (<code>@tên_tab</code>) hoặc từ bảng / index bất kỳ (ES · Mongo · PG)</span>
+      <span className="export-join-title">Lấy thêm cột từ nơi khác — từ <b>biến</b> đã khai (𝑥 Biến), từ <b>tab query đang mở</b> (<code>@tên_tab</code>) hoặc từ bảng / index bất kỳ (ES · Mongo · PG)
+        {' '}<RefSyntaxHelp joins={joinInfo} /></span>
       {offers.map((u) => {
         const v = vars.find((x) => x.name === u.name)!;
         return (

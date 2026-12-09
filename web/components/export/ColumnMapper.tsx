@@ -29,6 +29,8 @@ import SuggestInput, { type SuggestOption } from '../SuggestInput';
 import HelpTip from '../HelpTip';
 import { previewCellFn } from '@/lib/cellFn';
 import { fnAliases, fnRefs } from '@/lib/cellFnCore';
+import { fnRefHints, pathRefHint, type JoinRefInfo } from '@/lib/exportRefs';
+import RefSyntaxHelp from './RefSyntaxHelp';
 import {
   COLUMN_FORMATS, COMPUTED_PATH, DEFAULT_SEP, DEFAULT_TIME_PATTERN, NO_COLUMN_PATH, columnInput, TIME_UNITS, hasFill, hasValueMap, isValidTimeZone,
   type CellFill, type ColumnFormat, type ReportColumn, type TimeUnit, type ValueMap,
@@ -135,12 +137,15 @@ export interface ColumnMapperProps {
   onWantSample?: (want: boolean) => void;
   /** Nút 🔗 "tra sang bảng khác" của một cột (không truyền = không hiện nút). */
   onLookup?: (key: number) => void;
+  /** Phép nối đang khai + tên biến / tab đang có — để bắt cách viết tham chiếu sai và gợi ý cách đúng. */
+  joinInfo?: JoinRefInfo[];
+  varNames?: string[];
 }
 
 export interface SampleState { rows: Record<string, unknown>[] | null; loading: boolean; error: string | null }
 
 export default function ColumnMapper(props: ColumnMapperProps) {
-  const { columns, setColumns, fieldSuggestions, placeholder, disabled, aliases = [], sample, onWantSample, onLookup } = props;
+  const { columns, setColumns, fieldSuggestions, placeholder, disabled, aliases = [], sample, onWantSample, onLookup, joinInfo = [], varNames = [] } = props;
   /** Cột đang mở bảng đổi giá trị — mỗi lúc chỉ một, modal không đủ chỗ cho nhiều. */
   const [openMap, setOpenMap] = useState<number | null>(null);
   /** Cột đang mở khung "Bổ sung dữ liệu cho ô". */
@@ -238,6 +243,10 @@ export default function ColumnMapper(props: ColumnMapperProps) {
                     setOpenFill((k) => (k === c.key ? null : k));
                   }}>✕</button>
               </div>
+              {(() => {
+                const h = c.path === COMPUTED_PATH || c.path === NO_COLUMN_PATH ? null : pathRefHint(c.path, joinInfo, varNames);
+                return h ? <div className="export-refhint">⚠ {h}</div> : null;
+              })()}
               {c.format === 'custom' && (
                 <div className="xrow export-time">
                   <span className="xhint">Timestamp gốc</span>
@@ -267,6 +276,8 @@ export default function ColumnMapper(props: ColumnMapperProps) {
                   aliases={aliases}
                   fieldSuggestions={fieldSuggestions}
                   sample={sample}
+                  joinInfo={joinInfo}
+                  varNames={varNames}
                   disabled={disabled}
                   onChange={(fill) => patch(c.key, { fill })}
                   onClose={() => setOpenFill(null)}
@@ -432,12 +443,14 @@ type PreviewRow = { n: number; input: unknown; out: { value: unknown } | { error
  * Khung "Bổ sung dữ liệu cho ô": thêm trái / phải + hàm JS. Xem trước chạy hàm trên 5 dòng đầu của dữ liệu thật
  * (đã nối biến / tab) trong worker có hạn giờ; chưa có dữ liệu thì thử bằng giá trị gõ tay.
  */
-function FillEditor({ value, column, aliases, fieldSuggestions, sample, disabled, onChange, onClose }: {
+function FillEditor({ value, column, aliases, fieldSuggestions, sample, joinInfo, varNames, disabled, onChange, onClose }: {
   value?: CellFill;
   column: ColumnDraft;
   aliases: string[];
   fieldSuggestions: Array<string | SuggestOption>;
   sample?: SampleState;
+  joinInfo: JoinRefInfo[];
+  varNames: string[];
   disabled?: boolean;
   onChange: (fill: CellFill) => void;
   onClose: () => void;
@@ -474,6 +487,7 @@ function FillEditor({ value, column, aliases, fieldSuggestions, sample, disabled
   }, [fieldSuggestions, sampleRows, aliases]);
 
   const refs = useMemo(() => (code.trim() ? fnRefs(code, aliases) : null), [code, aliases]);
+  const hints = useMemo(() => (code.trim() ? fnRefHints(code, joinInfo, varNames) : []), [code, joinInfo, varNames]);
   const usedText = refs
     ? [...refs.fields, ...Object.entries(refs.joins).map(([a, f]) => (f === null ? `~${a}.* (mọi field)` : f.map((x) => `~${a}.${x}`).join(', ')))].join(', ')
     : '';
@@ -561,6 +575,7 @@ function FillEditor({ value, column, aliases, fieldSuggestions, sample, disabled
       <div className="export-map-head">
         <b>Hàm</b>
         <span>viết như Java — bấm một mẫu để thay, bấm một field để chèn vào chỗ con trỏ</span>
+        <RefSyntaxHelp joins={joinInfo} label="📖 Dùng dữ liệu tab / bảng khác?" />
       </div>
       <div className="export-fill-samples">
         {samples.map((x, k) => (
@@ -575,10 +590,16 @@ function FillEditor({ value, column, aliases, fieldSuggestions, sample, disabled
           {chips.own.map((f) => (
             <button key={f} className="export-fill-field" disabled={disabled} title={`Chèn ${fieldExpr(f, aliasOk)}`} onClick={() => insert(fieldExpr(f, aliasOk))}>{f}</button>
           ))}
-          {chips.joined.length > 0 && <span className="xhint">Biến / tab:</span>}
-          {chips.joined.map((f) => (
-            <button key={f} className="export-fill-field join" disabled={disabled} title={`Chèn ${fieldExpr(f, aliasOk)}`} onClick={() => insert(fieldExpr(f, aliasOk))}>{f.slice(1)}</button>
-          ))}
+          {joinInfo.map((jn) => {
+            const mine = chips.joined.filter((f) => f.startsWith(`~${jn.alias}.`));
+            if (!mine.length) return null;
+            return [
+              <span key={`h-${jn.alias}`} className="xhint" title={`Phép nối tên ngắn "${jn.alias}" — viết ~${jn.alias}.field`}><code>~{jn.alias}</code> = {jn.label}:</span>,
+              ...mine.map((f) => (
+                <button key={f} className="export-fill-field join" disabled={disabled} title={`Chèn ${fieldExpr(f, aliasOk)}`} onClick={() => insert(fieldExpr(f, aliasOk))}>{f.slice(2 + jn.alias.length)}</button>
+              )),
+            ];
+          })}
         </div>
       )}
       <textarea
@@ -607,7 +628,13 @@ function FillEditor({ value, column, aliases, fieldSuggestions, sample, disabled
         <div className="export-fill-used">
           {usedText ? <>Hàm dùng: <code>{usedText}</code> — tự tải thêm khi xuất.</> : 'Hàm không dùng field nào.'}
           {refs.dynamicRow && <span className="xwarn"> ⚠ Có chỗ đọc <code>row</code> kiểu không dò được (row[x]…) — field đó phải có cột riêng mới được tải.</span>}
-          {refs.unknownAliases.length > 0 && <span className="xwarn"> ⚠ Chưa có phép nối tên {refs.unknownAliases.map((a) => <code key={a}>{a}</code>)} — khai ở “Lấy cột từ biến / tab” hoặc “Nối bảng / index khác” bên dưới (ô “Tên ngắn”).</span>}
+        </div>
+      )}
+      {hints.map((h) => <div key={h} className="export-refhint">⚠ {h}</div>)}
+      {!joinInfo.length && (
+        <div className="export-fill-used">
+          Cần dữ liệu của tab / bảng khác? Bấm <b>🔗</b> ở cột khoá (vd. <code>tenantId</code>) hoặc “+ Lấy cột từ biến / tab” bên dưới,
+          rồi trong hàm viết <code>~tên_ngắn.field</code> (vd. <code>~tenant.fullName</code>).
         </div>
       )}
 

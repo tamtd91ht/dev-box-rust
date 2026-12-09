@@ -24,6 +24,7 @@ import JoinEditor from './JoinEditor';
 import { enrichRows, isJoinPath, joinProblem, lookupAlias, newJoin, splitJoinPath, type JoinCheck, type JoinDraft, type JoinKind } from '@/lib/exportJoin';
 import { collectByPath } from '@/lib/mongoReport';
 import { fnAliases } from '@/lib/cellFnCore';
+import type { JoinRefInfo } from '@/lib/exportRefs';
 
 export interface ExportDialogProps {
   /** Đích hiển thị: "db.coll" / "index" / "topic"… — cũng là khoá nhóm cấu hình đã lưu. */
@@ -181,6 +182,16 @@ export default function ExportDialog(props: ExportDialogProps) {
     ...fieldSuggestions,
     ...(allowJoin ? joins.flatMap((j) => (joinFields[j.id] ?? []).map((f) => ({ value: `~${j.alias}.${f.value}`, hint: f.hint ? `${j.alias} · ${f.hint}` : j.alias }))) : []),
   ], [fieldSuggestions, allowJoin, joins, joinFields]);
+
+  // Phép nối nhìn từ phía người viết field code / hàm — để gợi ý cách viết đúng (lib/exportRefs).
+  const joinInfo = useMemo<JoinRefInfo[]>(() => (allowJoin ? joins : []).map((j) => ({
+    alias: j.alias,
+    varName: j.varName,
+    label: j.varName
+      ? `${j.varName.startsWith('@') ? 'tab' : 'biến'} ${j.varName}`
+      : j.object ? `${j.db ? `${j.db}.` : ''}${j.object}` : '(chưa chọn bảng)',
+  })), [allowJoin, joins]);
+  const varNames = useMemo(() => vars.map((v) => v.name), [vars]);
 
   // ── 🔗 Tra sang bảng khác ─────────────────────────────────────────────────
   /** Phép nối vừa mở từ nút 🔗 — khung nối cuộn tới và mở sẵn. */
@@ -450,13 +461,15 @@ export default function ExportDialog(props: ExportDialogProps) {
               sample={sample}
               onWantSample={setWantSample}
               onLookup={allowJoin ? startLookup : undefined}
+              joinInfo={joinInfo}
+              varNames={varNames}
             />
           </div>
 
           {allowJoin && (
             <JoinEditor joins={joins} setJoins={setJoins} srcSuggestions={fieldSuggestions} onTargetFields={onTargetFields} onAddColumn={addJoinColumn}
               columnPaths={validColumns.map((c) => c.path.trim())} disabled={busy} vars={vars} queryText={queryText}
-              checks={joinChecks} fnUsedAliases={Object.keys(fnUse.joins)} focusId={focusJoin} onFocused={() => setFocusJoin(null)} onApplyLookup={applyLookup} />
+              checks={joinChecks} joinInfo={joinInfo} fnUsedAliases={Object.keys(fnUse.joins)} focusId={focusJoin} onFocused={() => setFocusJoin(null)} onApplyLookup={applyLookup} />
           )}
           {joinError && <span className="xerr">{joinError}</span>}
 

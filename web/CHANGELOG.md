@@ -29,6 +29,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Xuất Excel: hướng dẫn và bắt lỗi cách viết tham chiếu sang tab / biến / bảng khác.** Ba chỗ dùng ba cú pháp:
+  ô query `{{@tên_tab.field}}`, field code của cột `~tên_ngắn.field`, hàm của cột `~tên_ngắn.field`.
+  - Tooltip "📖 Viết tham chiếu thế nào?" (khung nối) / "📖 Dùng dữ liệu tab / bảng khác?" (khung hàm): bảng ba chỗ ×
+    ba cách viết kèm ví dụ, các bước dùng tab 2 trong file xuất của tab 1, và danh sách phép nối đang có
+    (`~thread.…` = tab @zaloapi_threads).
+  - Bắt lỗi viết sai ở field code lẫn trong hàm (`lib/exportRefs.ts`): `{{…}}`, `@tab.x`, `~@tab.x`, `~q2.` khi `q2`
+    chưa được nối, hoặc dùng tên tab thay cho tên ngắn — hiện ⚠ kèm cách viết đúng theo phép nối đang khai.
+  - Ô "Tên ngắn" ghi kèm `→ ~tên.field`; chip field của bên nối trong khung hàm nhóm theo từng phép nối.
+
+_Chưa kiểm:_ đã xem trên trình duyệt (server Next riêng) tooltip và cảnh báo ở field code `{{~q2.xyz}}`, kiểm các luật
+bắt lỗi bằng script; chưa xem cảnh báo trong khung hàm và chip nhóm theo phép nối trên giao diện, chưa thử trong app desktop.
+
 - **Xuất Excel: 🔗 "Tra sang bảng khác" trên từng cột** — vd. cột `tenantId` → `fullName` của collection `tenant` (khớp
   `_id`, ObjectId ↔ chuỗi tự nhận). Bấm 🔗: khung nối mở sẵn và cuộn tới, điền sẵn kết nối / database của dữ liệu đang
   xuất, khoá hai bên (`tenantId` = `_id`) và tên ngắn (`tenant`). Ô **"Tra trong"** chọn được **tab query đang mở /
