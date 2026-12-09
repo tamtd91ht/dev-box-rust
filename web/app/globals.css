@@ -13146,3 +13146,21 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .export-fill-table td.out.err { color: #f87171; white-space: normal; }
 .qv-pre { margin: 6px 0; padding: 6px 8px; border-radius: 6px; background: rgba(0, 0, 0, .25); font: 12px ui-monospace, Consolas, monospace; white-space: pre-wrap; }
 .export-fill-table.stale { opacity: .4; transition: opacity .15s; }
+
+/* 🔗 Tra sang bảng khác + thử khớp phép nối (ExportDialog / JoinEditor) */
+.export-lookbtn { font-size: 12px; }
+.export-join.lookup { border-color: rgba(56, 189, 248, .55); box-shadow: 0 0 0 1px rgba(56, 189, 248, .25) inset; }
+.export-lookup-head { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.export-lookup-head span { opacity: .8; font-size: 12px; }
+.export-lookup-apply { display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 8px; background: rgba(56, 189, 248, .07); }
+.export-lookup-modes { display: flex; gap: 6px; flex-wrap: wrap; }
+.export-lookup-modes label { flex: 1 1 160px; display: grid; grid-template-columns: auto 1fr; column-gap: 6px; align-items: center; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(148, 163, 184, .25); cursor: pointer; font-size: 12.5px; }
+.export-lookup-modes label.on { border-color: rgba(56, 189, 248, .8); background: rgba(56, 189, 248, .1); }
+.export-lookup-modes small { grid-column: 2; opacity: .7; font-size: 11px; }
+.export-jcheck { font-size: 12px; opacity: .9; }
+.export-jcheck.ok { color: #34d399; }
+.export-jcheck.warn { color: #fbbf24; }
+.export-jcheck.bad { color: #f87171; }
+.export-jcheck.stale { opacity: .5; }
+.export-jcheck code { font-size: 11px; }
+.export-lookup-modes label, .export-lookup-modes b, .export-lookup-modes small { text-transform: none; letter-spacing: normal; }

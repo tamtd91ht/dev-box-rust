@@ -51,6 +51,7 @@ export default function ExportModal(props: ExportModalProps) {
       allowJoin
       queryText={props.queryText}
       selfVar={props.selfVar}
+      joinDefaults={{ connectionId, kind: 'mongo', db }}
       countRows={async () => (await countMongo(connectionId, db, coll, filter)).count}
       fetchRows={async ({ paths, max, onProgress }) => {
         // Projection: chỉ field cấp 1 được nhắc tới mới đi qua đường truyền.

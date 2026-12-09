@@ -1,4 +1,5 @@
-// HÀM TỰ VIẾT cho một cột khi xuất Excel ("⋯ › Bổ sung dữ liệu cho ô"): biểu thức / thân hàm JavaScript nhận giá trị
+// HÀM TỰ VIẾT cho một cột khi xuất Excel ("ƒ+" / cột tính toán): viết KIỂU JAVA (xem translateFn — tên field trần,
+// `~b.field`, `String x = …`, `.equals()`), dịch sang JavaScript rồi chạy. Biểu thức / thân hàm nhận giá trị
 // của ô và trả giá trị mới. Phần lõi (biên dịch + hàm tiện ích) — chạy được cả trong Web Worker (lib/cellFn.worker.ts)
 // lẫn luồng chính, không đụng DOM.
 //
@@ -57,9 +58,54 @@ export const CELL_FN_HELPERS = {
   join: (v: unknown, sep = ', '): string => (Array.isArray(v) ? v.map(asStr).join(sep) : asStr(v)),
   /** Ô rỗng? (null / "" / mảng rỗng) */
   empty: (v: unknown): boolean => v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0),
-  /** Giá trị ĐẦU TIÊN không rỗng: first(row.recordingFileName, row.fileName && "rec/" + row.fileName). */
+  /** Giá trị ĐẦU TIÊN không rỗng: first(recordingFileCdn, fileName). */
   first: (...xs: unknown[]): unknown => xs.find((x) => !(x === null || x === undefined || x === '' || x === false || (Array.isArray(x) && x.length === 0))) ?? null,
+  // Lớp tiện ích kiểu Java — người dùng quen Java gõ thẳng được.
+  Integer: { parseInt: (s: unknown) => parseInt(asStr(s), 10), valueOf: (s: unknown) => parseInt(asStr(s), 10), toString: (n: unknown) => asStr(n), MAX_VALUE: 2147483647, MIN_VALUE: -2147483648 },
+  Long: { parseLong: (s: unknown) => parseInt(asStr(s), 10), valueOf: (s: unknown) => parseInt(asStr(s), 10), toString: (n: unknown) => asStr(n) },
+  Double: { parseDouble: (s: unknown) => parseFloat(asStr(s)), valueOf: (s: unknown) => parseFloat(asStr(s)), toString: (n: unknown) => asStr(n) },
+  Objects: {
+    equals: (a: unknown, b: unknown) => a === b || (a !== null && a !== undefined && b !== null && b !== undefined && asStr(a) === asStr(b)),
+    isNull: (a: unknown) => a === null || a === undefined,
+    nonNull: (a: unknown) => a !== null && a !== undefined,
+    toString: (a: unknown, def = 'null') => (a === null || a === undefined ? def : asStr(a)),
+    requireNonNullElse: (a: unknown, b: unknown) => (a === null || a === undefined ? b : a),
+  },
+  StringUtils: {
+    isEmpty: (s: unknown) => asStr(s) === '',
+    isNotEmpty: (s: unknown) => asStr(s) !== '',
+    isBlank: (s: unknown) => asStr(s).trim() === '',
+    isNotBlank: (s: unknown) => asStr(s).trim() !== '',
+    defaultIfBlank: (s: unknown, d: unknown) => (asStr(s).trim() === '' ? d : s),
+    defaultString: (s: unknown, d = '') => (s === null || s === undefined ? d : asStr(s)),
+  },
 };
+
+/**
+ * Phương thức kiểu Java trên chuỗi / số (`a.equals(b)`, `s.isEmpty()`, `s.contains("x")`, `String.valueOf(x)`…).
+ * Cài một lần, không liệt kê (non-enumerable), không đè thứ đã có. Chạy trong worker riêng của việc xuất.
+ */
+let shimmed = false;
+export function installJavaShims(): void {
+  if (shimmed) return;
+  shimmed = true;
+  const def = (o: object, name: string, fn: unknown) => {
+    // hasOwn chứ không `in`: String.valueOf có sẵn (thừa kế từ Object) nhưng không phải bản Java.
+    if (!Object.prototype.hasOwnProperty.call(o, name)) Object.defineProperty(o, name, { value: fn, configurable: true, writable: true, enumerable: false });
+  };
+  const eq = function (this: unknown, o: unknown) { return o !== null && o !== undefined && String(this) === String(o); };
+  for (const proto of [String.prototype, Number.prototype, Boolean.prototype]) def(proto, 'equals', eq);
+  def(String.prototype, 'equalsIgnoreCase', function (this: string, o: unknown) { return o !== null && o !== undefined && String(this).toLowerCase() === String(o).toLowerCase(); });
+  def(String.prototype, 'isEmpty', function (this: string) { return String(this).length === 0; });
+  def(String.prototype, 'isBlank', function (this: string) { return String(this).trim().length === 0; });
+  def(String.prototype, 'contains', function (this: string, x: unknown) { return String(this).includes(String(x)); });
+  def(String.prototype, 'compareTo', function (this: string, x: unknown) { const a = String(this); const b = String(x); return a < b ? -1 : a > b ? 1 : 0; });
+  def(Array.prototype, 'isEmpty', function (this: unknown[]) { return this.length === 0; });
+  def(Array.prototype, 'get', function (this: unknown[], k: number) { return this[k] ?? null; });
+  def(Array.prototype, 'contains', function (this: unknown[], x: unknown) { return this.includes(x); });
+  def(String, 'valueOf', (x: unknown) => (x === null || x === undefined ? 'null' : asStr(x)));
+  def(String, 'join', (sep: unknown, ...parts: unknown[]) => parts.flat().map(asStr).join(asStr(sep)));
+}
 
 /** Tên dành riêng — alias phép nối trùng mấy tên này thì không thành biến trong hàm (vẫn dùng được qua `all.x`). */
 const RESERVED = new Set([
@@ -76,6 +122,109 @@ export function fnAliases(aliases: string[]): string[] {
 }
 
 const HELPER_NAMES = Object.keys(CELL_FN_HELPERS);
+
+// ── Cú pháp kiểu Java ─────────────────────────────────────────────────────────
+// Người dùng viết như Java:
+//   if (recordingFileCdn != null) return recordingFileCdn;
+//   return "https://cdn.abc.xyz/" + ~b.domainFusion + "/" + recordingFileName;
+// · Tên trần (recordingFileCdn) = field của dòng — dò tĩnh rồi cấp qua `with(proxy)`; thiếu field → null (như Java).
+// · `~b.domainFusion` = field của phép nối `b` (bản ghi khớp đầu tiên), viết trong cả code lẫn TRONG CHUỖI "…".
+// · `String x = …` / `int n = …` → `let`; `(String) x` bỏ ép kiểu; `.length()` / `.size()` → `.length`.
+
+const JS_WORDS = new Set([
+  ...RESERVED, 'of', 'Math', 'JSON', 'Number', 'String', 'Date', 'Array', 'Object', 'Boolean', 'RegExp', 'parseInt',
+  'parseFloat', 'isNaN', 'isFinite', 'console', 'Symbol', 'Map', 'Set', 'Intl', 'BigInt', 'Error', 'encodeURIComponent',
+  'decodeURIComponent', 'encodeURI', 'decodeURI', '__jv',
+]);
+const JAVA_TYPES = 'String|int|long|double|float|short|byte|char|boolean|Object|Integer|Long|Double|Float|Boolean|var';
+
+interface Seg { code: boolean; text: string; quote?: string }
+
+/** Tách mã thành đoạn code / chuỗi / chú thích (chú thích bị bỏ). */
+function segments(src: string): Seg[] {
+  const out: Seg[] = [];
+  let buf = '';
+  let k = 0;
+  const flush = () => { if (buf) out.push({ code: true, text: buf }); buf = ''; };
+  while (k < src.length) {
+    const c = src[k];
+    if (c === '/' && src[k + 1] === '/') { const e = src.indexOf('\n', k); k = e < 0 ? src.length : e; continue; }
+    if (c === '/' && src[k + 1] === '*') { const e = src.indexOf('*/', k + 2); k = e < 0 ? src.length : e + 2; buf += ' '; continue; }
+    if (c === '"' || c === "'" || c === '`') {
+      flush();
+      let j = k + 1;
+      while (j < src.length && src[j] !== c) { if (src[j] === '\\') j++; j++; }
+      out.push({ code: false, quote: c, text: src.slice(k + 1, j) });
+      k = j + 1;
+      continue;
+    }
+    buf += c; k++;
+  }
+  flush();
+  return out;
+}
+
+const PATH = '[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*';
+
+export interface Translated { js: string; bare: string[]; /** Tên trần → đường dẫn dài nhất gặp (profile → profile.phone), để hiển thị. */ chains: Record<string, string>; joinRefs: Array<{ alias: string; path: string }>; hasReturn: boolean }
+
+/** Dịch mã kiểu Java sang JS chạy được + danh sách field trần / field phép nối mà mã dùng. */
+export function translateFn(src: string, aliases: string[]): Translated {
+  const aliasSet = new Set(aliases);
+  const joinRefs: Array<{ alias: string; path: string }> = [];
+  const segs = segments(src);
+  let hasReturn = false;
+  const locals = new Set<string>();
+  const codeParts: string[] = [];
+  const parts = segs.map((sg) => {
+    if (!sg.code) {
+      // Trong chuỗi: "~b.domainFusion" → giá trị của field phép nối (chỉ khi `b` là phép nối đang khai).
+      let t = sg.text;
+      if (sg.quote !== '`' && aliasSet.size) {
+        const pieces: string[] = [];
+        let last = 0;
+        for (const m of t.matchAll(new RegExp(`~(${IDENT})\\.(${PATH})`, 'g'))) {
+          if (!aliasSet.has(m[1])) continue;
+          joinRefs.push({ alias: m[1], path: m[2] });
+          pieces.push(JSON.stringify(t.slice(last, m.index)) + ` + str(__jv(${JSON.stringify(m[1])}, ${JSON.stringify(m[2])})) + `);
+          last = m.index! + m[0].length;
+        }
+        if (pieces.length) return `(${pieces.join('')}${JSON.stringify(t.slice(last))})`;
+      }
+      return `${sg.quote}${t}${sg.quote}`;
+    }
+    let t = sg.text;
+    t = t.replace(new RegExp(`\\b(?:final\\s+)?(?:${JAVA_TYPES})(?:\\s*\\[\\s*\\])?\\s+(${IDENT})\\s*(?=[=;:,)])`, 'g'), (_m, name: string) => { locals.add(name); return `let ${name} `; });
+    t = t.replace(new RegExp(`\\((?:${JAVA_TYPES})\\)\\s*(?=[\\w$("'~])`, 'g'), '');
+    t = t.replace(/\.\s*(?:length|size)\s*\(\s*\)/g, '.length');
+    t = t.replace(new RegExp(`~(${IDENT})\\.(${PATH})`, 'g'), (m, a: string, path: string) => {
+      if (!aliasSet.has(a)) return m;
+      joinRefs.push({ alias: a, path });
+      return `__jv(${JSON.stringify(a)}, ${JSON.stringify(path)})`;
+    });
+    for (const m of t.matchAll(new RegExp(`\\b(?:let|const|var)\\s+(${IDENT})`, 'g'))) locals.add(m[1]);
+    for (const m of t.matchAll(new RegExp(`(${IDENT})\\s*=>`, 'g'))) locals.add(m[1]);
+    for (const m of t.matchAll(/\(([^()]*)\)\s*=>/g)) m[1].split(',').forEach((x) => locals.add(x.trim()));
+    for (const m of t.matchAll(new RegExp(`\\bfunction\\s*${IDENT}?\\s*\\(([^)]*)\\)`, 'g'))) m[1].split(',').forEach((x) => locals.add(x.trim()));
+    if (/\breturn\b/.test(t)) hasReturn = true;
+    codeParts.push(t);
+    return t;
+  });
+  // Tên trần: định danh không đứng sau "." / "~", không phải từ khoá / tên toàn cục / hàm tiện ích / biến tạm /
+  // tham số / alias phép nối, và không phải lời gọi hàm.
+  const bare = new Set<string>();
+  const chains: Record<string, string> = {};
+  const skip = new Set([...JS_WORDS, ...HELPER_NAMES, ...fnAliases(aliases), ...locals]);
+  for (const t of codeParts) {
+    for (const m of t.matchAll(new RegExp(`(?<![\\w$.~"])(${IDENT})(?![\\w$])(?!\\s*\\()((?:\\.${IDENT}(?![\\w$])(?!\\s*\\())*)`, 'g'))) {
+      if (skip.has(m[1]) || /^\d/.test(m[1])) continue;
+      bare.add(m[1]);
+      const full = m[1] + (m[2] ?? '');
+      if (!chains[m[1]] || full.length > chains[m[1]].length) chains[m[1]] = full;
+    }
+  }
+  return { js: parts.join(''), bare: [...bare], chains, joinRefs, hasReturn };
+}
 const HELPER_FNS = Object.values(CELL_FN_HELPERS);
 
 export type CellFn = (v: unknown, row: unknown, i: number) => unknown;
@@ -88,12 +237,16 @@ export type CellFn = (v: unknown, row: unknown, i: number) => unknown;
 export function compileCellFn(code: string, aliases: string[] = []): CellFn {
   const src = code.trim();
   if (!src) throw new Error('hàm đang trống');
-  const body = /\breturn\b/.test(src) ? src : `return (\n${src}\n);`;
+  installJavaShims();
+  const t = translateFn(src, aliases);
+  const body = t.hasReturn ? t.js : `return (\n${t.js}\n);`;
   const names = fnAliases(aliases);
+  const bare = new Set(t.bare);
   let f: (...a: unknown[]) => unknown;
   try {
+    // Không "use strict": cần `with` để tên trần (recordingFileCdn) đọc thẳng field của dòng.
     // eslint-disable-next-line no-new-func
-    f = new Function('v', 'row', 'i', 'all', ...names, ...HELPER_NAMES, `"use strict";\n${body}`) as (...a: unknown[]) => unknown;
+    f = new Function('v', 'row', 'i', 'all', '__jv', '__S', ...names, ...HELPER_NAMES, `with (__S) {\n${body}\n}`) as (...a: unknown[]) => unknown;
   } catch (e) {
     throw new Error(`lỗi cú pháp: ${(e as Error).message}`);
   }
@@ -103,7 +256,21 @@ export function compileCellFn(code: string, aliases: string[] = []): CellFn {
     const all: Record<string, unknown[]> = {};
     for (const a of aliases) { const x = r[`~${a}`]; all[a] = Array.isArray(x) ? x : x === undefined || x === null ? [] : [x]; }
     const firsts = names.map((a) => (all[a][0] && typeof all[a][0] === 'object' ? all[a][0] : {}));
-    return f(v, row, i, all, ...firsts, ...HELPER_FNS);
+    const jv = (a: string, path: string) => {
+      const rec = all[a]?.[0];
+      if (!rec || typeof rec !== 'object') return null;
+      const x = collectByPath(rec, path);
+      return x === undefined ? null : x;
+    };
+    const scope = new Proxy(Object.create(null) as object, {
+      has: (_t, k) => typeof k === 'string' && bare.has(k),
+      get: (_t, k) => {
+        if (typeof k !== 'string') return undefined;
+        const x = r[k];
+        return x === undefined ? null : x;
+      },
+    });
+    return f(v, row, i, all, jv, scope, ...firsts, ...HELPER_FNS);
   };
 }
 
@@ -116,13 +283,20 @@ export interface FnRefs {
   joins: Record<string, string[] | null>;
   /** Hàm dùng `row` theo cách không dò được field (row[x], JSON.stringify(row)…). */
   dynamicRow: boolean;
+  /** `~x.field` trong code mà `x` không phải phép nối đang khai. */
+  unknownAliases: string[];
 }
 
 const IDENT = '[A-Za-z_$][\\w$]*';
 
 /** Dò field mà một hàm nhắc tới — để tải thêm về khi xuất và hiện "Hàm dùng: …" cho người dùng kiểm. */
-export function fnRefs(code: string, aliases: string[]): FnRefs {
-  const fields = new Set<string>();
+export function fnRefs(src: string, aliases: string[]): FnRefs {
+  let tr: Translated;
+  try { tr = translateFn(src, aliases); } catch { tr = { js: src, bare: [], chains: {}, joinRefs: [], hasReturn: false }; }
+  const code = tr.js;
+  // Bản bỏ hết chuỗi — để tên alias nằm trong chuỗi (vd. __jv("b", …)) không bị tính là "dùng cả bản ghi".
+  const noStr = segments(code).map((sg) => (sg.code ? sg.text : '""')).join('');
+  const fields = new Set<string>(tr.bare.map((b) => tr.chains[b] ?? b));
   const joins: Record<string, Set<string> | null> = {};
   const addJoin = (a: string, f: string | null) => {
     if (!aliases.includes(a)) return;
@@ -133,6 +307,7 @@ export function fnRefs(code: string, aliases: string[]): FnRefs {
     if (p.startsWith('~')) { const [a, ...rest] = p.slice(1).split('.'); addJoin(a, rest.length ? rest.join('.') : null); }
     else if (p) fields.add(p);
   };
+  for (const j of tr.joinRefs) addJoin(j.alias, j.path);
   let known = 0;
   // get(row, "a.b") / get(row, "~q1.x")
   for (const m of code.matchAll(/\bget\(\s*row\s*,\s*["'`]([^"'`]+)["'`]/g)) { addPath(m[1].trim()); known++; }
@@ -143,15 +318,20 @@ export function fnRefs(code: string, aliases: string[]): FnRefs {
   for (const m of code.matchAll(/\brow\s*(?:\?\.)?\[\s*["']([^"']+)["']\s*\]/g)) { addPath(m[1]); known++; }
   const rowUses = (code.match(/\brow\b/g) ?? []).length;
   for (const a of fnAliases(aliases)) {
-    for (const m of code.matchAll(new RegExp(`(?<![\\w$.])${a}\\s*(?:\\?\\.|\\.)\\s*(${IDENT})`, 'g'))) addJoin(a, m[1]);
+    for (const m of noStr.matchAll(new RegExp(`(?<![\\w$.])${a}\\s*(?:\\?\\.|\\.)\\s*(${IDENT})`, 'g'))) addJoin(a, m[1]);
     // Dùng nguyên bản ghi (truyền đi, JSON.stringify(q1)…) → cần đủ field.
-    const bare = (code.match(new RegExp(`(?<![\\w$.])${a}(?![\\w$])(?!\\s*(?:\\?\\.|\\.))`, 'g')) ?? []).length;
+    const bare = (noStr.match(new RegExp(`(?<![\\w$.])${a}(?![\\w$])(?!\\s*(?:\\?\\.|\\.))`, 'g')) ?? []).length;
     if (bare > 0) addJoin(a, null);
   }
   for (const a of aliases) if (new RegExp(`\\ball\\s*(?:\\.\\s*${a}\\b|\\[\\s*["']${a}["']\\s*\\])`).test(code)) addJoin(a, null);
   const out: Record<string, string[] | null> = {};
   for (const [a, s] of Object.entries(joins)) out[a] = s === null ? null : [...s];
-  return { fields: [...fields], joins: out, dynamicRow: rowUses > known };
+  const unknown = new Set<string>();
+  for (const sg of segments(src)) {
+    if (!sg.code) continue;
+    for (const m of sg.text.matchAll(new RegExp(`~(${IDENT})\\.`, 'g'))) if (!aliases.includes(m[1])) unknown.add(m[1]);
+  }
+  return { fields: [...fields], joins: out, dynamicRow: rowUses > known, unknownAliases: [...unknown] };
 }
 
 /** Gộp field cần của nhiều hàm. */
@@ -159,8 +339,10 @@ export function mergeFnRefs(list: Array<FnRefs | null>): FnRefs {
   const fields = new Set<string>();
   const joins: Record<string, string[] | null> = {};
   let dynamicRow = false;
+  const unknown = new Set<string>();
   for (const r of list) {
     if (!r) continue;
+    r.unknownAliases.forEach((a) => unknown.add(a));
     r.fields.forEach((f) => fields.add(f));
     dynamicRow ||= r.dynamicRow;
     for (const [a, f] of Object.entries(r.joins)) {
@@ -168,7 +350,7 @@ export function mergeFnRefs(list: Array<FnRefs | null>): FnRefs {
       else joins[a] = [...new Set([...(joins[a] ?? []), ...f])];
     }
   }
-  return { fields: [...fields], joins, dynamicRow };
+  return { fields: [...fields], joins, dynamicRow, unknownAliases: [...unknown] };
 }
 
 /** Giá trị trả về phải ghi được ra ô: undefined → null, hàm / symbol → lỗi. */

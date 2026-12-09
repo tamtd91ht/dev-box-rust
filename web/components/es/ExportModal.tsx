@@ -139,6 +139,7 @@ export default function ExportModal(props: ExportModalProps) {
       allowJoin
       queryText={props.queryText}
       selfVar={props.selfVar}
+      joinDefaults={{ connectionId, kind: 'es' }}
       extra={sortBox}
       blocked={!!sortError}
       countRows={async () => (await countEs(connectionId, index, query ?? '', body)).count}

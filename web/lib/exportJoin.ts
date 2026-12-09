@@ -111,6 +111,25 @@ export interface JoinDraft {
    * chép để gợi ý field — nguồn thật luôn là biến lúc chạy (đổi query của biến thì file xuất đổi theo).
    */
   varName?: string;
+  /**
+   * Phép nối mở từ nút 🔗 của một cột ("tra sang bảng khác"): field code của cột đó. Còn giá trị = chưa áp dụng —
+   * khung nối hiện bước "lấy field nào, thay / thêm / ghép". Áp dụng xong thì xoá, phép nối thành phép nối thường.
+   */
+  lookupFor?: string;
+}
+
+/** Kết quả thử một phép nối trên vài dòng đầu (hiện ngay trong khung nối). */
+export interface JoinCheck {
+  loading: boolean;
+  total: number;
+  matched: number;
+  /** Số dòng mẫu không có giá trị ở field khoá. */
+  noKey: number;
+  /** Vài khoá có giá trị mà không tìm thấy bên nối. */
+  unmatched: string[];
+  /** Một cặp khớp làm ví dụ: khoá → vài field của bản ghi tìm được. */
+  example?: { key: string; doc: string };
+  error?: string;
 }
 
 export interface JoinSort {
@@ -162,6 +181,17 @@ export function splitJoinPath(p: string): { alias: string; rest: string } | null
 }
 
 const ALIAS_RE = /^[A-Za-z0-9_]+$/;
+
+/** Tên ngắn cho phép nối tra từ field `path`: tenantId / tenant_id → "tenant"; trùng thì thêm số. */
+export function lookupAlias(path: string, existing: JoinDraft[]): string {
+  const last = path.split('.').pop() ?? '';
+  let base = last.replace(/^_+/, '').replace(/(?:_?ids?|Ids?|IDs?)$/, '').replace(/[^A-Za-z0-9_]/g, '_').replace(/_+$/, '');
+  if (!base || !ALIAS_RE.test(base)) base = 'lk';
+  base = base.charAt(0).toLowerCase() + base.slice(1);
+  let alias = base;
+  for (let n = 2; existing.some((j) => j.alias === alias); n++) alias = `${base}${n}`;
+  return alias;
+}
 
 export function newJoin(existing: JoinDraft[]): JoinDraft {
   let n = existing.length;

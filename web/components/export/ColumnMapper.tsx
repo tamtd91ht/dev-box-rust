@@ -133,12 +133,14 @@ export interface ColumnMapperProps {
   sample?: SampleState;
   /** Báo cho hộp xuất biết có khung hàm đang mở → tải dòng mẫu. */
   onWantSample?: (want: boolean) => void;
+  /** Nút 🔗 "tra sang bảng khác" của một cột (không truyền = không hiện nút). */
+  onLookup?: (key: number) => void;
 }
 
 export interface SampleState { rows: Record<string, unknown>[] | null; loading: boolean; error: string | null }
 
 export default function ColumnMapper(props: ColumnMapperProps) {
-  const { columns, setColumns, fieldSuggestions, placeholder, disabled, aliases = [], sample, onWantSample } = props;
+  const { columns, setColumns, fieldSuggestions, placeholder, disabled, aliases = [], sample, onWantSample, onLookup } = props;
   /** Cột đang mở bảng đổi giá trị — mỗi lúc chỉ một, modal không đủ chỗ cho nhiều. */
   const [openMap, setOpenMap] = useState<number | null>(null);
   /** Cột đang mở khung "Bổ sung dữ liệu cho ô". */
@@ -221,6 +223,14 @@ export default function ColumnMapper(props: ColumnMapperProps) {
                     : 'Bổ sung dữ liệu cho ô: thêm chuỗi bên trái / phải, hoặc gọi hàm tự viết (JavaScript)'}
                   onClick={() => setOpenFill((k) => (k === c.key ? null : c.key))}
                 >{hasFill(c.fill) ? (c.fill?.fn?.trim() ? 'ƒ ✓' : '+ ✓') : 'ƒ+'}</button>
+                {onLookup && (
+                  <button
+                    className="chip-btn export-lookbtn"
+                    disabled={disabled || !c.path.trim() || c.path === NO_COLUMN_PATH || c.path === COMPUTED_PATH || c.path.trim().startsWith('~')}
+                    title={`Tra sang bảng khác: lấy giá trị ở bảng / collection khác theo ${c.path.trim() || 'field của cột này'}\nvd. tenantId → fullName của bảng tenant (khớp với _id, ObjectId tự nhận)`}
+                    onClick={() => onLookup(c.key)}
+                  >🔗</button>
+                )}
                 <button className="chip-btn" title="Bỏ cột" disabled={disabled || columns.length <= 1}
                   onClick={() => {
                     setColumns((cs) => cs.filter((x) => x.key !== c.key));
@@ -377,18 +387,17 @@ function ValueMapEditor({ value, disabled, onChange, onClose, wrap, onWrap }: {
 
 /** Mẫu hàm bấm-là-chèn — phủ các nhu cầu hay gặp, sửa tiếp được. */
 const FN_SAMPLES: Array<{ label: string; code: string; hint: string; computed?: boolean }> = [
-  { label: 'Lấy field đầu tiên có giá trị', code: 'first(row.recordingFileName, row.fileName && "https://cdn/rec/" + row.fileName)', hint: 'recordingFileName, thiếu thì dựng từ fileName', computed: true },
-  { label: 'Ghép nhiều field', code: 'str(row.firstName) + " " + str(row.lastName)', hint: 'nối field của cùng dòng', computed: true },
-  { label: 'Nếu… thì…', code: 'row.status === "active" ? "Đang dùng" : "Ngừng"', hint: 'điều kiện ba ngôi', computed: true },
-  { label: 'VIẾT HOA', code: 'str(v).toUpperCase()', hint: 'abc → ABC' },
-  { label: 'Bỏ khoảng trắng', code: 'str(v).trim()', hint: '"  a b  " → "a b"' },
+  { label: 'Field A, thiếu thì dựng từ B', code: 'if (recordingFileCdn != null) return recordingFileCdn;\nreturn "https://cdn.abc.xyz/" + recordingFileName;', hint: 'có recordingFileCdn thì lấy, không thì ghép link từ recordingFileName', computed: true },
+  { label: 'Ghép nhiều field', code: 'str(firstName) + " " + str(lastName)', hint: 'str() đổi null thành "" (Java ghép chuỗi với null ra chữ "null")', computed: true },
+  { label: 'Nếu… thì…', code: 'if ("active".equals(status)) return "Đang dùng";\nreturn "Ngừng";', hint: 'if / else như Java', computed: true },
+  { label: 'VIẾT HOA', code: 'v.toUpperCase()', hint: 'abc → ABC' },
+  { label: 'Bỏ khoảng trắng', code: 'v.trim()', hint: '"  a b  " → "a b"' },
   { label: 'Đệm số 0', code: 'pad(v, 6)', hint: '42 → 000042' },
   { label: 'Định dạng ngày', code: 'date(v, "dd/MM/yyyy HH:mm", "Asia/Ho_Chi_Minh")', hint: 'epoch / ISO → 09/12/2026 14:05' },
   { label: 'Tiền VN', code: 'money(v)', hint: '1234567.5 → 1.234.567,5' },
-  { label: 'Che bớt', code: 'str(v).slice(0, 3) + "****" + str(v).slice(-3)', hint: '0912345678 → 091****678' },
-  { label: 'Nếu… thì…', code: 'v === "active" ? "Đang dùng" : "Ngừng"', hint: 'điều kiện ba ngôi' },
-  { label: 'Nhiều dòng', code: 'if (num(v) === null) return "?";\nif (num(v) >= 1000000) return "Lớn";\nreturn "Nhỏ";', hint: 'thân hàm có return' },
-];
+  { label: 'Che bớt', code: 'String s = str(v);\nreturn s.substring(0, 3) + "****" + s.substring(s.length() - 3);', hint: '0912345678 → 091****678' },
+  { label: 'Nếu… thì… (ô)', code: '"active".equals(v) ? "Đang dùng" : "Ngừng"', hint: 'toán tử ba ngôi' },
+]
 
 /** Giá trị thử: gõ số / true / [..] / {..} thì hiểu theo JSON, còn lại là chuỗi. */
 function parseTestValue(s: string): unknown {
@@ -399,15 +408,22 @@ function parseTestValue(s: string): unknown {
 const showValue = (v: unknown) => (v === null || v === undefined ? '(trống)' : typeof v === 'string' ? v : JSON.stringify(v));
 const isBlank = (v: unknown) => v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0);
 const JS_IDENT = /^[A-Za-z_$][\w$]*$/;
-/** Field → cách viết trong hàm: `row.a.b`, `q1.x`, hoặc get(...) khi tên field không phải định danh JS. */
-function fieldExpr(path: string, aliasOk: Set<string>): string {
+/** Tên không dùng trần được (trùng tham số / hàm tiện ích / từ khoá) — phải viết row.x. */
+const NOT_BARE = new Set(['v', 'row', 'i', 'all', 'str', 'num', 'pad', 'date', 'money', 'get', 'join', 'empty', 'first', 'Integer', 'Long', 'Double',
+  'Objects', 'StringUtils', 'Math', 'JSON', 'String', 'Number', 'Date', 'Array', 'Object', 'Boolean', 'null', 'true', 'false', 'new', 'this',
+  'if', 'else', 'return', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue', 'function', 'let', 'const', 'var', 'in', 'of',
+  'typeof', 'instanceof', 'delete', 'void', 'with', 'class', 'try', 'catch', 'finally', 'throw', 'undefined', 'NaN', 'Infinity']);
+/** Field → cách viết trong hàm: tên trần `recordingFileName`, `~b.fullName`, hoặc get(...) khi tên không phải định danh. */
+export function fieldExpr(path: string, aliasOk: Set<string>): string {
   if (path.startsWith('~')) {
     const [a, ...rest] = path.slice(1).split('.');
     const f = rest.join('.');
-    if (aliasOk.has(a) && f.split('.').every((x) => JS_IDENT.test(x))) return `${a}.${f}`;
+    if (aliasOk.has(a) && f.split('.').every((x) => JS_IDENT.test(x))) return `~${a}.${f}`;
     return `get(row, "${path}")`;
   }
-  return path.split('.').every((x) => JS_IDENT.test(x)) ? `row.${path}` : `get(row, "${path}")`;
+  const segs = path.split('.');
+  if (segs.every((x) => JS_IDENT.test(x))) return NOT_BARE.has(segs[0]) ? `row.${path}` : path;
+  return `get(row, "${path}")`;
 }
 
 type PreviewRow = { n: number; input: unknown; out: { value: unknown } | { error: string } };
@@ -459,7 +475,7 @@ function FillEditor({ value, column, aliases, fieldSuggestions, sample, disabled
 
   const refs = useMemo(() => (code.trim() ? fnRefs(code, aliases) : null), [code, aliases]);
   const usedText = refs
-    ? [...refs.fields.map((f) => `row.${f}`), ...Object.entries(refs.joins).map(([a, f]) => (f === null ? `${a}.* (mọi field)` : f.map((x) => `${a}.${x}`).join(', ')))].join(', ')
+    ? [...refs.fields, ...Object.entries(refs.joins).map(([a, f]) => (f === null ? `~${a}.* (mọi field)` : f.map((x) => `~${a}.${x}`).join(', ')))].join(', ')
     : '';
 
   /** Chèn vào chỗ con trỏ trong ô hàm. */
@@ -517,28 +533,25 @@ function FillEditor({ value, column, aliases, fieldSuggestions, sample, disabled
         <span>{computed ? 'giá trị = hàm của nhiều field trong dòng / biến đang nối' : 'thêm chuỗi trái / phải, hoặc gọi hàm tự viết'}</span>
         <HelpTip title={computed ? 'Cột tính toán — cách dùng' : 'Bổ sung dữ liệu cho ô — cách dùng'} width={580}>
           <p><b>Thứ tự xử lý một ô:</b> {computed ? <>dòng dữ liệu → <b>hàm</b></> : <>giá trị gốc → đổi giá trị (⋯) → <b>hàm</b></>} → định dạng cột → <b>thêm trái / phải</b>.</p>
-          <p><b>Hàm viết bằng JavaScript</b> — một biểu thức (<code>str(v).toUpperCase()</code>) hoặc nhiều dòng có <code>return</code>.
-            Cú pháp gần Java: <code>v.substring(0, 3)</code>, <code>a ? b : c</code>, <code>if / else</code>; khác Java: chuỗi có
-            <code>.length</code> (không có ngoặc), so sánh bằng <code>===</code>.</p>
+          <p><b>Viết như Java</b> — gọi field bằng <b>tên trần</b>, có <code>if</code> / <code>return</code>, khai biến kiểu Java:</p>
+          <pre className="qv-pre">{'if (recordingFileCdn != null) return recordingFileCdn;\nString domain = ~b.domainFusion;\nreturn "https://cdn.abc.xyz/" + domain + "/" + recordingFileName;'}</pre>
           <table className="qv-syntax"><tbody>
-            {!computed && <tr><td><code>v</code></td><td>giá trị của ô (field là list thì <code>v</code> là mảng)</td></tr>}
-            <tr><td><code>row</code></td><td>nguyên dòng dữ liệu — <code>row.status</code>, <code>get(row, &quot;profile.phone&quot;)</code></td></tr>
-            <tr><td><code>q1</code> · <code>orders</code></td><td>biến / tab đang nối (mục “Lấy cột từ biến / tab”), bản ghi khớp đầu tiên — <code>q1.fileName</code></td></tr>
-            <tr><td><code>all.q1</code></td><td>mọi bản ghi khớp (mảng) — <code>all.q1.length</code></td></tr>
-            <tr><td><code>i</code></td><td>số thứ tự dòng, từ 0</td></tr>
+            <tr><td><code>recordingFileName</code></td><td>field của dòng; field không có → <code>null</code>. Field lồng: <code>profile.phone</code>. Tên lạ (có dấu cách, gạch ngang): <code>get(row, &quot;call-id&quot;)</code></td></tr>
+            <tr><td><code>~b.domainFusion</code></td><td>field của bảng / biến / tab đang nối tên <code>b</code> (bản ghi khớp đầu tiên). Viết được cả trong chuỗi: <code>&quot;/~b.domainFusion/&quot;</code></td></tr>
+            {!computed && <tr><td><code>v</code></td><td>giá trị của chính ô này (field là list thì <code>v</code> là mảng)</td></tr>}
+            <tr><td><code>String s = …;</code> · <code>int n = …;</code></td><td>khai biến tạm như Java</td></tr>
+            <tr><td><code>a.equals(b)</code> · <code>s.isEmpty()</code> · <code>s.isBlank()</code> · <code>s.contains(&quot;x&quot;)</code> · <code>s.length()</code></td><td>như Java; còn có <code>substring</code>, <code>trim</code>, <code>toUpperCase</code>, <code>startsWith</code>, <code>indexOf</code>…</td></tr>
+            <tr><td><code>StringUtils.isBlank(x)</code> · <code>Objects.equals(a, b)</code> · <code>Integer.parseInt(s)</code> · <code>String.valueOf(x)</code></td><td>lớp tiện ích quen thuộc</td></tr>
             <tr><td><code>first(a, b, …)</code></td><td>giá trị đầu tiên không rỗng</td></tr>
-            <tr><td><code>str(v)</code> · <code>num(v)</code></td><td>chuỗi an toàn (trống → &quot;&quot;) · số hoặc null</td></tr>
-            <tr><td><code>pad(v, 6)</code></td><td>đệm số 0 bên trái → 000042</td></tr>
-            <tr><td><code>date(v, &quot;dd/MM/yyyy&quot;, tz)</code></td><td>epoch giây/ms hoặc chuỗi ISO → ngày theo pattern</td></tr>
-            <tr><td><code>money(v)</code></td><td>số kiểu Việt Nam 1.234.567,5</td></tr>
-            <tr><td><code>join(v, &quot; | &quot;)</code> · <code>empty(v)</code></td><td>nối mảng · kiểm ô rỗng</td></tr>
+            <tr><td><code>str(x)</code> · <code>num(x)</code></td><td>chuỗi an toàn (null → &quot;&quot;) · số hoặc null</td></tr>
+            <tr><td><code>date(x, &quot;dd/MM/yyyy&quot;, tz)</code> · <code>money(x)</code> · <code>pad(x, 6)</code></td><td>ngày theo pattern · số kiểu VN 1.234.567,5 · đệm số 0</td></tr>
           </tbody></table>
           <ul className="qv-notes">
-            <li>Field nào hàm nhắc tới (<code>row.fileName</code>, <code>q1.callId</code>) được <b>tự tải thêm</b> khi xuất, không cần khai cột riêng — xem dòng “Hàm dùng”.</li>
+            <li>Khác Java: không cần khai kiểu trả về / tên hàm; so sánh chuỗi bằng <code>==</code> cũng được; ghép chuỗi với <code>null</code> ra chữ <code>&quot;null&quot;</code> như Java (dùng <code>str(x)</code> nếu muốn rỗng). Một dòng không có <code>return</code> thì cả dòng là giá trị.</li>
+            <li>Field nào hàm nhắc tới được <b>tự tải thêm</b> khi xuất, không cần khai cột riêng — xem dòng “Hàm dùng”.</li>
             {!computed && <li>Ô <b>trống</b> mặc định giữ trống, hàm không chạy trên nó. Bật “áp cả cho ô trống” nếu muốn điền giá trị cho ô trống.</li>}
             <li>Thêm chuỗi trái / phải biến ô thành <b>chữ</b> (cột số sẽ không cộng được trong Excel).</li>
-            <li>Hàm lỗi ở dòng nào thì việc xuất dừng lại và báo đúng dòng + giá trị. Hàm chạy trong luồng riêng, quá 30 giây thì bị huỷ.</li>
-            <li>Cấu hình (kể cả hàm) được lưu cùng “cấu hình xuất” để dùng lại.</li>
+            <li>Hàm lỗi ở dòng nào thì việc xuất dừng lại và báo đúng dòng + giá trị (vd. gọi <code>.trim()</code> trên null). Quá 30 giây thì bị huỷ.</li>
           </ul>
         </HelpTip>
         <span style={{ flex: 1 }} />
@@ -547,7 +560,7 @@ function FillEditor({ value, column, aliases, fieldSuggestions, sample, disabled
 
       <div className="export-map-head">
         <b>Hàm</b>
-        <span>JavaScript — bấm một mẫu để thay, bấm một field để chèn vào chỗ con trỏ</span>
+        <span>viết như Java — bấm một mẫu để thay, bấm một field để chèn vào chỗ con trỏ</span>
       </div>
       <div className="export-fill-samples">
         {samples.map((x, k) => (
@@ -576,8 +589,8 @@ function FillEditor({ value, column, aliases, fieldSuggestions, sample, disabled
         spellCheck={false}
         rows={Math.min(8, Math.max(2, code.split('\n').length + 1))}
         placeholder={computed
-          ? 'vd.  first(row.recordingFileName, row.fileName && "https://cdn/rec/" + row.fileName)'
-          : 'vd.  str(v).toUpperCase()\nhoặc nhiều dòng:  if (v > 100) return "Cao"; return "Thấp";'}
+          ? 'vd.\nif (recordingFileCdn != null) return recordingFileCdn;\nreturn "https://cdn.abc.xyz/" + ~b.domainFusion + "/" + recordingFileName;'
+          : 'vd.  v.toUpperCase()\nhoặc nhiều dòng:  if (num(v) > 100) return "Cao"; return "Thấp";'}
         onChange={(e) => set({ fn: e.target.value })}
         onKeyDown={(e) => {
           // Tab chèn 2 dấu cách thay vì nhảy ô — đang viết code.
@@ -594,6 +607,7 @@ function FillEditor({ value, column, aliases, fieldSuggestions, sample, disabled
         <div className="export-fill-used">
           {usedText ? <>Hàm dùng: <code>{usedText}</code> — tự tải thêm khi xuất.</> : 'Hàm không dùng field nào.'}
           {refs.dynamicRow && <span className="xwarn"> ⚠ Có chỗ đọc <code>row</code> kiểu không dò được (row[x]…) — field đó phải có cột riêng mới được tải.</span>}
+          {refs.unknownAliases.length > 0 && <span className="xwarn"> ⚠ Chưa có phép nối tên {refs.unknownAliases.map((a) => <code key={a}>{a}</code>)} — khai ở “Lấy cột từ biến / tab” hoặc “Nối bảng / index khác” bên dưới (ô “Tên ngắn”).</span>}
         </div>
       )}
 

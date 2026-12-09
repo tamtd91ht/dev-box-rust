@@ -43,6 +43,7 @@ export default function ExportModal(props: ExportModalProps) {
       defaultTitle={props.defaultTitle}
       placeholder="column (vd. created_at)"
       allowJoin
+      joinDefaults={{ connectionId, kind: 'pg', db }}
       countRows={async () => (await pgQuickCount(connectionId, db, { schema, table, entries })).count}
       fetchRows={({ paths, max, onProgress }) =>
         runExport<number>({

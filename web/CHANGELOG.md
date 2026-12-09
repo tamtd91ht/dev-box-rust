@@ -29,6 +29,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Xuất Excel: 🔗 "Tra sang bảng khác" trên từng cột** — vd. cột `tenantId` → `fullName` của collection `tenant` (khớp
+  `_id`, ObjectId ↔ chuỗi tự nhận). Bấm 🔗: khung nối mở sẵn và cuộn tới, điền sẵn kết nối / database của dữ liệu đang
+  xuất, khoá hai bên (`tenantId` = `_id`) và tên ngắn (`tenant`). Ô **"Tra trong"** chọn được **tab query đang mở /
+  biến đã khai** thay cho bảng bất kỳ. Chọn field cần lấy rồi chọn cách đưa vào file — **Thay cột** (tuỳ chọn "không tìm
+  thấy thì giữ giá trị gốc"), **Thêm cột bên cạnh**, **Ghép** `tên (id)` — bấm ✓ Áp dụng, không phải viết hàm.
+- **Thử khớp phép nối ngay lúc khai**: mỗi phép nối đã khai đủ được chạy thử trên 20 dòng đầu — "✓ 20/20 dòng tìm
+  thấy · vd. khoá → vài field", hoặc đỏ "0/20 … không thấy: <các khoá>" khi sai field khoá / kiểu khoá.
+
+### Changed
+
+- **Hàm của cột xuất Excel viết kiểu Java**: gọi field bằng tên trần (`recordingFileCdn`, thiếu field → `null`), field
+  của phép nối bằng `~b.domainFusion` (cả trong code lẫn trong chuỗi `"/~b.domainFusion/"`), khai biến `String s = …;`,
+  `int n = …;`, `.equals()`, `.equalsIgnoreCase()`, `.isEmpty()`, `.isBlank()`, `.contains()`, `.length()`, ép kiểu
+  `(String) x`, `StringUtils.isBlank`, `Objects.equals`, `Integer.parseInt`, `String.valueOf`. Vd:
+  `if (recordingFileCdn != null) return recordingFileCdn; return "https://cdn.abc.xyz/" + ~b.domainFusion + "/" + recordingFileName;`
+  Bên dưới vẫn dịch sang JavaScript chạy trong Web Worker (cú pháp JS cũ vẫn chạy). Field nào hàm dùng tới vẫn được tự
+  tải; `~x.` mà `x` chưa phải phép nối thì cảnh báo. Mẫu và hướng dẫn trong khung hàm viết lại theo kiểu Java.
+
+_Chưa kiểm:_ đã thử trong trình duyệt trên server Next riêng (Mongo dev: 🔗 tra `threadId` qua tab
+`@zaloapi_threads`, thử khớp báo 0/20 khi khoá sai rồi 20/20, ✓ Áp dụng chế độ Ghép ra cột tính toán và xem trước đúng)
+và kiểm bộ dịch kiểu Java bằng script. Chưa thử chế độ Thay cột / Thêm cột bên cạnh trên giao diện, chưa tra sang
+bảng PG / index ES, chưa bấm xuất file thật, chưa thử trong app desktop. Lần sửa cuối (ẩn ô "Cột lấy từ bên nối" khi
+đang tra, chữ của các chế độ) chỉ qua type-check.
+
 - **Xuất Excel: cột tính toán — cột = f(field A, field B…)** (nút "ƒ Thêm cột tính toán"). Cột không gắn field, giá trị do
   hàm JavaScript tính từ cả dòng, luôn chạy trên mọi dòng. Vd. file ghi âm lúc ở `recordingFileName`, lúc phải dựng từ
   `fileName`: `first(row.recordingFileName, row.fileName && "https://cdn/rec/" + row.fileName)`.

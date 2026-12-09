@@ -17,11 +17,13 @@ import {
   saveExportConfig,
   type MongoExportConfig,
 } from '@/lib/mongoExportConfigs';
-import ColumnMapper, { hasDataColumn, initialColumns, prettyHeader, toReportColumns, type ColumnDraft } from './ColumnMapper';
+import ColumnMapper, { fieldExpr, hasDataColumn, initialColumns, prettyHeader, toReportColumns, type ColumnDraft } from './ColumnMapper';
 import ConfirmExportModal from './ConfirmExportModal';
 import SuggestInput, { type SuggestOption } from '../SuggestInput';
 import JoinEditor from './JoinEditor';
-import { enrichRows, isJoinPath, joinProblem, splitJoinPath, type JoinDraft } from '@/lib/exportJoin';
+import { enrichRows, isJoinPath, joinProblem, lookupAlias, newJoin, splitJoinPath, type JoinCheck, type JoinDraft, type JoinKind } from '@/lib/exportJoin';
+import { collectByPath } from '@/lib/mongoReport';
+import { fnAliases } from '@/lib/cellFnCore';
 
 export interface ExportDialogProps {
   /** Đích hiển thị: "db.coll" / "index" / "topic"… — cũng là khoá nhóm cấu hình đã lưu. */
@@ -54,6 +56,8 @@ export interface ExportDialogProps {
    * mà query dùng. Không truyền = vẫn lấy cột từ biến được, chỉ là phải tự chọn biến và cặp field.
    */
   queryText?: string;
+  /** Kết nối của dữ liệu đang xuất — phép nối mở từ nút 🔗 điền sẵn kết nối / db này (thường bảng tra ở cùng chỗ). */
+  joinDefaults?: { connectionId: string; kind: JoinKind; db?: string };
   /** Tên biến của chính tab đang xuất (`@tên`) — không cho lấy cột từ chính nó (tự tham chiếu). */
   selfVar?: string;
   onClose: () => void;
@@ -63,7 +67,7 @@ export interface ExportDialogProps {
 const withKeys = (cols: MongoExportConfig['columns']): ColumnDraft[] => cols.map((c, i) => ({ ...c, key: i }));
 
 export default function ExportDialog(props: ExportDialogProps) {
-  const { target, querySummary, sortSummary, fieldSuggestions, defaultTitle, countRows, fetchRows, placeholder, allowExplode, allowJoin, extra, blocked, queryText, selfVar, onClose, onDone } = props;
+  const { target, querySummary, sortSummary, fieldSuggestions, defaultTitle, countRows, fetchRows, placeholder, allowExplode, allowJoin, extra, blocked, queryText, selfVar, joinDefaults, onClose, onDone } = props;
 
   const [title, setTitle] = useState(defaultTitle);
   const [columns, setColumns] = useState<ColumnDraft[]>(initialColumns);
@@ -178,6 +182,118 @@ export default function ExportDialog(props: ExportDialogProps) {
     ...(allowJoin ? joins.flatMap((j) => (joinFields[j.id] ?? []).map((f) => ({ value: `~${j.alias}.${f.value}`, hint: f.hint ? `${j.alias} · ${f.hint}` : j.alias }))) : []),
   ], [fieldSuggestions, allowJoin, joins, joinFields]);
 
+  // ── 🔗 Tra sang bảng khác ─────────────────────────────────────────────────
+  /** Phép nối vừa mở từ nút 🔗 — khung nối cuộn tới và mở sẵn. */
+  const [focusJoin, setFocusJoin] = useState<string | null>(null);
+  const startLookup = useCallback((key: number) => {
+    const c = columns.find((x) => x.key === key);
+    if (!c || !c.path.trim()) return;
+    const path = c.path.trim();
+    // Đã có phép nối tra từ đúng field này (chưa áp dụng) → chỉ cuộn tới, không tạo trùng.
+    const open = joins.find((j) => j.lookupFor === path);
+    if (open) { setFocusJoin(open.id); return; }
+    const kind = joinDefaults?.kind ?? 'mongo';
+    const j: JoinDraft = {
+      ...newJoin(joins),
+      alias: lookupAlias(path, joins),
+      connectionId: joinDefaults?.connectionId ?? '',
+      kind,
+      db: kind === 'es' ? '' : joinDefaults?.db ?? '',
+      sourceField: path,
+      targetField: kind === 'pg' ? 'id' : '_id',
+      lookupFor: path,
+    };
+    setJoins((js) => [...js, j]);
+    setFocusJoin(j.id);
+  }, [columns, joins, joinDefaults]);
+
+  /** Áp dụng bảng tra: thay cột / thêm cột bên cạnh / ghép "tên (id)". */
+  const applyLookup = useCallback((j: JoinDraft, field: string, mode: 'replace' | 'beside' | 'combine', keepRaw: boolean) => {
+    const src = j.lookupFor ?? j.sourceField;
+    const f = field.trim();
+    if (!f) return;
+    const okAliases = new Set(fnAliases([j.alias]));
+    const look = fieldExpr(`~${j.alias}.${f}`, okAliases);
+    const raw = fieldExpr(src, okAliases);
+    const joined = `~${j.alias}.${f}`;
+    setColumns((cs) => {
+      const idx = cs.findIndex((c) => c.path.trim() === src);
+      const nextKey = Math.max(0, ...cs.map((c) => c.key)) + 1;
+      if (idx < 0 || mode === 'beside') {
+        const col: ColumnDraft = { key: nextKey, header: prettyHeader(f), path: joined, format: 'auto' };
+        return idx < 0 ? [...cs, col] : [...cs.slice(0, idx + 1), col, ...cs.slice(idx + 1)];
+      }
+      const c = cs[idx];
+      const autoHeader = !c.header || c.header === prettyHeader(c.path);
+      let next: ColumnDraft;
+      if (mode === 'replace' && !keepRaw) {
+        next = { ...c, path: joined, header: autoHeader ? prettyHeader(f) : c.header, map: undefined };
+      } else {
+        const fn = mode === 'replace'
+          ? `first(${look}, ${raw})`
+          : `if (${look} == null) return str(${raw});\nreturn ${look} + " (" + ${raw} + ")";`;
+        next = { ...c, path: COMPUTED_PATH, header: autoHeader ? prettyHeader(f) : c.header, map: undefined, sep: undefined, fill: { ...(c.fill ?? {}), fn } };
+      }
+      return cs.map((x, k) => (k === idx ? next : x));
+    });
+    // Áp dụng xong: phép nối thành phép nối thường (không còn bước "tra").
+    setJoins((js) => js.map((x) => (x.id === j.id ? { ...x, lookupFor: undefined } : x)));
+  }, []);
+
+  // ── Thử khớp trên dòng mẫu ────────────────────────────────────────────────
+  // Mỗi phép nối đã khai đủ: chạy thử trên 20 dòng đầu → "18/20 dòng tìm thấy". Sai kiểu khoá / sai field thấy ngay,
+  // không phải đợi xuất xong mới thấy cột trống.
+  const [joinChecks, setJoinChecks] = useState<Record<string, JoinCheck>>({});
+  const checkable = useMemo(() => joins.filter((j) => !joinProblem(j, joins)), [joins]);
+  const checkKey = useMemo(() => JSON.stringify(checkable.map(({ lookupFor: _l, ...j }) => j)), [checkable]);
+  useEffect(() => {
+    if (!allowJoin || !checkable.length) { setJoinChecks({}); return; }
+    let alive = true;
+    setJoinChecks((m) => Object.fromEntries(checkable.map((j) => [j.id, { ...(m[j.id] ?? { total: 0, matched: 0, noKey: 0, unmatched: [] }), loading: true }])));
+    const t = setTimeout(async () => {
+      let base: Record<string, unknown>[] = [];
+      try {
+        const tops = [...new Set(checkable.map((j) => j.sourceField.trim().split('.')[0]))];
+        base = (await fetchRowsRef.current({ paths: tops, max: 20, onProgress: () => {} })).rows.slice(0, 20);
+      } catch (e) {
+        if (alive) setJoinChecks(Object.fromEntries(checkable.map((j) => [j.id, { loading: false, total: 0, matched: 0, noKey: 0, unmatched: [], error: (e as Error).message }])));
+        return;
+      }
+      for (const j of checkable) {
+        const rows = base.map((r) => ({ ...r }));
+        let res: JoinCheck;
+        try {
+          await enrichRows(rows, [j], { [j.alias]: null }, { vars });
+          const key = `~${j.alias}`;
+          const isBlank = (x: unknown) => x === null || x === undefined || x === '' || (Array.isArray(x) && x.length === 0);
+          const noKey = rows.filter((r) => isBlank(collectByPath(r, j.sourceField.trim()))).length;
+          const hit = rows.filter((r) => Array.isArray(r[key]) && (r[key] as unknown[]).length > 0);
+          const miss = rows.filter((r) => !isBlank(collectByPath(r, j.sourceField.trim())) && !(Array.isArray(r[key]) && (r[key] as unknown[]).length > 0));
+          const show = (x: unknown) => { const s = typeof x === 'string' ? x : JSON.stringify(x); return s && s.length > 40 ? `${s.slice(0, 40)}…` : s ?? ''; };
+          const ex = hit[0];
+          const exDoc = ex ? (ex[key] as Record<string, unknown>[])[0] : undefined;
+          res = {
+            loading: false,
+            total: rows.length,
+            matched: hit.length,
+            noKey,
+            unmatched: [...new Set(miss.map((r) => show(collectByPath(r, j.sourceField.trim()))))].slice(0, 3),
+            example: ex && exDoc ? {
+              key: show(collectByPath(ex, j.sourceField.trim())),
+              doc: Object.entries(exDoc).filter(([k]) => k !== '_id').slice(0, 3).map(([k, v]) => `${k}: ${show(v)}`).join(' · '),
+            } : undefined,
+          };
+        } catch (e) {
+          res = { loading: false, total: rows.length, matched: 0, noKey: 0, unmatched: [], error: (e as Error).message };
+        }
+        if (!alive) return;
+        setJoinChecks((m) => ({ ...m, [j.id]: res }));
+      }
+    }, 800);
+    return () => { alive = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allowJoin, checkKey]);
+
   const canExport = !busy && !!title.trim() && hasDataColumn(columns) && !(allowExplode && explodeOn && !explode) && !joinError && !blocked;
 
   const loadConfig = (c: MongoExportConfig) => {
@@ -239,8 +355,11 @@ export default function ExportDialog(props: ExportDialogProps) {
       if (fnCols.length) {
         setProgress(`Đang chạy hàm của ${fnCols.length} cột… ${rows.length.toLocaleString('en-US')} dòng`);
         // Gửi nguyên dòng sang worker khi hàm cần (row / get / dữ liệu nối) — không thì chỉ gửi giá trị của ô.
-        const needRow = fnCols.some(({ c }) => c.path === COMPUTED_PATH || /\b(row|get|all)\b/.test(c.fill!.fn!)
-          || aliases.some((a) => new RegExp(`(?<![\\w$.])${a}(?![\\w$])`).test(c.fill!.fn!)));
+        const needRow = fnCols.some(({ c }) => {
+          if (c.path === COMPUTED_PATH) return true;
+          const r = fnRefs(c.fill!.fn!, aliases);
+          return r.fields.length > 0 || Object.keys(r.joins).length > 0 || r.dynamicRow || /\b(row|get|all)\b/.test(c.fill!.fn!);
+        });
         const r = await runCellFns({
           // Cột tính toán không có giá trị ô → hàm luôn chạy.
           cols: fnCols.map(({ c, i }) => ({ id: i, label: c.header, code: c.fill!.fn!, onEmpty: c.path === COMPUTED_PATH || !!c.fill!.onEmpty, values: rows.map((d) => columnInput(d, c)) })),
@@ -330,12 +449,14 @@ export default function ExportDialog(props: ExportDialogProps) {
               aliases={allowJoin ? aliases : []}
               sample={sample}
               onWantSample={setWantSample}
+              onLookup={allowJoin ? startLookup : undefined}
             />
           </div>
 
           {allowJoin && (
             <JoinEditor joins={joins} setJoins={setJoins} srcSuggestions={fieldSuggestions} onTargetFields={onTargetFields} onAddColumn={addJoinColumn}
-              columnPaths={validColumns.map((c) => c.path.trim())} disabled={busy} vars={vars} queryText={queryText} />
+              columnPaths={validColumns.map((c) => c.path.trim())} disabled={busy} vars={vars} queryText={queryText}
+              checks={joinChecks} fnUsedAliases={Object.keys(fnUse.joins)} focusId={focusJoin} onFocused={() => setFocusJoin(null)} onApplyLookup={applyLookup} />
           )}
           {joinError && <span className="xerr">{joinError}</span>}
 
