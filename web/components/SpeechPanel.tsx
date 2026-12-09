@@ -16,6 +16,10 @@
 //
 // Ngôn ngữ + model STT nhớ chung với nút micro của trợ lý (lib/useStt.ts).
 // Mỗi cột chỉ một nút đặc; mọi khối có trạng thái đang chạy / trống / lỗi.
+//
+// IMPORT FILE: thanh chuyển ở đầu tab mở chế độ chạy hàng loạt từ Excel / CSV
+// (components/speech/SpeechBatch.tsx). Hai chế độ luôn được giữ mounted (chỉ
+// ẩn) để chuyển qua lại không mất kết quả / lượt đang chạy.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
@@ -26,8 +30,10 @@ import { DEFAULT_PROVIDER, DEFAULT_PROVIDER_NAME, extOfMime, type ProviderKind }
 import { speechProviders, useSpeechProviders } from '@/lib/useSpeechProviders';
 import { useStt, useSttPrefs } from '@/lib/useStt';
 import SpeechProviderManager from './SpeechProviderManager';
+import SpeechBatch from './speech/SpeechBatch';
 
 const TTS_LANG_KEY = 'speech.ttsLang';
+const VIEW_KEY = 'speech.view';
 const SPEAK_KEY = 'tools-tts';
 const num = (n: number) => n.toLocaleString('vi-VN');
 
@@ -43,6 +49,15 @@ function download(blob: Blob, name: string): void {
 }
 
 export default function SpeechPanel() {
+  const [view, setViewState] = useState<'single' | 'batch'>('single');
+  useEffect(() => {
+    try { if (window.localStorage.getItem(VIEW_KEY) === 'batch') setViewState('batch'); } catch { /* nicety */ }
+  }, []);
+  const setView = (v: 'single' | 'batch') => {
+    setViewState(v);
+    try { window.localStorage.setItem(VIEW_KEY, v); } catch { /* nicety */ }
+  };
+
   // ── STT ────────────────────────────────────────────────────────────────────
   const stt = useStt();
   const prefs = useSttPrefs();
@@ -141,7 +156,12 @@ export default function SpeechPanel() {
 
   return (
     <div className="sp-wrap">
-      <div className="epoch-cols sp-cols">
+      <div className="spb-seg spb-view" role="tablist" aria-label="Chế độ Giọng nói">
+        <button role="tab" aria-selected={view === 'single'} className={view === 'single' ? 'on' : ''} onClick={() => setView('single')}>Từng file</button>
+        <button role="tab" aria-selected={view === 'batch'} className={view === 'batch' ? 'on' : ''} onClick={() => setView('batch')}>📥 Import file (Excel)</button>
+      </div>
+      <div hidden={view !== 'batch'}><SpeechBatch /></div>
+      <div className="epoch-cols sp-cols" hidden={view !== 'single'}>
         {/* ── STT ─────────────────────────────────────────────────────────── */}
         <section className="epoch-card sp-card">
           <div className="tools-pane-head">

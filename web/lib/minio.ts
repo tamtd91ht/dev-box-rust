@@ -226,6 +226,11 @@ export function minioRemovePrefix(connectionId: string, bucket: string, prefix: 
   return minioAction('removePrefix', { connectionId, bucket, prefix });
 }
 
+/** Luật tự xoá object dưới `prefix` sau `days` ngày (giữ các luật khác của bucket). Cần quyền ghi. */
+export function minioEnsureExpiry(connectionId: string, bucket: string, prefix: string, days: number, ruleId: string): Promise<{ changed: boolean }> {
+  return minioAction('ensureExpiry', { connectionId, bucket, prefix, days, ruleId });
+}
+
 /** URL tải/xem trước một object qua server DevBox (stream, không lộ secret). */
 export function minioDownloadUrl(connectionId: string, bucket: string, object: string, inline = false): string {
   const q = new URLSearchParams({ connectionId, bucket, object });

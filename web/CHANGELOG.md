@@ -29,6 +29,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Giọng nói › Import file — chạy STT / TTS hàng loạt từ Excel / CSV.** Thanh "Từng file | Import file" ở đầu tab.
+  Chọn file (.xlsx/.xlsm/.csv), sheet, dòng tiêu đề, **cột đích** (STT: đường dẫn file âm thanh trên máy hoặc URL
+  http(s), có ô "Thư mục gốc" cho đường dẫn tương đối; TTS: chữ cần đọc) và cột ngôn ngữ theo dòng (tuỳ chọn). Tối đa
+  500 dòng mỗi lượt; STT chạy tuần tự, TTS 2 dòng song song; dừng được, chạy lại dòng lỗi.
+  Âm thanh TTS lưu vào **thư mục trên máy** (chọn bằng FolderPicker, mỗi lượt một thư mục con) **hoặc MinIO** (cụm có
+  sẵn hoặc thêm mới bằng form chuẩn của menu MinIO, chọn / tạo bucket). Với MinIO, file nằm dưới `devbox-tts/` và một
+  luật lifecycle tự xoá sau 7 ngày được thêm **chỉ cho prefix đó** (luật cũ của bucket giữ nguyên). Link là presigned
+  7 ngày. Ghi MinIO vẫn cần đủ khoá `MINIO_TOOL_ENABLED` + `MINIO_ALLOW_WRITE` + cụm không Read-only.
+  Kết quả hiện dạng bảng (lọc trạng thái, STT sửa chữ được, TTS nghe thử) và **xuất Excel**: giữ mọi cột gốc, thêm cột
+  kết quả + metadata (trạng thái, lỗi, nhà cung cấp, ngôn ngữ, model, thời lượng, số ký tự, nơi lưu, thời gian xử lý…),
+  cộng sheet "Thông tin" ghi lại cấu hình lượt chạy. Route mới: `/api/speech/source` (đọc file âm thanh, chỉ đuôi âm
+  thanh/video), `/api/speech/save` (ghi file TTS local), action `ensureExpiry` của `/api/minio`.
+  _Chưa kiểm:_ chưa bấm thử giao diện trong app thật; chưa chạy với MinIO thật (luật lifecycle mới thử vòng đọc→ghi XML
+  của SDK bằng script); STT hàng loạt chưa chạy trọn luồng. Đã kiểm: type-check, `next build`, đọc/xuất Excel bằng
+  script, và trên server thử: TTS Google → lưu local → đọc lại qua `/api/speech/source` khớp từng byte.
+
 - **MongoDB › Dữ liệu — ô Projection nhận danh sách field cách nhau bởi dấu phẩy.** Ngoài JSON như cũ
   (`{"fullname": 1}`), giờ gõ được `fullname, agency, address.district` (field con đi qua dấu chấm) và server
   đổi thành `{"fullname":1,"agency":1,"address.district":1}`. Field có thể bọc trong dấu nháy; field bắt đầu

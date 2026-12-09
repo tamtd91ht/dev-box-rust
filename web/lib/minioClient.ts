@@ -13,7 +13,7 @@
 
 import http from 'http';
 import https from 'https';
-import { Client } from 'minio';
+import { Client, type LifecycleRule } from 'minio';
 import type { Readable } from 'stream';
 import type { MinioConnection } from '@/lib/minioConnections';
 import { fetchHostMetrics, type HostMetrics } from '@/lib/hostMetrics';
@@ -619,6 +619,47 @@ export async function removePrefix(conn: MinioConnection, bucket: unknown, prefi
 export async function makeBucket(conn: MinioConnection, bucket: unknown): Promise<void> {
   assertWritable(conn);
   await getClient(conn).makeBucket(validBucket(bucket), conn.region ?? '');
+}
+
+/**
+ * Đặt luật tự xoá (lifecycle Expiration) cho MỘT prefix của bucket — ví dụ âm
+ * thanh TTS hàng loạt sống 7 ngày. Lifecycle là cấu hình CẤP BUCKET, nên:
+ *   · luật luôn lọc theo prefix (không bao giờ đặt hết hạn cho cả bucket);
+ *   · luật cũ của bucket được GIỮ, chỉ luật cùng `ruleId` bị thay.
+ * Trả `changed:false` nếu luật đã đúng như yêu cầu (khỏi ghi lại mỗi lượt chạy).
+ */
+export async function ensurePrefixExpiry(
+  conn: MinioConnection,
+  bucket: unknown,
+  prefix: unknown,
+  days: number,
+  ruleId: string,
+): Promise<{ changed: boolean }> {
+  assertWritable(conn);
+  const b = validBucket(bucket);
+  const p = validPrefix(prefix);
+  if (!p || !p.endsWith('/')) throw new Error('prefix của luật hết hạn phải là một thư mục (kết thúc bằng "/")');
+  const d = Math.floor(days);
+  if (!(d >= 1 && d <= 3650)) throw new Error('số ngày hết hạn phải từ 1 đến 3650');
+  if (!/^[A-Za-z0-9._-]{1,255}$/.test(ruleId)) throw new Error('ruleId không hợp lệ');
+  const client = getClient(conn);
+
+  let rules: LifecycleRule[] = [];
+  try {
+    const cur = await client.getBucketLifecycle(b);
+    const raw = (cur as { Rule?: LifecycleRule | LifecycleRule[] } | null)?.Rule;
+    rules = raw ? (Array.isArray(raw) ? raw : [raw]) : [];
+  } catch (e) {
+    // Bucket chưa có lifecycle → S3 trả lỗi NoSuchLifecycleConfiguration: coi như rỗng.
+    if ((e as { code?: string }).code !== 'NoSuchLifecycleConfiguration') throw e;
+  }
+  const mine = rules.find((r) => r.ID === ruleId);
+  const minePrefix = (mine?.Filter as { Prefix?: string } | undefined)?.Prefix ?? mine?.Prefix;
+  if (mine && mine.Status === 'Enabled' && minePrefix === p && Number(mine.Expiration?.Days) === d) return { changed: false };
+
+  const next: LifecycleRule = { ID: ruleId, Status: 'Enabled', Filter: { Prefix: p }, Expiration: { Days: d } } as LifecycleRule;
+  await client.setBucketLifecycle(b, { Rule: [...rules.filter((r) => r.ID !== ruleId), next] });
+  return { changed: true };
 }
 
 /** Xoá bucket — S3 chỉ cho khi bucket RỖNG. */

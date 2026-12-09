@@ -18,6 +18,8 @@
 //     'removeBucket' { connectionId, bucket }               (bucket phải rỗng)
 //     'removeObject' { connectionId, bucket, object }
 //     'removePrefix' { connectionId, bucket, prefix }       (prefix kết thúc bằng "/")
+//     'ensureExpiry' { connectionId, bucket, prefix, days, ruleId } → { changed }
+//                    (luật lifecycle tự xoá CHỈ dưới prefix; luật khác của bucket giữ nguyên)
 //
 // Tải file xuống / xem trước: GET /api/minio/download. Tải lên: POST /api/minio/upload.
 // Gated by MINIO_TOOL_ENABLED (403 when off).
@@ -40,6 +42,7 @@ import {
   removeBucket,
   removeObject,
   removePrefix,
+  ensurePrefixExpiry,
 } from '@/lib/minioClient';
 import { getConnection, buildUnsavedConnection } from '@/lib/minioConnections';
 
@@ -124,6 +127,9 @@ export async function POST(req: NextRequest) {
         break;
       case 'removePrefix':
         result = { removed: await removePrefix(conn, body.bucket, body.prefix) };
+        break;
+      case 'ensureExpiry':
+        result = await ensurePrefixExpiry(conn, body.bucket, body.prefix, Number(body.days), String(body.ruleId ?? ''));
         break;
       default:
         return NextResponse.json({ ok: false, error: `Unknown action: ${action}` }, { status: 400 });

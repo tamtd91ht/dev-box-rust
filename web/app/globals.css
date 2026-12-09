@@ -12611,6 +12611,50 @@ textarea.sp-text {
 }
 textarea.sp-text-tts { min-height: 220px; }
 .sp-actions { margin-top: auto; }
+/* ── Giọng nói › Import file (components/speech/SpeechBatch.tsx) ─────────────
+   Thanh chuyển dạng segmented (.spb-seg), thẻ đầu vào dùng lại .sp-*, bảng kết
+   quả cuộn ngang (giữ mọi cột gốc). Cột đích tô nhạt, cột kết quả dính bên phải. */
+.sp-wrap > [hidden], .sp-cols[hidden] { display: none; }
+.spb { display: flex; flex-direction: column; gap: 12px; }
+.spb .sp-card-body { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+.spb-seg { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; border-radius: 12px; background: var(--glass-2); border: 1px solid var(--glass-brd); }
+.spb-seg > button {
+  height: 30px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; color: var(--muted);
+  font-size: 13px; font-weight: 600; box-shadow: none; transform: none;
+}
+.spb-seg > button.on { background: var(--accent-solid); color: #fff; }
+:root[data-theme="dark"] .spb-seg > button.on { color: var(--text); }
+.spb-seg > button:disabled { opacity: .55; }
+.spb-drop { padding: 14px; }
+.spb-narrow { flex: 0 0 110px; min-width: 110px; }
+.spb-minio { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--glass-brd); border-radius: 12px; }
+.spb-results { min-height: 0; }
+.spb-results-head { display: flex; align-items: center; gap: 8px; }
+.spb-filter { height: 30px; border-radius: 10px; padding: 0 8px; font-size: 12px; width: auto; }
+.spb-table-wrap { overflow: auto; max-height: 62vh; border-top: 1px solid var(--glass-brd); }
+.spb-table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: 12px; }
+.spb-table th, .spb-table td {
+  padding: 6px 8px; border-bottom: 1px solid var(--glass-brd); text-align: left; vertical-align: top;
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.spb-table th { position: sticky; top: 0; z-index: 1; background: var(--panel, var(--bg)); font-weight: 600; color: var(--muted); }
+.spb-table .spb-rowno { color: var(--muted); font-variant-numeric: tabular-nums; width: 44px; }
+.spb-table .spb-target { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.spb-table th.spb-target { color: var(--text); background: color-mix(in srgb, var(--accent) 16%, var(--panel, var(--bg))); }
+.spb-table .spb-out { white-space: normal; }
+.spb-table td.spb-result { min-width: 280px; max-width: 420px; }
+.spb-table td.spb-status { min-width: 130px; max-width: 240px; }
+.spb-table tr.st-error td { background: color-mix(in srgb, var(--err) 5%, transparent); }
+textarea.spb-edit { width: 100%; min-height: 44px; resize: vertical; border-radius: 8px; padding: 4px 6px; font: inherit; line-height: 1.45; }
+.spb-audio { display: inline-flex; align-items: center; gap: 8px; }
+.spb-audio .ghost.sm { height: 26px; min-width: 30px; padding: 0 8px; border-radius: 8px; }
+.spb-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--glass-2); color: var(--muted); }
+.spb-badge.done { background: var(--ok-bg); color: var(--ok); }
+.spb-badge.error { background: var(--err-bg); color: var(--err); }
+.spb-badge.running { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.spb-badge.stopped, .spb-badge.skipped { background: var(--warn-bg); color: var(--warn); }
+.spb-err { color: var(--err); overflow-wrap: anywhere; }
+
 
 /* Nút micro + dòng trạng thái STT trong khung chat trợ lý */
 .aic-mic { width: auto; min-width: 32px; padding: 0 8px; gap: 6px; font-size: 13px; font-weight: 600; }
@@ -12909,3 +12953,4 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .es-menu-item:disabled { opacity: .45; cursor: not-allowed; background: none; }
 .es-menu-item small { display: block; font-size: 11px; color: var(--muted); }
 .es-con-export .chip-btn { white-space: nowrap; }
+.spb-path { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
