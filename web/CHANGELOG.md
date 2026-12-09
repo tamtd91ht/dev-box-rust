@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Xuất Excel — cửa sổ viết hàm lớn, có gợi ý.** Bấm `ƒ+` mở cửa sổ riêng gần kín vùng làm việc (không còn
+  phải cuộn bảng cột mới thấy ô nhập). Ô hàm là trình soạn code (tô màu kiểu Java) với gợi ý theo ngữ cảnh:
+  gõ vài chữ → field của dòng; `~` → các bảng / tab đang nối; `~b.` → field của `b`; `.` → phương thức kiểu Java
+  (`equals`, `isBlank`, `substring`…); `StringUtils.` / `Objects.`…; mẫu `if`. Field không có trong dữ liệu mẫu,
+  phép nối / cột chưa khai bị gạch chân vàng kèm lý do. Xem trước chạy trên 10 dòng thật, hiện thêm giá trị các
+  field / cột mà hàm dùng, đếm số dòng ok / lỗi (lỗi ở một dòng không che các dòng khác).
+- **Xuất Excel — hàm tham chiếu cột khác bằng `[Tên cột]`,** như công thức Excel:
+  `if (StringUtils.isNotBlank([Cột 1])) return [Cột 1]; return "https://" + [Cột 2] + "/" + [Tên file];`.
+  Giá trị lấy là giá trị trước định dạng / thêm trái phải; cột được tham chiếu có hàm thì lấy kết quả hàm (chạy
+  theo thứ tự phụ thuộc). Tham chiếu vòng (`[A] → [B] → [A]`) và tự tham chiếu bị chặn, báo rõ chuỗi vòng. Gõ `[`
+  để chọn cột; có chip "Cột khác của file" để bấm chèn. `x[0]` vẫn là lấy phần tử mảng.
+
+### Changed
+
+- **Hộp xuất Excel không còn khoá menu.** Lớp phủ chỉ phủ vùng của màn đang xem: chuyển sang menu khác rồi quay
+  lại thì hộp xuất, cột đang khai, hàm đang viết vẫn còn nguyên. Bấm ra ngoài hộp không đóng hộp nữa (tránh lỡ tay
+  mất cấu hình) — đóng bằng ✕ / Huỷ.
+
+### Fixed
+
+- **Cột chỉ khai tên + hàm (bỏ trống field code) bị rơi khỏi file xuất.** Cột như vậy giờ được coi là cột tính
+  toán; gõ hàm vào cột trống thì cột tự chuyển thành "ƒ Cột tính toán".
+
+_Đã kiểm:_ trên server thử với cụm Mongo dev — gợi ý `[`, gợi ý field, gạch chân `[Thred]` / field lạ, xem
+trước `[Thread Id]` / `[STT]`, chuyển Redis ↔ MongoDB giữ nguyên hộp xuất, hộp xác nhận đếm đủ 3 cột; thứ tự phụ
+thuộc + chặn vòng + nội dung giá trị kiểm bằng script. _Chưa kiểm:_ chưa bấm lưu file thật, chưa thử trong app
+desktop, chưa thử ES / PG; hai sửa cuối (không đếm chữ trong `[Thread Id]` thành field, lời nhắc của `[cột sai]`)
+chỉ qua type-check + script. Một lần thử, trang bận ~30 giây ngay sau khi gõ nhanh vào ô hàm, không tái hiện được.
+
 ### Changed
 
 - **Desktop v2 — mở lại app là chạy code mới nhất, kể cả phần Rust.** Lúc mở, bản chạy từ repo tự làm
@@ -26,6 +57,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Giờ capability khai theo webview: `main`, `tf`, `term-*`. Địa chỉ Remote bắt đầu bằng `-` hay `/` bị từ chối,
   để không thành cờ dòng lệnh của AnyDesk/TeamViewer/VNC.
   _Chưa kiểm:_ chưa thử trong app thật rằng cửa sổ chính, dịch nổi, terminal rời vẫn gọi được lệnh.
+
+### Changed
+
+- MongoDB › Dữ liệu › Xuất Excel: tiêu đề báo cáo mặc định là tên collection viết hoa (vd. `ZALOAPI_MESSAGES`) thay vì
+  `database.collection`. Sửa tay / cấu hình đã lưu vẫn như cũ. _Chưa kiểm trên giao diện_ (chỉ type-check).
 
 ### Added
 

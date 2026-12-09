@@ -1197,7 +1197,7 @@ function BrowserViewInner({
             ...fields.map((f) => ({ value: f.path, hint: f.type })),
             ...[...new Set(['_id', ...deriveDocFields(result.docs)])].filter((p) => !fields.some((f) => f.path === p)),
           ]}
-          defaultTitle={`${selected.db}.${selected.coll}`}
+          defaultTitle={selected.coll.toUpperCase()}
           onClose={() => setExportOpen(false)}
           onDone={(rows, filename) => {
             setExportOpen(false);

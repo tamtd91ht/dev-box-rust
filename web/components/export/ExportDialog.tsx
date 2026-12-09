@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildReportXlsx, explodeRows, reportFilename, columnInput, MAX_EXPORT_ROWS, NO_COLUMN_PATH, COMPUTED_PATH } from '@/lib/mongoReport';
 import { runCellFns } from '@/lib/cellFn';
+import { planColumnFns } from '@/lib/colFns';
 import { fnRefs, mergeFnRefs } from '@/lib/cellFnCore';
 import { pickSaveTarget } from '@/lib/saveFile';
 import { loadQueryVars } from '@/lib/esQueryVars';
@@ -17,7 +18,7 @@ import {
   saveExportConfig,
   type MongoExportConfig,
 } from '@/lib/mongoExportConfigs';
-import ColumnMapper, { fieldExpr, hasDataColumn, initialColumns, prettyHeader, toReportColumns, type ColumnDraft } from './ColumnMapper';
+import ColumnMapper, { FnOverlayContext, effectivePath, normalizeColumns, fieldExpr, hasDataColumn, initialColumns, prettyHeader, toReportColumns, type ColumnDraft } from './ColumnMapper';
 import ConfirmExportModal from './ConfirmExportModal';
 import SuggestInput, { type SuggestOption } from '../SuggestInput';
 import JoinEditor from './JoinEditor';
@@ -96,13 +97,14 @@ export default function ExportDialog(props: ExportDialogProps) {
   const [cfgName, setCfgName] = useState('');
   const [cfgNote, setCfgNote] = useState<string | null>(null);
 
-  const validColumns = useMemo(() => columns.filter((c) => c.path.trim()), [columns]);
+  // Cột trống field code nhưng có hàm = cột tính toán (normalizeColumns) — vẫn phải có trong file.
+  const validColumns = useMemo(() => normalizeColumns(columns).filter((c) => c.path.trim()), [columns]);
   // Thêm cột "~alias.field" từ khung phép nối: chiếm dòng cột trống đầu tiên nếu có, không thì thêm cuối; không thêm trùng.
   const addJoinColumn = useCallback((path: string) => {
     setColumns((cs) => {
       if (cs.some((c) => c.path.trim() === path)) return cs;
       const header = prettyHeader(path);
-      const blank = cs.findIndex((c) => !c.path.trim());
+      const blank = cs.findIndex((c) => !effectivePath(c));
       if (blank >= 0) return cs.map((c, i) => (i === blank ? { ...c, path, header: c.header || header } : c));
       return [...cs, { key: Math.max(0, ...cs.map((c) => c.key)) + 1, header, path, format: 'auto' }];
     });
@@ -157,8 +159,8 @@ export default function ExportDialog(props: ExportDialogProps) {
     setSample((s) => ({ ...s, loading: true, error: null }));
     const t = setTimeout(async () => {
       try {
-        const got = await fetchRowsRef.current({ paths: fetchPlan.paths, max: 5, onProgress: () => {} });
-        const rows = got.rows.slice(0, 5);
+        const got = await fetchRowsRef.current({ paths: fetchPlan.paths, max: 10, onProgress: () => {} });
+        const rows = got.rows.slice(0, 10);
         if (usedJoins.length) await enrichRows(rows, usedJoins, fetchPlan.need, { vars });
         if (alive) setSample({ rows, loading: false, error: null });
       } catch (e) {
@@ -361,22 +363,13 @@ export default function ExportDialog(props: ExportDialogProps) {
 
       // Hàm tự viết của cột (⋯ › Bổ sung dữ liệu): chạy cả lô trong worker, có hạn giờ — lỗi thì dừng và chỉ rõ dòng.
       const reportCols = toReportColumns(columns);
-      const fnCols = reportCols.map((c, i) => ({ c, i })).filter(({ c }) => c.path !== NO_COLUMN_PATH && c.fill?.fn?.trim());
       let fnValues: Map<number, unknown[]> | undefined;
-      if (fnCols.length) {
-        setProgress(`Đang chạy hàm của ${fnCols.length} cột… ${rows.length.toLocaleString('en-US')} dòng`);
-        // Gửi nguyên dòng sang worker khi hàm cần (row / get / dữ liệu nối) — không thì chỉ gửi giá trị của ô.
-        const needRow = fnCols.some(({ c }) => {
-          if (c.path === COMPUTED_PATH) return true;
-          const r = fnRefs(c.fill!.fn!, aliases);
-          return r.fields.length > 0 || Object.keys(r.joins).length > 0 || r.dynamicRow || /\b(row|get|all)\b/.test(c.fill!.fn!);
-        });
-        const r = await runCellFns({
-          // Cột tính toán không có giá trị ô → hàm luôn chạy.
-          cols: fnCols.map(({ c, i }) => ({ id: i, label: c.header, code: c.fill!.fn!, onEmpty: c.path === COMPUTED_PATH || !!c.fill!.onEmpty, values: rows.map((d) => columnInput(d, c)) })),
-          rows: needRow ? rows : null,
-          aliases,
-        });
+      // Hàm của cột (kể cả tham chiếu [Tên cột] sang cột khác — chạy theo thứ tự phụ thuộc, chặn vòng).
+      const plan = planColumnFns(reportCols.map((col, id) => ({ id, col })), rows, aliases);
+      if ('error' in plan) throw new Error(plan.error);
+      if (plan.ids.length) {
+        setProgress(`Đang chạy hàm của ${plan.ids.length} cột… ${rows.length.toLocaleString('en-US')} dòng`);
+        const r = await runCellFns(plan.job);
         if (!r.ok) throw new Error(r.error);
         fnValues = new Map(r.out.map((o) => [o.id, o.values]));
       }
@@ -404,11 +397,32 @@ export default function ExportDialog(props: ExportDialogProps) {
     }
   };
 
+  // Lớp phủ CHỈ phủ vùng của màn hiện tại (pane-backdrop, position:absolute) chứ không phủ cả cửa sổ: menu vẫn bấm
+  // được, chuyển sang menu khác rồi quay lại thì hộp xuất (và mọi thứ đang khai dở) vẫn còn nguyên — các màn được giữ
+  // mount khi ẩn (app/page.tsx). Bấm ra ngoài hộp KHÔNG đóng nữa: lỡ tay là mất cả cấu hình đang khai.
+  const [overlayEl, setOverlayEl] = useState<HTMLDivElement | null>(null);
+  // Màn (.workspace) có thể đang cuộn: lớp phủ absolute sẽ nằm ở đầu NỘI DUNG chứ không ở phần đang nhìn thấy. Ghim
+  // nó vào đúng khung nhìn của màn và khoá cuộn màn trong lúc hộp mở (trả lại khi đóng).
+  useEffect(() => {
+    const ws = overlayEl?.closest('.workspace') as HTMLElement | null;
+    if (!overlayEl || !ws) return;
+    const prev = ws.style.overflowY;
+    const place = () => {
+      overlayEl.style.top = `${ws.scrollTop}px`;
+      overlayEl.style.height = `${ws.clientHeight}px`;
+      overlayEl.style.bottom = 'auto';
+    };
+    place();
+    ws.style.overflowY = 'hidden';
+    const ro = new ResizeObserver(place);
+    ro.observe(ws);
+    return () => { ro.disconnect(); ws.style.overflowY = prev; };
+  }, [overlayEl]);
   return (
-    <>
-      <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
+    <FnOverlayContext.Provider value={overlayEl}>
+      <div className="modal-backdrop pane-backdrop" ref={setOverlayEl}>
         <div className="modal" onClick={(e) => e.stopPropagation()}
-          style={{ width: 'min(860px, 96vw)', maxHeight: '92vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          style={{ width: 'min(860px, 96%)', maxHeight: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div className="status-line">
             <h3 style={{ margin: 0, flex: 1 }}>📄 Xuất báo cáo — {target}</h3>
             <button className="ghost sm" onClick={onClose} disabled={busy}>✕</button>
@@ -510,19 +524,19 @@ export default function ExportDialog(props: ExportDialogProps) {
             </button>
           </div>
         </div>
-      </div>
 
-      {confirming && (
-        <ConfirmExportModal
-          target={target}
-          querySummary={querySummary}
-          columnCount={validColumns.length}
-          sortSummary={sortSummary}
-          count={countRows}
-          onCancel={() => setConfirming(false)}
-          onConfirm={() => void doExport()}
-        />
-      )}
-    </>
+        {confirming && (
+          <ConfirmExportModal
+            target={target}
+            querySummary={querySummary}
+            columnCount={validColumns.length}
+            sortSummary={sortSummary}
+            count={countRows}
+            onCancel={() => setConfirming(false)}
+            onConfirm={() => void doExport()}
+          />
+        )}
+      </div>
+    </FnOverlayContext.Provider>
   );
 }

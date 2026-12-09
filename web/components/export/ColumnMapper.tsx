@@ -24,11 +24,15 @@
 // NÚT `ƒ+`: "Bổ sung dữ liệu cho ô" — thêm chuỗi bên trái / phải và/hoặc một hàm JavaScript tự viết (xem
 // lib/cellFnCore: vì sao là JS, biến v / row / i, hàm tiện ích). Có mẫu bấm-là-chèn và ô XEM TRƯỚC chạy ngay lúc gõ.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import CellFnEditor, { type CellFnEditorHandle, type CellFnMeta } from './CellFnEditor';
 import SuggestInput, { type SuggestOption } from '../SuggestInput';
 import HelpTip from '../HelpTip';
-import { previewCellFn } from '@/lib/cellFn';
-import { fnAliases, fnRefs } from '@/lib/cellFnCore';
+import { CELL_FN_PREVIEW_TIMEOUT_MS, previewCellFn, runCellFns } from '@/lib/cellFn';
+import { planColumnFns } from '@/lib/colFns';
+import { collectByPath } from '@/lib/mongoReport';
+import { fnAliases, fnErrorOf, fnRefs } from '@/lib/cellFnCore';
 import { fnRefHints, pathRefHint, type JoinRefInfo } from '@/lib/exportRefs';
 import RefSyntaxHelp from './RefSyntaxHelp';
 import {
@@ -90,17 +94,29 @@ export function initialColumns(): ColumnDraft[] {
  * Cột STT không tính: file chỉ có mỗi dãy số 1..n thì chẳng để làm gì, mà từ
  * khi bảng khai cột mở ra chỉ với STT thì bấm nhầm "Xuất" ngay là rất dễ.
  */
+/**
+ * Field code thật của cột: cột để TRỐNG field code nhưng có hàm = cột tính toán (giá trị chính là kết quả của hàm).
+ * Không có bước này thì cột đó bị coi là "chưa khai" và rơi khỏi file xuất.
+ */
+export function effectivePath(c: Pick<ColumnDraft, 'path' | 'fill'>): string {
+  return c.path.trim() || (c.fill?.fn?.trim() ? COMPUTED_PATH : '');
+}
+export function normalizeColumns(columns: ColumnDraft[]): ColumnDraft[] {
+  return columns.map((c) => (c.path.trim() || !c.fill?.fn?.trim() ? c : { ...c, path: COMPUTED_PATH }));
+}
+
 export function hasDataColumn(columns: ColumnDraft[]): boolean {
+  columns = normalizeColumns(columns);
   return columns.some((c) => c.path.trim() && c.path.trim() !== NO_COLUMN_PATH && (c.path !== COMPUTED_PATH || !!c.fill?.fn?.trim()));
 }
 
 /** Draft → ReportColumn sạch để đưa vào buildReportXlsx. */
 export function toReportColumns(columns: ColumnDraft[]): ReportColumn[] {
-  return columns
+  return normalizeColumns(columns)
     // Cột tính toán chưa viết hàm thì chưa có gì để ghi — bỏ.
     .filter((c) => c.path.trim() && (c.path !== COMPUTED_PATH || !!c.fill?.fn?.trim()))
     .map(({ header, path, format, sep, map, timeUnit, pattern, tz, wrap, fill }) => ({
-      header: header.trim() || path.trim(),
+      header: header.trim() || (path === COMPUTED_PATH ? 'Cột tính toán' : path.trim()),
       path: path.trim(),
       format,
       // Tuỳ chọn thời gian chỉ mang theo khi cột thật sự chọn "theo pattern".
@@ -273,13 +289,15 @@ export default function ColumnMapper(props: ColumnMapperProps) {
                 <FillEditor
                   value={c.fill}
                   column={c}
+                  allColumns={columns}
                   aliases={aliases}
                   fieldSuggestions={fieldSuggestions}
                   sample={sample}
                   joinInfo={joinInfo}
                   varNames={varNames}
                   disabled={disabled}
-                  onChange={(fill) => patch(c.key, { fill })}
+                  onChange={(fill) => patch(c.key, !c.path.trim() && fill.fn?.trim() ? { fill, path: COMPUTED_PATH } : { fill })}
+                  onHeader={(header) => patch(c.key, { header })}
                   onClose={() => setOpenFill(null)}
                 />
               )}
@@ -437,15 +455,21 @@ export function fieldExpr(path: string, aliasOk: Set<string>): string {
   return `get(row, "${path}")`;
 }
 
-type PreviewRow = { n: number; input: unknown; out: { value: unknown } | { error: string } };
+type PreviewOut = { value: unknown } | { error: string };
+type PreviewRow = { n: number; input: unknown; used: string[]; out: PreviewOut };
+
+/** Nơi đặt cửa sổ hàm (lớp phủ của hộp xuất, nằm trong vùng của màn hiện tại) — ExportDialog cung cấp. */
+export const FnOverlayContext = createContext<HTMLElement | null>(null);
 
 /**
- * Khung "Bổ sung dữ liệu cho ô": thêm trái / phải + hàm JS. Xem trước chạy hàm trên 5 dòng đầu của dữ liệu thật
- * (đã nối biến / tab) trong worker có hạn giờ; chưa có dữ liệu thì thử bằng giá trị gõ tay.
+ * Cửa sổ "Hàm của cột": trái = ô hàm (Monaco, gợi ý field / ~phép nối / phương thức), phải = xem trước trên 10 dòng
+ * thật (kèm giá trị các field mà hàm dùng) + thêm chuỗi trái / phải. Mở lớn trong vùng của hộp xuất để không phải
+ * cuộn bảng cột mới thấy chỗ nhập.
  */
-function FillEditor({ value, column, aliases, fieldSuggestions, sample, joinInfo, varNames, disabled, onChange, onClose }: {
+function FillEditor(props: {
   value?: CellFill;
   column: ColumnDraft;
+  allColumns: ColumnDraft[];
   aliases: string[];
   fieldSuggestions: Array<string | SuggestOption>;
   sample?: SampleState;
@@ -453,6 +477,31 @@ function FillEditor({ value, column, aliases, fieldSuggestions, sample, joinInfo
   varNames: string[];
   disabled?: boolean;
   onChange: (fill: CellFill) => void;
+  onHeader: (header: string) => void;
+  onClose: () => void;
+}) {
+  const host = useContext(FnOverlayContext);
+  const body = <FillEditorBody {...props} />;
+  return createPortal(
+    <div className="fnmodal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) props.onClose(); }}>
+      <div className="fnmodal" role="dialog" aria-label="Hàm của cột">{body}</div>
+    </div>,
+    host ?? document.body,
+  );
+}
+
+function FillEditorBody({ value, column, allColumns, aliases, fieldSuggestions, sample, joinInfo, varNames, disabled, onChange, onHeader, onClose }: {
+  value?: CellFill;
+  column: ColumnDraft;
+  allColumns: ColumnDraft[];
+  aliases: string[];
+  fieldSuggestions: Array<string | SuggestOption>;
+  sample?: SampleState;
+  joinInfo: JoinRefInfo[];
+  varNames: string[];
+  disabled?: boolean;
+  onChange: (fill: CellFill) => void;
+  onHeader: (header: string) => void;
   onClose: () => void;
 }) {
   const fill = value ?? {};
@@ -460,238 +509,287 @@ function FillEditor({ value, column, aliases, fieldSuggestions, sample, joinInfo
   const onEmpty = computed || !!fill.onEmpty;
   const set = (p: Partial<CellFill>) => onChange({ ...fill, ...p });
   const [test, setTest] = useState('');
-  const [manual, setManual] = useState<{ value: unknown } | { error: string } | null>(null);
-  const [preview, setPreview] = useState<PreviewRow[] | null>(null);
+  const [manual, setManual] = useState<PreviewOut | null>(null);
+  const [preview, setPreview] = useState<PreviewRow[] | { error: string } | null>(null);
   const code = fill.fn ?? '';
-  const taRef = useRef<HTMLTextAreaElement>(null);
+  const edRef = useRef<CellFnEditorHandle>(null);
   const aliasOk = useMemo(() => new Set(fnAliases(aliases)), [aliases]);
   const sampleRows = sample?.rows ?? null;
 
-  // Chip field: field của dữ liệu đang xuất + field của từng biến / tab đang nối.
-  const chips = useMemo(() => {
-    const vals = fieldSuggestions.map((o) => (typeof o === 'string' ? o : o.value)).filter((v) => v && v !== NO_COLUMN_PATH && v !== COMPUTED_PATH);
-    // Thêm field có thật trong dòng mẫu (kể cả field của bản ghi nối).
+  // Field của dòng (+ kiểu) và field của từng phép nối — cho gợi ý, chip, gạch chân field lạ.
+  const known = useMemo(() => {
+    const own = new Map<string, string | undefined>();
+    for (const o of fieldSuggestions) {
+      const v = typeof o === 'string' ? o : o.value;
+      if (v && v !== NO_COLUMN_PATH && v !== COMPUTED_PATH && !v.startsWith('~')) own.set(v, typeof o === 'string' ? undefined : o.hint);
+    }
+    const joined = new Map<string, Set<string>>(aliases.map((a) => [a, new Set<string>()]));
+    for (const o of fieldSuggestions) {
+      const v = typeof o === 'string' ? o : o.value;
+      const m = /^~([^.]+)\.(.+)$/.exec(v ?? '');
+      if (m && joined.has(m[1])) joined.get(m[1])!.add(m[2]);
+    }
     for (const r of sampleRows ?? []) {
       for (const [k, x] of Object.entries(r)) {
         if (k.startsWith('~')) {
           const first = Array.isArray(x) ? x[0] : x;
-          if (first && typeof first === 'object') for (const f of Object.keys(first)) vals.push(`${k}.${f}`);
-        } else vals.push(k);
+          if (first && typeof first === 'object' && joined.has(k.slice(1))) for (const f of Object.keys(first)) joined.get(k.slice(1))!.add(f);
+        } else if (!own.has(k)) own.set(k, undefined);
       }
     }
-    const uniq = [...new Set(vals)];
-    return {
-      own: uniq.filter((v) => !v.startsWith('~')).slice(0, 40),
-      joined: uniq.filter((v) => v.startsWith('~') && aliases.includes(v.slice(1).split('.')[0])).slice(0, 40),
-    };
+    return { own, joined };
   }, [fieldSuggestions, sampleRows, aliases]);
 
-  const refs = useMemo(() => (code.trim() ? fnRefs(code, aliases) : null), [code, aliases]);
+  // Cột của file (đúng tên sẽ ghi ra) — để hàm tham chiếu [Tên cột]. Chính cột này không tự tham chiếu được.
+  const reportItems = useMemo(() => allColumns.flatMap((c) => {
+    const r = toReportColumns([c])[0];
+    return r ? [{ id: c.key, col: r }] : [];
+  }), [allColumns]);
+  const selfHeader = reportItems.find((x) => x.id === column.key)?.col.header ?? column.header.trim();
+  const headers = useMemo(() => reportItems.map((x) => x.col.header), [reportItems]);
+  const otherCols = useMemo(() => reportItems.filter((x) => x.id !== column.key)
+    .map((x) => ({ name: x.col.header, hint: x.col.path === NO_COLUMN_PATH ? 'số thứ tự' : x.col.path === COMPUTED_PATH ? 'cột tính toán (kết quả hàm)' : x.col.fill?.fn?.trim() ? `${x.col.path} → hàm` : x.col.path })), [reportItems, column.key]);
+
+  const meta = useMemo<CellFnMeta>(() => ({
+    columns: otherCols,
+    fields: [...known.own].map(([path, hint]) => ({ path, hint })),
+    joins: joinInfo.filter((j) => aliasOk.has(j.alias)).map((j) => ({ alias: j.alias, label: j.label, fields: [...(known.joined.get(j.alias) ?? [])] })),
+    hasV: !computed,
+  }), [known, joinInfo, aliasOk, computed, otherCols]);
+
+  const refs = useMemo(() => (code.trim() ? fnRefs(code, aliases, headers) : null), [code, aliases, headers]);
   const hints = useMemo(() => (code.trim() ? fnRefHints(code, joinInfo, varNames) : []), [code, joinInfo, varNames]);
-  const usedText = refs
-    ? [...refs.fields, ...Object.entries(refs.joins).map(([a, f]) => (f === null ? `~${a}.* (mọi field)` : f.map((x) => `~${a}.${x}`).join(', ')))].join(', ')
-    : '';
+  /** Tham chiếu mà hàm dùng — thành cột trong bảng xem trước (tối đa 3). */
+  const usedRefs = useMemo(() => (refs
+    ? [...refs.columns.filter((h) => h !== selfHeader).map((h) => `[${h}]`), ...refs.fields, ...Object.entries(refs.joins).flatMap(([a, f]) => (f ?? []).map((x) => `~${a}.${x}`))].slice(0, 4)
+    : []), [refs, selfHeader]);
+  const insert = (text: string) => edRef.current?.insert(text);
 
-  /** Chèn vào chỗ con trỏ trong ô hàm. */
-  const insert = (text: string) => {
-    const ta = taRef.current;
-    const a = ta ? ta.selectionStart : code.length;
-    const b = ta ? ta.selectionEnd : code.length;
-    set({ fn: `${code.slice(0, a)}${text}${code.slice(b)}` });
-    requestAnimationFrame(() => { ta?.focus(); ta?.setSelectionRange(a + text.length, a + text.length); });
-  };
-
-  // Xem trước trên dòng thật.
+  // Xem trước trên dòng thật — một lượt trong worker, lỗi riêng từng dòng.
   useEffect(() => {
     if (!sampleRows?.length) { setPreview(null); return; }
     let alive = true;
     const t = setTimeout(async () => {
-      const out: PreviewRow[] = [];
-      for (let n = 0; n < sampleRows.length; n++) {
-        const row = sampleRows[n];
-        const input = columnInput(row, column);
-        const r = code.trim() && (onEmpty || !isBlank(input)) ? await previewCellFn(code, input, row, onEmpty, aliases) : { value: input };
-        out.push({ n, input, out: r });
-      }
-      if (alive) setPreview(out);
+      const inputs = sampleRows.map((row) => columnInput(row, column));
+      // Cột khác (tham chiếu [Tên cột]) chạy cùng lô, theo thứ tự phụ thuộc — giá trị của chúng hiện thành cột xem trước.
+      let colVals: Record<string, unknown[]> = {};
+      let res: PreviewOut[] | { error: string };
+      if (code.trim()) {
+        const plan = planColumnFns(reportItems, sampleRows, aliases, { only: column.key, perRow: true });
+        if ('error' in plan) res = { error: plan.error };
+        else {
+          const r = await runCellFns(plan.job, CELL_FN_PREVIEW_TIMEOUT_MS * 2);
+          if (!r.ok) res = { error: r.error };
+          else {
+            colVals = { ...(plan.job.colValues ?? {}) };
+            for (const o of r.out) { const it = reportItems.find((x) => x.id === o.id); if (it) colVals[it.col.header] = o.values; }
+            const mine = r.out.find((o) => o.id === column.key)?.values ?? [];
+            res = mine.map((v) => (fnErrorOf(v) !== null ? { error: fnErrorOf(v)! } : { value: v }));
+          }
+        }
+      } else res = inputs.map((v) => ({ value: v }));
+      const usedOf = (row: Record<string, unknown>, n: number) => usedRefs.map((p) => {
+        if (p.startsWith('[')) { const x = colVals[p.slice(1, -1)]?.[n]; return fnErrorOf(x) !== null ? `⚠ ${fnErrorOf(x)}` : showValue(x === undefined ? null : x); }
+        const x = p.startsWith('~') ? (() => { const [a, ...f] = p.slice(1).split('.'); const rec = (row[`~${a}`] as unknown[] | undefined)?.[0]; return rec ? collectByPath(rec, f.join('.')) : null; })() : collectByPath(row, p);
+        return showValue(x === undefined ? null : x);
+      });
+      if (!alive) return;
+      if ('error' in res) { setPreview({ error: res.error }); return; }
+      const out = res;
+      setPreview(sampleRows.map((row, n) => ({ n, input: inputs[n], used: usedOf(row, n), out: out[n] ?? { value: null } })));
     }, 300);
     return () => { alive = false; clearTimeout(t); };
-  }, [code, sampleRows, column, onEmpty, aliases]);
+  }, [code, sampleRows, column, aliases, usedRefs, reportItems]);
 
-  // Thử tay (khi chưa có dòng mẫu, hoặc muốn thử một giá trị cụ thể).
+  // Thử tay (cột thường).
   useEffect(() => {
     if (computed) return;
     let alive = true;
     const t = setTimeout(async () => {
       const v = parseTestValue(test);
       const row = column.path ? { [column.path.split('.')[0]]: v } : {};
-      const r = code.trim() ? await previewCellFn(code, v, row, onEmpty, aliases) : { value: v };
+      const r = !code.trim() ? { value: v }
+        : refs?.columns.length ? { error: 'hàm dùng [cột khác] — xem kết quả ở bảng xem trước' }
+          : await previewCellFn(code, v, row, onEmpty, aliases);
       if (alive) setManual(r);
     }, 250);
     return () => { alive = false; clearTimeout(t); };
-  }, [code, test, column.path, onEmpty, aliases, computed]);
+  }, [code, test, column.path, onEmpty, aliases, computed, refs]);
 
-  const finalText = (r: { value: unknown } | { error: string } | null) => {
+  const finalText = (r: PreviewOut | null) => {
     if (!r || 'error' in r) return null;
     if (isBlank(r.value) && !onEmpty) return '(trống)';
     return `${fill.prefix ?? ''}${r.value === null || r.value === undefined ? '' : typeof r.value === 'string' ? r.value : JSON.stringify(r.value)}${fill.suffix ?? ''}`;
   };
 
-  // Cột tính toán: mẫu dùng `row`; cột thường: đủ mẫu (kể cả mẫu nhiều field).
-  const samples = computed ? FN_SAMPLES.filter((x) => x.computed) : FN_SAMPLES.filter((x) => !x.computed || x.label !== "Nếu… thì…");
+  const samples = computed ? FN_SAMPLES.filter((x) => x.computed) : FN_SAMPLES.filter((x) => !x.computed || x.label !== 'Nếu… thì…');
+  const okCount = Array.isArray(preview) ? preview.filter((p) => !('error' in p.out)).length : 0;
+  const errCount = Array.isArray(preview) ? preview.length - okCount : 0;
 
   return (
-    <div className="export-map export-fill">
-      <div className="export-map-head">
-        <b>{computed ? 'Cột tính toán' : 'Bổ sung dữ liệu cho ô'}</b>
-        <span>{computed ? 'giá trị = hàm của nhiều field trong dòng / biến đang nối' : 'thêm chuỗi trái / phải, hoặc gọi hàm tự viết'}</span>
-        <HelpTip title={computed ? 'Cột tính toán — cách dùng' : 'Bổ sung dữ liệu cho ô — cách dùng'} width={580}>
+    <>
+      <div className="fnmodal-head">
+        <b>ƒ {computed ? 'Cột tính toán' : 'Hàm của cột'}</b>
+        <input className="input" style={{ flex: '0 1 260px' }} value={column.header} placeholder="Tên cột" disabled={disabled}
+          title="Tên cột trong file Excel" onChange={(e) => onHeader(e.target.value)} />
+        {!computed && <span className="xhint">giá trị gốc: <code>{column.path}</code> (biến <code>v</code>)</span>}
+        <span style={{ flex: 1 }} />
+        <RefSyntaxHelp joins={joinInfo} label="📖 Dùng dữ liệu tab / bảng khác?" />
+        <HelpTip title={computed ? 'Cột tính toán — cách dùng' : 'Hàm của cột — cách dùng'} width={580}>
           <p><b>Thứ tự xử lý một ô:</b> {computed ? <>dòng dữ liệu → <b>hàm</b></> : <>giá trị gốc → đổi giá trị (⋯) → <b>hàm</b></>} → định dạng cột → <b>thêm trái / phải</b>.</p>
           <p><b>Viết như Java</b> — gọi field bằng <b>tên trần</b>, có <code>if</code> / <code>return</code>, khai biến kiểu Java:</p>
           <pre className="qv-pre">{'if (recordingFileCdn != null) return recordingFileCdn;\nString domain = ~b.domainFusion;\nreturn "https://cdn.abc.xyz/" + domain + "/" + recordingFileName;'}</pre>
           <table className="qv-syntax"><tbody>
-            <tr><td><code>recordingFileName</code></td><td>field của dòng; field không có → <code>null</code>. Field lồng: <code>profile.phone</code>. Tên lạ (có dấu cách, gạch ngang): <code>get(row, &quot;call-id&quot;)</code></td></tr>
-            <tr><td><code>~b.domainFusion</code></td><td>field của bảng / biến / tab đang nối tên <code>b</code> (bản ghi khớp đầu tiên). Viết được cả trong chuỗi: <code>&quot;/~b.domainFusion/&quot;</code></td></tr>
-            {!computed && <tr><td><code>v</code></td><td>giá trị của chính ô này (field là list thì <code>v</code> là mảng)</td></tr>}
-            <tr><td><code>String s = …;</code> · <code>int n = …;</code></td><td>khai biến tạm như Java</td></tr>
-            <tr><td><code>a.equals(b)</code> · <code>s.isEmpty()</code> · <code>s.isBlank()</code> · <code>s.contains(&quot;x&quot;)</code> · <code>s.length()</code></td><td>như Java; còn có <code>substring</code>, <code>trim</code>, <code>toUpperCase</code>, <code>startsWith</code>, <code>indexOf</code>…</td></tr>
-            <tr><td><code>StringUtils.isBlank(x)</code> · <code>Objects.equals(a, b)</code> · <code>Integer.parseInt(s)</code> · <code>String.valueOf(x)</code></td><td>lớp tiện ích quen thuộc</td></tr>
-            <tr><td><code>first(a, b, …)</code></td><td>giá trị đầu tiên không rỗng</td></tr>
-            <tr><td><code>str(x)</code> · <code>num(x)</code></td><td>chuỗi an toàn (null → &quot;&quot;) · số hoặc null</td></tr>
-            <tr><td><code>date(x, &quot;dd/MM/yyyy&quot;, tz)</code> · <code>money(x)</code> · <code>pad(x, 6)</code></td><td>ngày theo pattern · số kiểu VN 1.234.567,5 · đệm số 0</td></tr>
+            <tr><td><code>recordingFileName</code></td><td>field của dòng; không có → <code>null</code>. Field lồng: <code>profile.phone</code>. Tên lạ: <code>get(row, &quot;call-id&quot;)</code></td></tr>
+            <tr><td><code>[Cột 1]</code></td><td>giá trị của <b>cột khác trong file</b> (đúng tên cột), cùng dòng — như công thức Excel. Cột đó có hàm thì lấy kết quả hàm; chưa định dạng, chưa thêm trái / phải. Tham chiếu vòng bị chặn.</td></tr>
+            <tr><td><code>~b.domainFusion</code></td><td>field của bảng / tab đang nối tên ngắn <code>b</code> (bản ghi khớp đầu tiên); viết được cả trong chuỗi</td></tr>
+            {!computed && <tr><td><code>v</code></td><td>giá trị của chính ô này</td></tr>}
+            <tr><td><code>String s = …;</code></td><td>khai biến tạm như Java</td></tr>
+            <tr><td><code>a.equals(b)</code> · <code>s.isBlank()</code> · <code>s.length()</code></td><td>như Java; gõ <code>.</code> sau một giá trị để xem danh sách</td></tr>
+            <tr><td><code>StringUtils.isBlank(x)</code> · <code>Objects.equals(a, b)</code></td><td>lớp tiện ích quen thuộc</td></tr>
+            <tr><td><code>first(a, b)</code> · <code>str(x)</code> · <code>date(x, &quot;dd/MM/yyyy&quot;)</code> · <code>money(x)</code></td><td>hàm tiện ích</td></tr>
           </tbody></table>
           <ul className="qv-notes">
-            <li>Khác Java: không cần khai kiểu trả về / tên hàm; so sánh chuỗi bằng <code>==</code> cũng được; ghép chuỗi với <code>null</code> ra chữ <code>&quot;null&quot;</code> như Java (dùng <code>str(x)</code> nếu muốn rỗng). Một dòng không có <code>return</code> thì cả dòng là giá trị.</li>
-            <li>Field nào hàm nhắc tới được <b>tự tải thêm</b> khi xuất, không cần khai cột riêng — xem dòng “Hàm dùng”.</li>
-            {!computed && <li>Ô <b>trống</b> mặc định giữ trống, hàm không chạy trên nó. Bật “áp cả cho ô trống” nếu muốn điền giá trị cho ô trống.</li>}
-            <li>Thêm chuỗi trái / phải biến ô thành <b>chữ</b> (cột số sẽ không cộng được trong Excel).</li>
-            <li>Hàm lỗi ở dòng nào thì việc xuất dừng lại và báo đúng dòng + giá trị (vd. gọi <code>.trim()</code> trên null). Quá 30 giây thì bị huỷ.</li>
+            <li><b>Gợi ý:</b> gõ <code>[</code> → các cột khác của file; gõ vài chữ → field của dòng; gõ <code>~</code> → các bảng / tab đang nối; gõ <code>~b.</code> → field của <code>b</code>; <code>Ctrl+Space</code> mở gợi ý bất kỳ lúc nào.</li>
+            <li>Field không có trong dữ liệu / phép nối chưa khai bị <b>gạch chân vàng</b> — rê chuột để xem lý do.</li>
+            <li>Ghép chuỗi với <code>null</code> ra chữ <code>&quot;null&quot;</code> như Java (dùng <code>str(x)</code> nếu muốn rỗng).</li>
+            <li>Hàm lỗi ở dòng nào thì việc xuất dừng lại và báo đúng dòng + giá trị. Quá 30 giây thì bị huỷ.</li>
           </ul>
         </HelpTip>
-        <span style={{ flex: 1 }} />
-        <button className="chip-btn" onClick={onClose} title="Thu lại">▲</button>
+        <button className="sm" onClick={onClose} title="Đóng cửa sổ (hàm đã được lưu vào cột)">✓ Xong</button>
       </div>
 
-      <div className="export-map-head">
-        <b>Hàm</b>
-        <span>viết như Java — bấm một mẫu để thay, bấm một field để chèn vào chỗ con trỏ</span>
-        <RefSyntaxHelp joins={joinInfo} label="📖 Dùng dữ liệu tab / bảng khác?" />
-      </div>
-      <div className="export-fill-samples">
-        {samples.map((x, k) => (
-          <button key={k} className="chip-btn" disabled={disabled} title={`${x.code}\n\n${x.hint}`}
-            onClick={() => set({ fn: x.code })}>{x.label}</button>
-        ))}
-        {code && <button className="chip-btn" disabled={disabled} onClick={() => set({ fn: '' })} title="Bỏ hàm">✕ bỏ hàm</button>}
-      </div>
-      {(chips.own.length > 0 || chips.joined.length > 0) && (
-        <div className="export-fill-fields">
-          {chips.own.length > 0 && <span className="xhint">Field dòng:</span>}
-          {chips.own.map((f) => (
-            <button key={f} className="export-fill-field" disabled={disabled} title={`Chèn ${fieldExpr(f, aliasOk)}`} onClick={() => insert(fieldExpr(f, aliasOk))}>{f}</button>
-          ))}
-          {joinInfo.map((jn) => {
-            const mine = chips.joined.filter((f) => f.startsWith(`~${jn.alias}.`));
-            if (!mine.length) return null;
-            return [
-              <span key={`h-${jn.alias}`} className="xhint" title={`Phép nối tên ngắn "${jn.alias}" — viết ~${jn.alias}.field`}><code>~{jn.alias}</code> = {jn.label}:</span>,
-              ...mine.map((f) => (
-                <button key={f} className="export-fill-field join" disabled={disabled} title={`Chèn ${fieldExpr(f, aliasOk)}`} onClick={() => insert(fieldExpr(f, aliasOk))}>{f.slice(2 + jn.alias.length)}</button>
-              )),
-            ];
-          })}
-        </div>
-      )}
-      <textarea
-        ref={taRef}
-        className="input mono export-fill-code"
-        value={code}
-        disabled={disabled}
-        spellCheck={false}
-        rows={Math.min(8, Math.max(2, code.split('\n').length + 1))}
-        placeholder={computed
-          ? 'vd.\nif (recordingFileCdn != null) return recordingFileCdn;\nreturn "https://cdn.abc.xyz/" + ~b.domainFusion + "/" + recordingFileName;'
-          : 'vd.  v.toUpperCase()\nhoặc nhiều dòng:  if (num(v) > 100) return "Cao"; return "Thấp";'}
-        onChange={(e) => set({ fn: e.target.value })}
-        onKeyDown={(e) => {
-          // Tab chèn 2 dấu cách thay vì nhảy ô — đang viết code.
-          if (e.key === 'Tab' && !e.shiftKey) {
-            e.preventDefault();
-            const ta = e.currentTarget;
-            const a = ta.selectionStart; const b = ta.selectionEnd;
-            set({ fn: `${code.slice(0, a)}  ${code.slice(b)}` });
-            requestAnimationFrame(() => ta.setSelectionRange(a + 2, a + 2));
-          }
-        }}
-      />
-      {refs && (
-        <div className="export-fill-used">
-          {usedText ? <>Hàm dùng: <code>{usedText}</code> — tự tải thêm khi xuất.</> : 'Hàm không dùng field nào.'}
-          {refs.dynamicRow && <span className="xwarn"> ⚠ Có chỗ đọc <code>row</code> kiểu không dò được (row[x]…) — field đó phải có cột riêng mới được tải.</span>}
-        </div>
-      )}
-      {hints.map((h) => <div key={h} className="export-refhint">⚠ {h}</div>)}
-      {!joinInfo.length && (
-        <div className="export-fill-used">
-          Cần dữ liệu của tab / bảng khác? Bấm <b>🔗</b> ở cột khoá (vd. <code>tenantId</code>) hoặc “+ Lấy cột từ biến / tab” bên dưới,
-          rồi trong hàm viết <code>~tên_ngắn.field</code> (vd. <code>~tenant.fullName</code>).
-        </div>
-      )}
-
-      <div className="export-fill-affix">
-        <label>Thêm bên trái
-          <input className="input mono" value={fill.prefix ?? ''} disabled={disabled} placeholder='vd. "+84 " hoặc "KH-"'
-            onChange={(e) => set({ prefix: e.target.value })} />
-        </label>
-        <span className="export-fill-cell">giá trị</span>
-        <label>Thêm bên phải
-          <input className="input mono" value={fill.suffix ?? ''} disabled={disabled} placeholder='vd. " đ" hoặc "%"'
-            onChange={(e) => set({ suffix: e.target.value })} />
-        </label>
-        {!computed && (
-          <label className="export-fill-check" title="Mặc định ô trống giữ trống: không thêm chuỗi, không gọi hàm">
-            <input type="checkbox" checked={!!fill.onEmpty} disabled={disabled} onChange={(e) => set({ onEmpty: e.target.checked })} />
-            áp cả cho ô trống
-          </label>
-        )}
-      </div>
-
-      <div className="export-fill-preview">
-        <div className="export-map-head">
-          <b>Xem trước</b>
-          <span>
-            {sample?.loading ? 'đang tải 5 dòng đầu của dữ liệu thật…'
-              : sample?.error ? `không tải được dòng mẫu: ${sample.error}`
-                : sampleRows ? (sampleRows.length ? `${sampleRows.length} dòng đầu của dữ liệu sẽ xuất` : 'query không ra dòng nào') : ''}
-          </span>
-        </div>
-        {preview && preview.length > 0 && (
-          <table className={`export-fill-table${sample?.loading ? ' stale' : ''}`} title={sample?.loading ? 'Kết quả cũ — đang tải lại dòng mẫu' : undefined}><tbody>
-            {preview.map((p) => (
-              <tr key={p.n}>
-                <td className="n">{p.n + 1}</td>
-                {!computed && <td className="in" title={showValue(p.input)}>{showValue(p.input)}</td>}
-                {!computed && <td className="arrow">→</td>}
-                {'error' in p.out
-                  ? <td className="out err">⚠ {p.out.error}</td>
-                  : <td className="out" title={finalText(p.out) ?? ''}>{finalText(p.out)}</td>}
-              </tr>
+      <div className="fnmodal-body">
+        <div className="fnmodal-left">
+          <div className="export-fill-samples">
+            <span className="xhint">Mẫu:</span>
+            {samples.map((x, k) => (
+              <button key={k} className="chip-btn" disabled={disabled} title={`${x.code}\n\n${x.hint}`}
+                onClick={() => set({ fn: x.code })}>{x.label}</button>
             ))}
-          </tbody></table>
-        )}
-        {!computed && (
-          <div className="export-fill-try">
-            <span className="xhint">Thử với giá trị</span>
-            <input className="input mono" value={test} disabled={disabled} placeholder='vd. 0912345678 · 1733720000 · "abc"'
-              title="Gõ số / true / [..] / {..} thì hiểu theo JSON, còn lại là chuỗi"
-              onChange={(e) => setTest(e.target.value)} />
-            <span className="export-map-arrow">→</span>
-            {manual && 'error' in manual
-              ? <span className="export-fill-out err">⚠ {manual.error}</span>
-              : <span className="export-fill-out" title={manual && 'value' in manual ? showValue(manual.value) : ''}>{finalText(manual) ?? '…'}</span>}
+            {code && <button className="chip-btn" disabled={disabled} onClick={() => set({ fn: '' })} title="Xoá hàm">✕ xoá hàm</button>}
           </div>
-        )}
+          <CellFnEditor
+            ref={edRef}
+            value={code}
+            onChange={(fn) => set({ fn })}
+            meta={meta}
+            disabled={disabled}
+            placeholder={computed
+              ? 'vd.  if (StringUtils.isNotBlank([Cột 1])) return [Cột 1];\n     return "https://" + [Cột 1] + "/" + [Cột 2];\nhoặc:\nif (recordingFileCdn != null) return recordingFileCdn;\nreturn "https://cdn.abc.xyz/" + ~b.domainFusion + "/" + recordingFileName;\n\nGõ [ để chọn cột khác · gõ vài chữ để gợi ý field · gõ ~ để chọn bảng / tab đang nối'
+              : 'vd.  v.toUpperCase()\nhoặc:  if (num(v) > 100) return "Cao"; return "Thấp";\n\nGõ [ để chọn cột khác · gõ vài chữ để gợi ý field · gõ ~ để chọn bảng / tab đang nối'}
+          />
+          {refs && (
+            <div className="export-fill-used">
+              {(refs.fields.length || refs.columns.length || Object.keys(refs.joins).length)
+                ? <>Hàm dùng: <code>{[...refs.columns.map((h) => `[${h}]`), ...refs.fields, ...Object.entries(refs.joins).map(([a, f]) => (f === null ? `~${a}.*` : f.map((x) => `~${a}.${x}`).join(', ')))].join(', ')}</code> — tự tải thêm khi xuất.</>
+                : 'Hàm không dùng field nào.'}
+              {refs.dynamicRow && <span className="xwarn"> ⚠ Có chỗ đọc <code>row</code> kiểu không dò được (row[x]…) — field đó phải có cột riêng mới được tải.</span>}
+            </div>
+          )}
+          {hints.map((h) => <div key={h} className="export-refhint">⚠ {h}</div>)}
+          <details className="fnmodal-fields" open={!code}>
+            <summary>Field dùng được — bấm để chèn vào chỗ con trỏ</summary>
+            {otherCols.length > 0 && (
+              <div className="export-fill-fields">
+                <span className="xhint" title="Giá trị của cột khác trên CÙNG dòng (trước định dạng / thêm trái phải), như công thức Excel">Cột khác của file:</span>
+                {otherCols.map((c) => (
+                  <button key={c.name} className="export-fill-field col" disabled={disabled} title={`Chèn [${c.name}] — ${c.hint}`} onClick={() => insert(`[${c.name}]`)}>[{c.name}]</button>
+                ))}
+              </div>
+            )}
+            <div className="export-fill-fields">
+              <span className="xhint">Dòng đang xuất:</span>
+              {[...known.own.keys()].slice(0, 60).map((f) => (
+                <button key={f} className="export-fill-field" disabled={disabled} title={`Chèn ${fieldExpr(f, aliasOk)}`} onClick={() => insert(fieldExpr(f, aliasOk))}>{f}</button>
+              ))}
+            </div>
+            {meta.joins.map((j) => (
+              <div key={j.alias} className="export-fill-fields">
+                <span className="xhint" title={`Phép nối tên ngắn "${j.alias}"`}><code>~{j.alias}</code> = {j.label}:</span>
+                {j.fields.length
+                  ? j.fields.slice(0, 60).map((f) => (
+                    <button key={f} className="export-fill-field join" disabled={disabled} title={`Chèn ~${j.alias}.${f}`} onClick={() => insert(fieldExpr(`~${j.alias}.${f}`, aliasOk))}>{f}</button>
+                  ))
+                  : <span className="xhint">(chưa có mẫu — khai xong khoá của phép nối)</span>}
+              </div>
+            ))}
+            {!meta.joins.length && (
+              <div className="export-fill-used">
+                Cần dữ liệu của tab / bảng khác? Đóng cửa sổ này, bấm <b>🔗</b> ở cột khoá (vd. <code>tenantId</code>) hoặc “+ Lấy cột từ biến / tab”,
+                rồi viết <code>~tên_ngắn.field</code> (vd. <code>~tenant.fullName</code>).
+              </div>
+            )}
+          </details>
+        </div>
+
+        <div className="fnmodal-right">
+          <div className="export-map-head">
+            <b>Xem trước</b>
+            <span>
+              {sample?.loading ? 'đang tải dòng mẫu…'
+                : sample?.error ? `không tải được dòng mẫu: ${sample.error}`
+                  : sampleRows ? (sampleRows.length ? `${sampleRows.length} dòng đầu của dữ liệu sẽ xuất` : 'query không ra dòng nào') : ''}
+              {Array.isArray(preview) && code.trim() && <> · <span className={errCount ? 'xwarn' : 'xok'}>{okCount} ok{errCount ? ` · ${errCount} lỗi` : ''}</span></>}
+            </span>
+          </div>
+          {preview && 'error' in preview && <div className="export-fill-out err">⚠ {preview.error}</div>}
+          {Array.isArray(preview) && preview.length > 0 && (
+            <div className="fnmodal-table">
+              <table className={`export-fill-table${sample?.loading ? ' stale' : ''}`}>
+                <thead><tr>
+                  <th className="n">#</th>
+                  {!computed && <th>{column.path} (v)</th>}
+                  {usedRefs.map((u) => <th key={u}>{u}</th>)}
+                  <th>→ kết quả</th>
+                </tr></thead>
+                <tbody>
+                  {preview.map((p) => (
+                    <tr key={p.n}>
+                      <td className="n">{p.n + 1}</td>
+                      {!computed && <td className="in" title={showValue(p.input)}>{showValue(p.input)}</td>}
+                      {p.used.map((u, k) => <td key={k} className="in" title={u}>{u}</td>)}
+                      {'error' in p.out
+                        ? <td className="out err">⚠ {p.out.error}</td>
+                        : <td className="out" title={finalText(p.out) ?? ''}>{finalText(p.out)}</td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="export-fill-affix">
+            <label>Thêm bên trái
+              <input className="input mono" value={fill.prefix ?? ''} disabled={disabled} placeholder='vd. "+84 " hoặc "KH-"'
+                onChange={(e) => set({ prefix: e.target.value })} />
+            </label>
+            <span className="export-fill-cell">giá trị</span>
+            <label>Thêm bên phải
+              <input className="input mono" value={fill.suffix ?? ''} disabled={disabled} placeholder='vd. " đ" hoặc "%"'
+                onChange={(e) => set({ suffix: e.target.value })} />
+            </label>
+          </div>
+          {!computed && (
+            <label className="export-fill-check" title="Mặc định ô trống giữ trống: không thêm chuỗi, không gọi hàm">
+              <input type="checkbox" checked={!!fill.onEmpty} disabled={disabled} onChange={(e) => set({ onEmpty: e.target.checked })} />
+              áp cả cho ô trống
+            </label>
+          )}
+          {!computed && (
+            <div className="export-fill-try">
+              <span className="xhint">Thử với giá trị</span>
+              <input className="input mono" value={test} disabled={disabled} placeholder='vd. 0912345678 · 1733720000 · "abc"'
+                title="Gõ số / true / [..] / {..} thì hiểu theo JSON, còn lại là chuỗi"
+                onChange={(e) => setTest(e.target.value)} />
+              <span className="export-map-arrow">→</span>
+              {manual && 'error' in manual
+                ? <span className="export-fill-out err">⚠ {manual.error}</span>
+                : <span className="export-fill-out" title={manual && 'value' in manual ? showValue(manual.value) : ''}>{finalText(manual) ?? '…'}</span>}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    </>
   );
 }

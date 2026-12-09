@@ -2,7 +2,7 @@
 
 // Chạy hàm tự viết của cột xuất Excel trong Web Worker, có hạn giờ (xem lib/cellFnCore cho hợp đồng của hàm).
 
-import { runCellFnJob, type CellFnJob, type CellFnReply } from './cellFnCore';
+import { fnErrorOf, runCellFnJob, type CellFnJob, type CellFnReply } from './cellFnCore';
 
 /** Hạn cho cả lô khi xuất (100.000 dòng × vài cột chạy chưa tới 1 giây — quá hạn gần như chắc là vòng lặp vô hạn). */
 export const CELL_FN_TIMEOUT_MS = 30_000;
@@ -27,6 +27,13 @@ export function runCellFns(job: CellFnJob, timeoutMs = CELL_FN_TIMEOUT_MS): Prom
     w.onerror = (e) => { clearTimeout(timer); w.terminate(); resolve({ ok: false, error: e.message || 'worker lỗi' }); };
     w.postMessage(job);
   });
+}
+
+/** Xem trước trên nhiều dòng một lượt (một worker): mỗi ô là giá trị hoặc lỗi của riêng dòng đó. */
+export async function previewCellFnRows(code: string, values: unknown[], rows: unknown[], onEmpty: boolean, aliases: string[] = []): Promise<Array<{ value: unknown } | { error: string }> | { error: string }> {
+  const r = await runCellFns({ cols: [{ id: 0, label: 'xem trước', code, onEmpty, values }], rows, aliases, perRow: true }, CELL_FN_PREVIEW_TIMEOUT_MS * 2);
+  if (!r.ok) return { error: r.error.replace(/^Cột "xem trước": /, '') };
+  return r.out[0].values.map((v) => (fnErrorOf(v) !== null ? { error: fnErrorOf(v)! } : { value: v }));
 }
 
 /** Xem trước một giá trị (lúc đang gõ hàm). */

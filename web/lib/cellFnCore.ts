@@ -134,7 +134,7 @@ const HELPER_NAMES = Object.keys(CELL_FN_HELPERS);
 const JS_WORDS = new Set([
   ...RESERVED, 'of', 'Math', 'JSON', 'Number', 'String', 'Date', 'Array', 'Object', 'Boolean', 'RegExp', 'parseInt',
   'parseFloat', 'isNaN', 'isFinite', 'console', 'Symbol', 'Map', 'Set', 'Intl', 'BigInt', 'Error', 'encodeURIComponent',
-  'decodeURIComponent', 'encodeURI', 'decodeURI', '__jv',
+  'decodeURIComponent', 'encodeURI', 'decodeURI', '__jv', '__col',
 ]);
 const JAVA_TYPES = 'String|int|long|double|float|short|byte|char|boolean|Object|Integer|Long|Double|Float|Boolean|var';
 
@@ -166,11 +166,20 @@ function segments(src: string): Seg[] {
 
 const PATH = '[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*';
 
-export interface Translated { js: string; bare: string[]; /** Tên trần → đường dẫn dài nhất gặp (profile → profile.phone), để hiển thị. */ chains: Record<string, string>; joinRefs: Array<{ alias: string; path: string }>; hasReturn: boolean }
+/** `[` đứng sau tên / `)` / `]` (trừ từ khoá như return) = lấy phần tử mảng chứ không phải [Tên cột]. */
+export function isIndexAccess(before: string): boolean {
+  const b = before.replace(/\s+$/, '');
+  if (!/[\w$)\]]$/.test(b)) return false;
+  return !/(?:^|[^\w$.])(?:return|else|case|throw|typeof|new|do|in|of|yield|await)$/.test(b);
+}
+
+export interface Translated { js: string; /** Tên cột khác được tham chiếu bằng [Tên cột]. */ colRefs: string[]; bare: string[]; /** Tên trần → đường dẫn dài nhất gặp (profile → profile.phone), để hiển thị. */ chains: Record<string, string>; joinRefs: Array<{ alias: string; path: string }>; hasReturn: boolean }
 
 /** Dịch mã kiểu Java sang JS chạy được + danh sách field trần / field phép nối mà mã dùng. */
-export function translateFn(src: string, aliases: string[]): Translated {
+export function translateFn(src: string, aliases: string[], headers: string[] = []): Translated {
   const aliasSet = new Set(aliases);
+  const headerSet = new Set(headers.map((h) => h.trim()).filter(Boolean));
+  const colRefs = new Set<string>();
   const joinRefs: Array<{ alias: string; path: string }> = [];
   const segs = segments(src);
   let hasReturn = false;
@@ -194,6 +203,17 @@ export function translateFn(src: string, aliases: string[]): Translated {
       return `${sg.quote}${t}${sg.quote}`;
     }
     let t = sg.text;
+    // [Tên cột] → giá trị của cột khác cùng dòng (như công thức Excel). Chỉ khi tên khớp đúng một cột, và `[` không
+    // đứng ngay sau tên / `)` / `]` (đó là lấy phần tử mảng: x[0], all.q1[1]).
+    if (headerSet.size) {
+      t = t.replace(/\[([^[\]\n]+)\]/g, (m: string, name: string, at: number, whole: string) => {
+        const h = name.trim();
+        if (!headerSet.has(h)) return m;
+        if (isIndexAccess(whole.slice(0, at))) return m; // x[0], f()[1] — lấy phần tử, không phải tên cột
+        colRefs.add(h);
+        return `__col(${JSON.stringify(h)})`;
+      });
+    }
     t = t.replace(new RegExp(`\\b(?:final\\s+)?(?:${JAVA_TYPES})(?:\\s*\\[\\s*\\])?\\s+(${IDENT})\\s*(?=[=;:,)])`, 'g'), (_m, name: string) => { locals.add(name); return `let ${name} `; });
     t = t.replace(new RegExp(`\\((?:${JAVA_TYPES})\\)\\s*(?=[\\w$("'~])`, 'g'), '');
     t = t.replace(/\.\s*(?:length|size)\s*\(\s*\)/g, '.length');
@@ -215,7 +235,9 @@ export function translateFn(src: string, aliases: string[]): Translated {
   const bare = new Set<string>();
   const chains: Record<string, string> = {};
   const skip = new Set([...JS_WORDS, ...HELPER_NAMES, ...fnAliases(aliases), ...locals]);
-  for (const t of codeParts) {
+  for (const t0 of codeParts) {
+    // Bỏ chuỗi do bộ dịch chèn vào (__col("Thread Id"), __jv("b", "x")) — chữ trong đó không phải field.
+    const t = t0.replace(/"(?:\\.|[^"\\\n])*"/g, '""');
     for (const m of t.matchAll(new RegExp(`(?<![\\w$.~"])(${IDENT})(?![\\w$])(?!\\s*\\()((?:\\.${IDENT}(?![\\w$])(?!\\s*\\())*)`, 'g'))) {
       if (skip.has(m[1]) || /^\d/.test(m[1])) continue;
       bare.add(m[1]);
@@ -223,7 +245,7 @@ export function translateFn(src: string, aliases: string[]): Translated {
       if (!chains[m[1]] || full.length > chains[m[1]].length) chains[m[1]] = full;
     }
   }
-  return { js: parts.join(''), bare: [...bare], chains, joinRefs, hasReturn };
+  return { js: parts.join(''), colRefs: [...colRefs], bare: [...bare], chains, joinRefs, hasReturn };
 }
 const HELPER_FNS = Object.values(CELL_FN_HELPERS);
 
@@ -234,11 +256,11 @@ export type CellFn = (v: unknown, row: unknown, i: number) => unknown;
  * Chạy với "use strict" và không có `this` — không phải hộp cát bảo mật (đây là mã của chính người dùng trên máy
  * họ), chỉ để lỗi lộ ra sớm thay vì âm thầm.
  */
-export function compileCellFn(code: string, aliases: string[] = []): CellFn {
+export function compileCellFn(code: string, aliases: string[] = [], headers: string[] = [], cols: Record<string, unknown[]> = {}): CellFn {
   const src = code.trim();
   if (!src) throw new Error('hàm đang trống');
   installJavaShims();
-  const t = translateFn(src, aliases);
+  const t = translateFn(src, aliases, headers);
   const body = t.hasReturn ? t.js : `return (\n${t.js}\n);`;
   const names = fnAliases(aliases);
   const bare = new Set(t.bare);
@@ -246,7 +268,7 @@ export function compileCellFn(code: string, aliases: string[] = []): CellFn {
   try {
     // Không "use strict": cần `with` để tên trần (recordingFileCdn) đọc thẳng field của dòng.
     // eslint-disable-next-line no-new-func
-    f = new Function('v', 'row', 'i', 'all', '__jv', '__S', ...names, ...HELPER_NAMES, `with (__S) {\n${body}\n}`) as (...a: unknown[]) => unknown;
+    f = new Function('v', 'row', 'i', 'all', '__jv', '__col', '__S', ...names, ...HELPER_NAMES, `with (__S) {\n${body}\n}`) as (...a: unknown[]) => unknown;
   } catch (e) {
     throw new Error(`lỗi cú pháp: ${(e as Error).message}`);
   }
@@ -270,7 +292,12 @@ export function compileCellFn(code: string, aliases: string[] = []): CellFn {
         return x === undefined ? null : x;
       },
     });
-    return f(v, row, i, all, jv, scope, ...firsts, ...HELPER_FNS);
+    // Giá trị cột khác của CÙNG dòng (đã tính trước — xem thứ tự ở lib/colFns). Ô lỗi (xem trước) coi như null.
+    const col = (name: string) => {
+      const x = cols[name]?.[i];
+      return x === undefined || fnErrorOf(x) !== null ? null : x;
+    };
+    return f(v, row, i, all, jv, col, scope, ...firsts, ...HELPER_FNS);
   };
 }
 
@@ -285,14 +312,16 @@ export interface FnRefs {
   dynamicRow: boolean;
   /** `~x.field` trong code mà `x` không phải phép nối đang khai. */
   unknownAliases: string[];
+  /** Cột khác được tham chiếu bằng [Tên cột]. */
+  columns: string[];
 }
 
 const IDENT = '[A-Za-z_$][\\w$]*';
 
 /** Dò field mà một hàm nhắc tới — để tải thêm về khi xuất và hiện "Hàm dùng: …" cho người dùng kiểm. */
-export function fnRefs(src: string, aliases: string[]): FnRefs {
+export function fnRefs(src: string, aliases: string[], headers: string[] = []): FnRefs {
   let tr: Translated;
-  try { tr = translateFn(src, aliases); } catch { tr = { js: src, bare: [], chains: {}, joinRefs: [], hasReturn: false }; }
+  try { tr = translateFn(src, aliases, headers); } catch { tr = { js: src, colRefs: [], bare: [], chains: {}, joinRefs: [], hasReturn: false }; }
   const code = tr.js;
   // Bản bỏ hết chuỗi — để tên alias nằm trong chuỗi (vd. __jv("b", …)) không bị tính là "dùng cả bản ghi".
   const noStr = segments(code).map((sg) => (sg.code ? sg.text : '""')).join('');
@@ -331,7 +360,7 @@ export function fnRefs(src: string, aliases: string[]): FnRefs {
     if (!sg.code) continue;
     for (const m of sg.text.matchAll(new RegExp(`~(${IDENT})\\.`, 'g'))) if (!aliases.includes(m[1])) unknown.add(m[1]);
   }
-  return { fields: [...fields], joins: out, dynamicRow: rowUses > known, unknownAliases: [...unknown] };
+  return { fields: [...fields], joins: out, dynamicRow: rowUses > known, unknownAliases: [...unknown], columns: tr.colRefs };
 }
 
 /** Gộp field cần của nhiều hàm. */
@@ -350,7 +379,9 @@ export function mergeFnRefs(list: Array<FnRefs | null>): FnRefs {
       else joins[a] = [...new Set([...(joins[a] ?? []), ...f])];
     }
   }
-  return { fields: [...fields], joins, dynamicRow, unknownAliases: [...unknown] };
+  const columns = new Set<string>();
+  for (const r of list) r?.columns.forEach((c) => columns.add(c));
+  return { fields: [...fields], joins, dynamicRow, unknownAliases: [...unknown], columns: [...columns] };
 }
 
 /** Giá trị trả về phải ghi được ra ô: undefined → null, hàm / symbol → lỗi. */
@@ -379,7 +410,16 @@ export interface CellFnJob {
   aliases?: string[];
   /** Nguyên dòng — chỉ gửi khi có hàm dùng tới `row` (đỡ chép dữ liệu sang worker). */
   rows: unknown[] | null;
+  /** Xem trước: lỗi ở một dòng không dừng cả lô — ô đó thành `{ __fnError: "…" }`. */
+  perRow?: boolean;
+  /** Tên mọi cột của file — để nhận ra [Tên cột] trong hàm. */
+  headers?: string[];
+  /** Giá trị (theo dòng) của các cột KHÔNG có hàm mà hàm khác tham chiếu, theo tên cột. */
+  colValues?: Record<string, unknown[]>;
 }
+
+export const fnErrorOf = (x: unknown): string | null =>
+  x && typeof x === 'object' && '__fnError' in (x as object) ? String((x as { __fnError: unknown }).__fnError) : null;
 
 export type CellFnReply =
   | { ok: true; out: Array<{ id: number; values: unknown[] }> }
@@ -388,9 +428,11 @@ export type CellFnReply =
 /** Chạy cả lô — dùng trong worker (và làm đường dự phòng khi trình duyệt không tạo được worker). */
 export function runCellFnJob(job: CellFnJob): CellFnReply {
   const out: Array<{ id: number; values: unknown[] }> = [];
+  // Cột đã có giá trị: cột thường được tham chiếu + cột có hàm chạy trước (job.cols đã xếp theo phụ thuộc).
+  const store: Record<string, unknown[]> = { ...(job.colValues ?? {}) };
   for (const c of job.cols) {
     let fn: CellFn;
-    try { fn = compileCellFn(c.code, job.aliases ?? []); }
+    try { fn = compileCellFn(c.code, job.aliases ?? [], job.headers ?? [], store); }
     catch (e) { return { ok: false, error: `Cột "${c.label}": ${(e as Error).message}` }; }
     const values = new Array<unknown>(c.values.length);
     for (let i = 0; i < c.values.length; i++) {
@@ -398,10 +440,12 @@ export function runCellFnJob(job: CellFnJob): CellFnReply {
       if (!c.onEmpty && isEmptyCell(v)) { values[i] = v; continue; }
       try { values[i] = normalizeFnResult(fn(v, job.rows ? job.rows[i] : undefined, i)); }
       catch (e) {
+        if (job.perRow) { values[i] = { __fnError: (e as Error).message }; continue; }
         return { ok: false, error: `Cột "${c.label}": hàm lỗi ở dòng ${i + 1} (giá trị ${shortValue(v)}): ${(e as Error).message}` };
       }
     }
     out.push({ id: c.id, values });
+    if (!(c.label in store)) store[c.label] = values;
   }
   return { ok: true, out };
 }
