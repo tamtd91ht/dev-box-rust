@@ -10,10 +10,12 @@
 // xuống kho, hộp thoại vẫn mở). Xoá hỏi lại ngay trên dòng (không dùng window.confirm) và báo nếu biến khác
 // đang dùng nó. "▶ Thử" chạy trên bản nháp nên thử được trước khi lưu.
 // "⤵ Lưu & chèn vào body" lưu rồi đưa biến vào ô body của tab đang xem — người dùng không phải nhớ cú pháp.
-// Khung "Cách dùng" tự mở khi chưa có biến nào (hoặc chưa từng gập lại), nhớ trạng thái gập theo máy.
+// Hướng dẫn "Cách dùng" là tooltip (nút 📖 cạnh tiêu đề): rê chuột để xem nhanh, bấm để ghim — không chiếm chỗ
+// mặc định nữa (người dùng yêu cầu).
 
 import { useMemo, useRef, useState } from 'react';
-import { readLocal, writeLocal } from '@/lib/localKeys';
+import HelpTip from '../HelpTip';
+import { tabQueryVars } from '@/lib/tabVars';
 import {
   newQueryVar, queryVarProblem, resolveVars, aggPathOptions, varUsers, DEFAULT_MAX, HARD_MAX,
   type QueryVar, type QueryVarKind, type Prim,
@@ -40,8 +42,6 @@ const QUERY_PLACEHOLDER: Record<QueryVarKind, string> = {
 const PREVIEW_MAX = 20;
 
 type TestState = { busy: true } | { values: Prim[]; note: string } | { error: string };
-
-const GUIDE_KEY = 'es.queryvars.guide';
 
 /** Bảng đầu tiên sau FROM / JOIN trong câu SQL mà có thật trong database (thiếu schema → ưu tiên public). */
 function fromTable(sql: string, tables: PgTableInfo[]): PgTableInfo | null {
@@ -128,11 +128,11 @@ function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pg
   );
 }
 
-/** Hướng dẫn ngắn: 3 bước + một ví dụ trước/sau + bảng cách viết. */
-function VarGuide({ open, onToggle }: { open: boolean; onToggle: (open: boolean) => void }) {
+/** Hướng dẫn ngắn: 3 bước + một ví dụ trước/sau + bảng cách viết — hiện dạng tooltip (rê chuột / bấm để ghim). */
+function VarGuide() {
   return (
-    <details className="qv-guide" open={open} onToggle={(e) => onToggle((e.target as HTMLDetailsElement).open)}>
-      <summary>📖 Cách dùng biến truy vấn</summary>
+    <HelpTip label="📖 Cách dùng" title="Cách dùng biến truy vấn" width={760} className="qv-guide-btn">
+      <div className="qv-guide">
       <p>
         Dùng khi cần lọc index / collection / bảng đang xem theo một danh sách lấy từ <b>nơi khác</b> — vd. chỉ lấy
         log của các tenant đang active, mà danh sách tenant active nằm ở Mongo. Biến dùng chung cho cả ba tab
@@ -242,7 +242,12 @@ function VarGuide({ open, onToggle }: { open: boolean; onToggle: (open: boolean)
         Mặc định tối đa {DEFAULT_MAX.toLocaleString('en-US')} giá trị / field (nâng được tới {HARD_MAX.toLocaleString('en-US')}).
         Vượt quá thì báo lỗi chứ không tự cắt bớt.
       </p>
-    </details>
+      <p className="xhint" style={{ margin: 0 }}>
+        <b>Tab đang mở cũng là biến</b>: <code>{'{{@orders.customerId}}'}</code> lấy kết quả của tab query tên
+        &quot;orders&quot; (Mongo · PG · ES) — không cần khai ở đây. Bấm nút <b>@ Tab</b> trên thanh tab để xem danh sách và chèn.
+      </p>
+      </div>
+    </HelpTip>
   );
 }
 
@@ -293,7 +298,7 @@ function VarRow({ v, all, patch, onInsert, insertBlocked, insertInto }: {
     setTest({ busy: true });
     try {
       // Placeholder trần → mảng JSON các giá trị.
-      const r = await resolveVars(`{{${v.name}}}`, all);
+      const r = await resolveVars(`{{${v.name}}}`, [...all, ...tabQueryVars()]);
       const values = JSON.parse(r.text) as Prim[];
       const s = r.stats.find((x) => x.name === v.name);
       setTest({ values, note: s ? `quét ${s.scanned.toLocaleString('en-US')} dòng · ${s.tookMs}ms` : '' });
@@ -354,7 +359,7 @@ function VarRow({ v, all, patch, onInsert, insertBlocked, insertInto }: {
           mongoFields={mongoFields}
           pgTables={pgTables}
           pgCols={pgCols}
-          otherVars={all.filter((x) => x.id !== v.id && x.name)}
+          otherVars={[...all.filter((x) => x.id !== v.id && x.name), ...tabQueryVars()]}
         />
       </div>
       <div className="xrow">
@@ -461,11 +466,6 @@ export default function QueryVarsModal({ vars, onSave, onInsert, insertBlocked, 
   const [draft, setDraft] = useState<QueryVar | null>(() => (vars.length ? null : newQueryVar([])));
   const [notice, setNotice] = useState<string | null>(null);
   const [askDiscard, setAskDiscard] = useState<(() => void) | null>(null);
-  const [guideOpen, setGuideOpen] = useState(() => vars.length === 0 || readLocal(GUIDE_KEY) !== 'closed');
-  const toggleGuide = (open: boolean) => {
-    setGuideOpen(open);
-    writeLocal(GUIDE_KEY, open ? 'open' : 'closed');
-  };
 
   const original = draft ? vars.find((x) => x.id === draft.id) ?? null : null;
   const isNew = !!draft && !original;
@@ -514,10 +514,11 @@ export default function QueryVarsModal({ vars, onSave, onInsert, insertBlocked, 
     <div className="modal-backdrop" onClick={() => guard(onClose)}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ width: 'min(860px, 96vw)', maxHeight: '90vh', overflow: 'auto' }}>
         <div className="status-line" style={{ marginBottom: 10 }}>
-          <h3 style={{ margin: 0, flex: 1 }}>𝑥 Biến truy vấn</h3>
+          <h3 style={{ margin: 0 }}>𝑥 Biến truy vấn</h3>
+          <VarGuide />
+          <span style={{ flex: 1 }} />
           <button className="ghost sm" onClick={() => guard(onClose)}>✕</button>
         </div>
-        <VarGuide open={guideOpen} onToggle={toggleGuide} />
 
         <div className="status-line" style={{ marginBottom: 6, gap: 8 }}>
           <b style={{ fontSize: 13 }}>Biến đã lưu ({vars.length})</b>

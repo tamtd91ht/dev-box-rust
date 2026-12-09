@@ -62,7 +62,7 @@ const metaByModel = new WeakMap<MonacoEditorNs.ITextModel, { fields: EsField[]; 
 export interface QueryVarName { name: string; detail: string }
 
 /** Đang gõ dở placeholder `{{…` ngay trước con trỏ. */
-const VAR_PREFIX_RE = /\{\{\s*([\w.]*)$/;
+const VAR_PREFIX_RE = /\{\{\s*(@?[\w.]*)$/;
 
 const wired = new WeakSet<object>();
 let seq = 0;
@@ -85,7 +85,7 @@ function ensureEsSetup(monaco: Monaco) {
     // và dấu cách thì vừa bấm `{` đã bật bảng gợi ý — dễ chèn nhầm cả clause.
     // `{` chỉ để bắt `{{` (biến truy vấn) — một `{` đơn không gợi ý gì, xem nhánh dưới.
     // `|` chỉ để bắt hàm xử lý trong placeholder (`{{q1.x | oid}}`) — ngoài placeholder không gợi ý gì.
-    triggerCharacters: ['"', '.', '{', '|'],
+    triggerCharacters: ['"', '.', '{', '|', '@'],
     provideCompletionItems(model: MonacoEditorNs.ITextModel, position: MonacoPosition, ctxInfo: { triggerCharacter?: string }) {
       const meta = metaByModel.get(model);
       if (!meta) return { suggestions: [] }; // model .json khác (tab Code) — không đụng vào
@@ -131,13 +131,13 @@ function ensureEsSetup(monaco: Monaco) {
           suggestions: meta.vars.map((v) => ({
             label: v.name,
             kind: K.Variable,
-            detail: `biến · ${v.detail}`,
+            detail: v.name.startsWith('@') ? v.detail : `biến · ${v.detail}`,
             insertText: after === '}}' ? v.name : `${v.name}}}`,
             range,
           })),
         };
       }
-      if (ctxInfo.triggerCharacter === '{') return { suggestions: [] };
+      if (ctxInfo.triggerCharacter === '{' || ctxInfo.triggerCharacter === '@') return { suggestions: [] };
 
       const text = model.getValue();
       const ctx = esQueryContext(text, model.getOffsetAt(position));

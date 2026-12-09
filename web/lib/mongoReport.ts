@@ -63,6 +63,43 @@ export interface ReportColumn {
   tz?: string;
   /** Wrap text: nội dung dài xuống dòng trong ô thay vì tràn sang ô bên. Mặc định tắt. */
   wrap?: boolean;
+  /** Bổ sung dữ liệu cho ô: hàm tự viết + thêm chuỗi trái / phải — xem CellFill. */
+  fill?: CellFill;
+}
+
+/**
+ * Bổ sung dữ liệu cho ô. Thứ tự xử lý một ô:
+ *   giá trị gốc → bảng đổi giá trị → HÀM (`fn`, lib/cellFnCore) → định dạng cột → thêm `prefix` / `suffix`.
+ * Thêm chuỗi trái/phải thì ô thành TEXT (số "84" + "912…" không còn là số để cộng trừ).
+ */
+export interface CellFill {
+  /** Thêm vào bên trái, vd. "+84 ", "KH-". */
+  prefix?: string;
+  /** Thêm vào bên phải, vd. " đ", "%". */
+  suffix?: string;
+  /** Hàm JavaScript: biểu thức (`v.toUpperCase()`) hoặc thân hàm có `return`. Biến: v, row, i. */
+  fn?: string;
+  /** Áp cả cho ô TRỐNG (mặc định không: ô trống vẫn trống, hàm không phải lo null). */
+  onEmpty?: boolean;
+}
+
+/** Cột có khai bổ sung gì không. */
+export function hasFill(f?: CellFill): boolean {
+  return !!f && (!!f.prefix || !!f.suffix || !!f.fn?.trim());
+}
+
+/** Giá trị vào của một ô TRƯỚC hàm / định dạng: field (đi xuyên list) → bảng đổi giá trị. */
+export function columnInput(doc: unknown, c: ReportColumn): unknown {
+  return applyValueMap(collectByPath(doc, c.path), c.map);
+}
+
+/** Thêm chuỗi trái / phải vào ô đã định kiểu. Ô trống giữ trống, trừ khi `onEmpty`. */
+export function applyAffix(typed: TypedCell, fill?: CellFill): TypedCell {
+  if (!fill || (!fill.prefix && !fill.suffix)) return typed;
+  const empty = typed.value === null || typed.value === '';
+  if (empty && !fill.onEmpty) return typed;
+  const text = typed.value instanceof Date ? fmtDateText(typed.value, typed.numFmt) : String(typed.value ?? '');
+  return { value: `${fill.prefix ?? ''}${text}${fill.suffix ?? ''}`, align: typed.align };
 }
 
 /** Một luật đổi giá trị: gặp `when` thì ghi ra `to`. */
@@ -509,6 +546,8 @@ export async function buildReportXlsx(
   meta: ReportMeta,
   columns: ReportColumn[],
   docs: Record<string, unknown>[],
+  /** Giá trị ĐÃ QUA HÀM của các cột có `fill.fn` (theo chỉ số cột) — chạy trước trong worker (lib/cellFn). */
+  fnValues?: Map<number, unknown[]>,
 ): Promise<Blob> {
   const ExcelJS = (await import('exceljs')).default ?? (await import('exceljs'));
   const wb = new ExcelJS.Workbook();
@@ -567,7 +606,7 @@ export async function buildReportXlsx(
         ? { value: r + 1, align: 'center' } // sequential row number, not a doc value
         // Đổi giá trị TRƯỚC khi định kiểu ô: luật đổi ra chữ thì ô là text,
         // đổi ra số/ngày thì vẫn thành ô số/ngày thật như mọi giá trị khác.
-        : typeCell(applyValueMap(collectByPath(doc, c.path), c.map), c.format, c.sep, { unit: c.timeUnit, pattern: c.pattern, tz: c.tz });
+        : applyAffix(typeCell(fnValues?.has(i) ? fnValues.get(i)![r] : columnInput(doc, c), c.format, c.sep, { unit: c.timeUnit, pattern: c.pattern, tz: c.tz }), c.fill);
       cell.value = typed.value;
       if (typed.numFmt) cell.numFmt = typed.numFmt;
       cell.font = { name: 'Calibri', size: 10.5 };

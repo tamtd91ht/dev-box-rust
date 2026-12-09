@@ -11661,7 +11661,7 @@ html.tf-page nextjs-portal { display: none !important; }
 }
 
 /* ── Biến truy vấn (tab ES → Dữ liệu, components/es/QueryVarsModal) ── */
-.qv-guide { border: 1px solid var(--glass-brd); border-radius: 10px; background: var(--glass-bg); padding: 8px 12px; margin-bottom: 12px; font-size: 12.5px; }
+.qv-guide { font-size: 12.5px; }
 .qv-guide > summary { cursor: pointer; font-weight: 600; }
 .qv-guide p { margin: 8px 0; }
 .qv-guide code { font-family: var(--mono); font-size: 11.5px; }
@@ -13067,3 +13067,60 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .spb-table td.spb-aicol { min-width: 160px; max-width: 280px; }
 .spb-aitag { display: inline-block; margin-bottom: 3px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .spb-table tr.ai-hit td.spb-rowno { box-shadow: inset 3px 0 0 var(--accent); }
+
+/* ── Khung nổi + nút hướng dẫn dạng tooltip (components/HelpTip.tsx) ───────── */
+.apop {
+  position: fixed; z-index: 1000; overflow: auto;
+  background: var(--panel, #12172a); color: var(--text);
+  border: 1px solid var(--glass-brd-hover, var(--glass-brd)); border-radius: 10px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .45); padding: 10px 12px; font-size: 12.5px; line-height: 1.5;
+}
+.apop code { font-family: var(--mono); font-size: 11.5px; }
+.htip-btn {
+  flex: 0 0 auto; width: 20px; height: 20px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--glass-brd); background: var(--glass-bg); color: var(--muted);
+  font-size: 11.5px; font-weight: 700; line-height: 1; cursor: help;
+}
+.htip-btn.has-label { width: auto; height: auto; border-radius: 999px; padding: 3px 10px; font-weight: 600; font-size: 12px; }
+.htip-btn:hover, .htip-btn.on { color: var(--text); border-color: var(--accent); }
+.htip-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.htip-head b { flex: 1; font-size: 13px; }
+.htip-pinhint { font-size: 11px; color: var(--faint); }
+.htip-body p { margin: 6px 0; }
+.qv-notes { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+
+/* ── Nút "@ Tab": tab query làm biến (components/TabVarsButton.tsx) ─────────── */
+.tvb-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.tvb-empty { color: var(--muted); padding: 8px 2px; }
+.tvb-list { display: flex; flex-direction: column; gap: 4px; }
+.tvb-item { border: 1px solid var(--glass-brd); border-radius: 8px; background: var(--glass-bg); }
+.tvb-item.on { border-color: var(--accent); }
+.tvb-item.bad { opacity: .55; }
+.tvb-row {
+  display: grid; grid-template-columns: 20px auto 1fr; grid-template-rows: auto auto; column-gap: 8px; row-gap: 1px;
+  width: 100%; text-align: left; padding: 6px 8px; background: none; border: 0; color: inherit; cursor: pointer; border-radius: 8px;
+}
+.tvb-row:hover:not(:disabled) { background: var(--glass); }
+.tvb-row:disabled { cursor: not-allowed; }
+.tvb-icon { grid-row: 1 / 3; align-self: center; }
+.tvb-name { font-weight: 700; color: var(--accent); }
+.tvb-src { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tvb-q { grid-column: 2 / 4; font-family: var(--mono); font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tvb-pick { display: flex; align-items: center; gap: 6px; padding: 0 8px 8px 36px; flex-wrap: wrap; }
+.tvb-pick input { flex: 1 1 160px; min-width: 0; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--glass-brd); background: var(--glass); color: var(--text); font-family: var(--mono); font-size: 12px; }
+.tvb-preview { flex-basis: 100%; color: var(--muted); }
+
+/* ── Bổ sung dữ liệu cho ô khi xuất (ColumnMapper › FillEditor) ──────────────── */
+.export-fillbtn { flex: 0 0 auto; min-width: 34px; font-family: var(--mono); }
+.export-fillbtn.on { border-color: var(--accent); color: var(--accent); }
+.export-fill-affix { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.export-fill-affix label { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--muted); flex: 1 1 150px; min-width: 0; }
+.export-fill-cell { align-self: center; padding: 4px 10px; border-radius: 6px; border: 1px dashed var(--glass-brd); color: var(--faint); font-size: 11.5px; margin-top: 14px; }
+.export-fill-check { flex: 0 0 auto !important; flex-direction: row !important; align-items: center; gap: 6px !important; padding-bottom: 6px; cursor: pointer; }
+.export-fill-samples { display: flex; flex-wrap: wrap; gap: 4px; }
+.export-fill-samples .chip-btn { font-size: 11.5px; padding: 2px 8px; }
+.export-fill-code { width: 100%; resize: vertical; font-size: 12px; line-height: 1.5; tab-size: 2; }
+.export-fill-try { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.export-fill-try .input { flex: 1 1 180px; min-width: 0; }
+.export-fill-out { flex: 1 1 200px; min-width: 0; padding: 4px 8px; border-radius: 6px; background: var(--glass); font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.export-fill-out.err { color: var(--err); background: var(--err-bg, rgba(255, 80, 80, .1)); white-space: normal; }

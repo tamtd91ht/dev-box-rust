@@ -5,9 +5,11 @@
 // Từng loại chỉ cung cấp: đếm (countRows) và cách tải hết các dòng (fetchRows) — phân trang tuỳ backend.
 
 import { useCallback, useMemo, useState } from 'react';
-import { buildReportXlsx, explodeRows, reportFilename, MAX_EXPORT_ROWS, NO_COLUMN_PATH } from '@/lib/mongoReport';
+import { buildReportXlsx, explodeRows, reportFilename, columnInput, MAX_EXPORT_ROWS, NO_COLUMN_PATH } from '@/lib/mongoReport';
+import { runCellFns } from '@/lib/cellFn';
 import { pickSaveTarget } from '@/lib/saveFile';
 import { loadQueryVars } from '@/lib/esQueryVars';
+import { tabQueryVars } from '@/lib/tabVars';
 import {
   loadExportConfigs,
   removeExportConfig,
@@ -73,8 +75,8 @@ export default function ExportDialog(props: ExportDialogProps) {
 
   // Nối cột: các phép nối + field của bên nối (để gợi ý "~alias.field" ở bảng cột).
   const [joins, setJoins] = useState<JoinDraft[]>([]);
-  /** Biến truy vấn đã khai — đọc một lần khi mở hộp thoại (hộp Biến không mở chồng lên được). */
-  const [vars] = useState(() => loadQueryVars());
+  /** Biến truy vấn đã khai + các tab query đang mở (`@tên`) — đọc một lần khi mở hộp thoại (hộp Biến không mở chồng lên được). */
+  const [vars] = useState(() => [...loadQueryVars(), ...tabQueryVars()]);
   const [joinFields, setJoinFields] = useState<Record<string, SuggestOption[]>>({});
   const onTargetFields = useCallback((id: string, f: SuggestOption[]) => setJoinFields((m) => (m[id] === f ? m : { ...m, [id]: f })), []);
 
@@ -184,6 +186,21 @@ export default function ExportDialog(props: ExportDialogProps) {
         capped ? `đã cắt tại ${MAX_EXPORT_ROWS.toLocaleString('en-US')} dòng` : '',
       ].filter(Boolean);
 
+      // Hàm tự viết của cột (⋯ › Bổ sung dữ liệu): chạy cả lô trong worker, có hạn giờ — lỗi thì dừng và chỉ rõ dòng.
+      const reportCols = toReportColumns(columns);
+      const fnCols = reportCols.map((c, i) => ({ c, i })).filter(({ c }) => c.path !== NO_COLUMN_PATH && c.fill?.fn?.trim());
+      let fnValues: Map<number, unknown[]> | undefined;
+      if (fnCols.length) {
+        setProgress(`Đang chạy hàm của ${fnCols.length} cột… ${rows.length.toLocaleString('en-US')} dòng`);
+        const needRow = fnCols.some(({ c }) => /\b(row|get)\b/.test(c.fill!.fn!));
+        const r = await runCellFns({
+          cols: fnCols.map(({ c, i }) => ({ id: i, label: c.header, code: c.fill!.fn!, onEmpty: !!c.fill!.onEmpty, values: rows.map((d) => columnInput(d, c)) })),
+          rows: needRow ? rows : null,
+        });
+        if (!r.ok) throw new Error(r.error);
+        fnValues = new Map(r.out.map((o) => [o.id, o.values]));
+      }
+
       setProgress(`Đang dựng file Excel… ${rows.length.toLocaleString('en-US')} dòng`);
       const blob = await buildReportXlsx(
         {
@@ -192,8 +209,9 @@ export default function ExportDialog(props: ExportDialogProps) {
           rowCount: rows.length,
           note: notes.length ? notes.join('   ·   ') : undefined,
         },
-        toReportColumns(columns),
+        reportCols,
         rows,
+        fnValues,
       );
       setProgress(`Đang ghi file ${save.name}…`);
       await save.write(blob);

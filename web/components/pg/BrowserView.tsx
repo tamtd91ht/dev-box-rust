@@ -38,6 +38,8 @@ import DeleteModal from './DeleteModal';
 import SqlEditor from './SqlEditor';
 import QueryVarsModal from '../es/QueryVarsModal';
 import { loadQueryVars, saveQueryVars, resolveVars, hasRefs, describeStats, type QueryVar } from '@/lib/esQueryVars';
+import { useTabRefs, listTabRefs, tabQueryVars, tabAliasOf, tabVarNames } from '@/lib/tabVars';
+import TabVarsButton from '../TabVarsButton';
 import { usePresetSync } from '@/lib/presetSync';
 import ColSplit from '../ColSplit';
 import { useSplit } from '@/lib/useSplit';
@@ -163,9 +165,15 @@ function BrowserViewInner({
   const [vars, setVars] = useState<QueryVar[]>(() => loadQueryVars());
   const [varsOpen, setVarsOpen] = useState(false);
   usePresetSync('es.queryvars', useCallback(() => setVars(loadQueryVars()), []));
+  // Tab query đang mở cũng là biến: `{{@orders.customer_id}}` (lib/tabVars).
+  const tabRefs = useTabRefs();
+  const selfTab = tabAliasOf('pg', connectionId, tabs.activeId, tabRefs);
   const varNames = useMemo(
-    () => vars.map((x) => ({ name: x.name, detail: x.field ? `${x.name}.${x.field}` : x.object || x.kind })),
-    [vars],
+    () => [
+      ...vars.map((x) => ({ name: x.name, detail: x.field ? `${x.name}.${x.field}` : x.object || x.kind })),
+      ...tabVarNames(tabRefs, selfTab),
+    ],
+    [vars, tabRefs, selfTab],
   );
 
   const setRt = useCallback((id: string, p: Partial<PgTabRuntime>) => {
@@ -252,7 +260,10 @@ function BrowserViewInner({
       // đơn → giá trị đầu tiên. Lỗi của biến có tiền tố tên biến.
       let sent = eff;
       if (hasRefs(eff)) {
-        const rv = await resolveVars(eff, vars, { quote: "'", target: 'pg', onProgress: (m) => setRt(tabId, { varNote: m }) });
+        const refs = listTabRefs();
+        const rv = await resolveVars(eff, [...vars, ...tabQueryVars(refs)], {
+          quote: "'", target: 'pg', self: tabAliasOf('pg', connectionId, tabId, refs), onProgress: (m) => setRt(tabId, { varNote: m }),
+        });
         sent = rv.text;
         setRt(tabId, { resolved: { from: eff, text: rv.text, note: describeStats(rv.stats) }, varNote: null });
       }
@@ -270,6 +281,18 @@ function BrowserViewInner({
       setRt(tabId, { error: msg, busy: false, varNote: null });
     }
   }, [connectionId, activeId, tabs.tabs, setRt, allowWrite, readOnly, vars]);
+
+  /** Chèn `{{tên}}` vào SQL: ô trống → dựng sẵn câu lọc theo danh sách; đã có chữ → nối vào cuối để tự đặt chỗ. */
+  const insertPgVar = (name: string, field: string) => {
+    if (!selected) return;
+    const ph = `{{${name}}}`;
+    const col = field.replace(/\.keyword$/i, '') || 'cot';
+    patch({
+      sql: sql.trim()
+        ? `${sql.replace(/\s+$/, '')} ${ph}`
+        : `SELECT * FROM "${selected.schema}"."${selected.table}" WHERE "${col}" IN (${ph}) LIMIT 50`,
+    });
+  };
 
   const loadColumns = useCallback(async (tabId = activeId) => {
     const sel = tabs.tabs.find((t) => t.id === tabId)?.state.selected;
@@ -485,6 +508,14 @@ function BrowserViewInner({
             title={"Biến truy vấn: lấy giá trị từ query ở bảng / kết nối khác (PG · Mongo · ES) rồi dùng trong SQL, vd. WHERE tenant_id IN ({{q1.tenant_id}})"}>
             𝑥 Biến{vars.length ? ` (${vars.length})` : ''}
           </button>
+          <TabVarsButton
+            refs={tabRefs}
+            self={selfTab}
+            hostLabel="SQL"
+            insertBlocked={!selected ? 'Tab đang xem chưa chọn bảng — chọn bảng trước rồi mới chèn được'
+              : tab !== 'rows' ? 'Chuyển sang mục Rows rồi mới chèn được' : null}
+            onInsert={insertPgVar}
+          />
           {selected && (
             <div className="qtabs-line-end">
               <strong className="pg-ns" title={`${selected.db} › ${selected.schema}.${selected.table}`}>{selected.db} › {selected.schema}.{selected.table}</strong>
@@ -726,15 +757,7 @@ function BrowserViewInner({
             : tab !== 'rows' ? 'Chuyển sang mục Rows rồi mới chèn được' : null}
           onInsert={(list, v) => {
             saveQueryVars(list); setVars(list); setVarsOpen(false);
-            if (!selected) return;
-            // Ô trống → dựng sẵn câu lọc theo danh sách; đã có chữ → nối placeholder vào cuối để tự đặt chỗ.
-            const ph = `{{${v.name}}}`;
-            const col = v.field.replace(/\.keyword$/i, '') || 'cot';
-            patch({
-              sql: sql.trim()
-                ? `${sql.replace(/\s+$/, '')} ${ph}`
-                : `SELECT * FROM "${selected.schema}"."${selected.table}" WHERE "${col}" IN (${ph}) LIMIT 50`,
-            });
+            insertPgVar(v.name, v.field);
           }}
         />
       )}

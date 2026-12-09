@@ -175,8 +175,10 @@ export function newJoin(existing: JoinDraft[]): JoinDraft {
 
 /** Phép nối lấy cột từ biến `v`: tên ngắn = tên biến (trùng thì thêm số), khoá bên biến = field mặc định của biến. */
 export function newVarJoin(existing: JoinDraft[], v: QueryVar, guess: { sourceField?: string; targetField?: string } = {}): JoinDraft {
-  let alias = ALIAS_RE.test(v.name) ? v.name : 'v';
-  for (let n = 2; existing.some((j) => j.alias === alias); n++) alias = `${v.name}${n}`;
+  // Tab làm biến tên `@orders` → alias `orders` (alias không nhận `@`).
+  const base = ALIAS_RE.test(v.name.replace(/^@/, '')) ? v.name.replace(/^@/, '') : 'v';
+  let alias = base;
+  for (let n = 2; existing.some((j) => j.alias === alias); n++) alias = `${base}${n}`;
   return {
     ...newJoin(existing), alias, varName: v.name,
     connectionId: v.connectionId, kind: v.kind, db: v.db, object: v.object,

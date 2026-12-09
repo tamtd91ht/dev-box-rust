@@ -54,6 +54,8 @@ import JsonView, { countHits } from './JsonView';
 import QuerySuggest from './QuerySuggest';
 import QueryVarsModal from '../es/QueryVarsModal';
 import { loadQueryVars, saveQueryVars, resolveVars, hasRefs, maskRefs, describeStats, prettyResolved, type QueryVar } from '@/lib/esQueryVars';
+import { useTabRefs, listTabRefs, tabQueryVars, tabAliasOf, tabVarNames } from '@/lib/tabVars';
+import TabVarsButton from '../TabVarsButton';
 import { usePresetSync } from '@/lib/presetSync';
 import { expandSnippet, FILTER_SNIPPETS, PIPELINE_SNIPPETS, type Snippet } from '@/lib/mongoSnippets';
 import ResultFindBar from './ResultFindBar';
@@ -237,9 +239,15 @@ function BrowserViewInner({
   usePresetSync('es.queryvars', useCallback(() => setVars(loadQueryVars()), []));
   const varsRef = useRef(vars);
   varsRef.current = vars;
+  // Tab query đang mở cũng là biến: `{{@orders.customerId}}` (lib/tabVars).
+  const tabRefs = useTabRefs();
+  const selfTab = tabAliasOf('mongo', connectionId, activeId, tabRefs);
   const varNames = useMemo(
-    () => vars.map((x) => ({ name: x.name, detail: x.field ? `${x.name}.${x.field}` : x.object || x.kind })),
-    [vars],
+    () => [
+      ...vars.map((x) => ({ name: x.name, detail: x.field ? `${x.name}.${x.field}` : x.object || x.kind })),
+      ...tabVarNames(tabRefs, selfTab),
+    ],
+    [vars, tabRefs, selfTab],
   );
 
   const setRt = useCallback((id: string, p: Partial<MongoTabRuntime>) => {
@@ -397,13 +405,17 @@ function BrowserViewInner({
     const prev = runtimeRef.current[tabId]?.resolved;
     if (reuse && prev?.from === text) return prev.text;
     try {
-      const r = await resolveVars(text, varsRef.current, { target: 'mongo', onProgress: (m) => setRt(tabId, { varNote: m }) });
+      // Đọc sổ tab NGAY LÚC CHẠY: tab nguồn có thể vừa được sửa query / đổi tên.
+      const refs = listTabRefs();
+      const r = await resolveVars(text, [...varsRef.current, ...tabQueryVars(refs)], {
+        target: 'mongo', self: tabAliasOf('mongo', connectionId, tabId, refs), onProgress: (m) => setRt(tabId, { varNote: m }),
+      });
       setRt(tabId, { resolved: { from: text, text: r.text, note: describeStats(r.stats) } });
       return r.text;
     } finally {
       setRt(tabId, { varNote: null });
     }
-  }, [setRt]);
+  }, [setRt, connectionId]);
 
   // ── Query runners ───────────────────────────────────────────────────────────
   //
@@ -823,6 +835,14 @@ function BrowserViewInner({
             title={'Biến truy vấn: lấy giá trị từ query ở bảng / kết nối khác (Mongo · ES · PG) rồi dùng trong Filter / Pipeline, vd. {"_id": {"$in": {{q1.tenant_id | oid}}}}'}>
             𝑥 Biến{vars.length ? ` (${vars.length})` : ''}
           </button>
+          <TabVarsButton
+            refs={tabRefs}
+            self={selfTab}
+            hostLabel={queryMode === 'aggregate' ? 'Pipeline' : 'Filter'}
+            insertBlocked={!selected ? 'Tab đang xem chưa chọn collection — chọn collection trước rồi mới chèn được'
+              : collTab !== 'docs' ? 'Chuyển sang mục Documents rồi mới chèn được' : null}
+            onInsert={(name, field) => insertVar({ name, field } as QueryVar)}
+          />
           {selected && (
             <div className="qtabs-line-end">
               <strong className="mongo-ns" title={`${selected.db}.${selected.coll}`}>{selected.db}.{selected.coll}</strong>

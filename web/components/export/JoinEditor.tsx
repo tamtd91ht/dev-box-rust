@@ -317,16 +317,16 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
   const offers = used.filter((u) => !joins.some((j) => j.varName === u.name));
   return (
     <div className="mongo-field">
-      <span>Lấy thêm cột từ nơi khác — từ <b>biến</b> đã khai (𝑥 Biến) hoặc từ bảng / index bất kỳ (ES · Mongo · PG)</span>
+      <span>Lấy thêm cột từ nơi khác — từ <b>biến</b> đã khai (𝑥 Biến), từ <b>tab query đang mở</b> (<code>@tên_tab</code>) hoặc từ bảng / index bất kỳ (ES · Mongo · PG)</span>
       {offers.map((u) => {
         const v = vars.find((x) => x.name === u.name)!;
         return (
           <div className="xrow" key={u.name} style={{ alignItems: 'center' }}>
             <span className="xhint" style={{ flex: 1, minWidth: 0 }}>
-              💡 Query này đang lọc theo biến <code>{u.name}</code> ({varSource(v)}
+              💡 Query này đang lọc theo {u.name.startsWith('@') ? 'tab' : 'biến'} <code>{u.name}</code> ({varSource(v)}
               {u.key && u.path && !isAggPath(u.path) ? <> — <code>{u.key}</code> = <code>{u.name}.{u.path}</code></> : null}). Muốn đưa thêm thông tin của biến vào file?
             </span>
-            <button className="sm" disabled={disabled} onClick={() => addVar(u.name)}>+ Lấy cột từ biến {u.name}</button>
+            <button className="sm" disabled={disabled} onClick={() => addVar(u.name)}>+ Lấy cột từ {u.name.startsWith('@') ? 'tab' : 'biến'} {u.name}</button>
           </div>
         );
       })}
@@ -350,7 +350,7 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
           <select className="input" style={{ flex: '0 0 auto', width: 'auto' }} value="" disabled={disabled}
             title="Lấy cột từ kết quả của một biến đã khai ở 𝑥 Biến — không phải khai lại kết nối, bảng hay điều kiện"
             onChange={(e) => addVar(e.target.value)}>
-            <option value="">+ Lấy cột từ biến…</option>
+            <option value="">+ Lấy cột từ biến / tab…</option>
             {vars.map((v) => <option key={v.id} value={v.name}>{v.name} — {varSource(v)}{used.some((u) => u.name === v.name) ? ' (đang dùng trong query)' : ''}</option>)}
           </select>
         )}

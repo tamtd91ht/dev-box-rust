@@ -36,6 +36,10 @@ import AggsResult from './AggsResult';
 import AggsExportModal from './AggsExportModal';
 import QueryVarsModal from './QueryVarsModal';
 import { loadQueryVars, saveQueryVars, resolveVars, hasRefs, describeStats, prettyResolved, type QueryVar, type VarStat } from '@/lib/esQueryVars';
+import { useTabRefs, listTabRefs, tabQueryVars, tabAliasOf, tabVarNames } from '@/lib/tabVars';
+import { publishTabs, unpublishTabs, MAX_TABS } from '@/lib/queryTabs';
+import { readLocal, writeLocal } from '@/lib/localKeys';
+import TabVarsButton from '../TabVarsButton';
 import { usePresetSync } from '@/lib/presetSync';
 import JsonViewer from './JsonViewer';
 import { useSplit } from '@/lib/useSplit';
@@ -57,19 +61,80 @@ type IdxTab = 'docs' | 'mapping' | 'info';
 const healthColor = (h: string) =>
   h === 'green' ? 'var(--ok)' : h === 'red' ? 'var(--err)' : 'var(--warn, #d5a021)';
 
-/** Một tab dữ liệu — chỉ giữ danh tính, còn state truy vấn nằm trong <BrowserSession>. */
+/** Một tab dữ liệu — danh tính + index + body (để nhớ lại khi mở app và để tab khác gọi làm biến `{{@tên}}`).
+ *  Kết quả, mapping… vẫn sống trong <BrowserSession>, không lưu. */
 interface Tab {
   id: string;
   /** Index của tab; '' là tab mới chưa chọn index. */
   index: string;
+  /** Body _search đang soạn (bản sao từ <BrowserSession>, cập nhật mỗi lần gõ). */
+  body: string;
+  /** Tên người dùng tự đặt (bấm đúp) — trống = theo index. Tên tab cũng là tên biến `@…`. */
+  title?: string;
 }
 
-let tabSeq = 0;
-const newTab = (index = ''): Tab => ({ id: `t${++tabSeq}`, index });
+const newTab = (index = '', body = ''): Tab => ({ id: `t_${Math.random().toString(36).slice(2, 9)}`, index, body });
+const tabTitle = (t: Tab) => t.title || t.index || 'Tab mới';
+const storeKey = (connectionId: string) => `es.tabs.${connectionId}`;
+const SAVE_DEBOUNCE_MS = 400;
+
+/** Bộ tab đã lưu của kết nối (cùng định dạng với lib/queryTabs để sổ tab đọc chung được). */
+function loadTabs(connectionId: string): { tabs: Tab[]; activeId: string } | null {
+  try {
+    const parsed = JSON.parse(readLocal(storeKey(connectionId)) ?? 'null') as { activeId?: unknown; tabs?: unknown } | null;
+    if (!parsed || !Array.isArray(parsed.tabs)) return null;
+    const tabs: Tab[] = [];
+    for (const raw of parsed.tabs.slice(0, MAX_TABS)) {
+      const t = raw as { id?: unknown; title?: unknown; pinnedTitle?: unknown; state?: { index?: unknown; body?: unknown } };
+      if (typeof t?.id !== 'string' || !t.state) continue;
+      tabs.push({
+        id: t.id,
+        index: typeof t.state.index === 'string' ? t.state.index : '',
+        body: typeof t.state.body === 'string' ? t.state.body : '',
+        title: t.pinnedTitle && typeof t.title === 'string' ? t.title : undefined,
+      });
+    }
+    if (!tabs.length) return null;
+    const activeId = typeof parsed.activeId === 'string' && tabs.some((t) => t.id === parsed.activeId) ? parsed.activeId : tabs[0].id;
+    return { tabs, activeId };
+  } catch { return null; }
+}
+
+const toStored = (tabs: Tab[]) => tabs.map((t) => ({ id: t.id, title: tabTitle(t), pinnedTitle: !!t.title, state: { index: t.index, body: t.body } }));
 
 export default function BrowserView({ connectionId, initialIndex }: BrowserViewProps) {
-  const [tabs, setTabs] = useState<Tab[]>(() => [newTab(initialIndex ?? '')]);
-  const [activeId, setActiveId] = useState<string>(() => tabs[0].id);
+  const [tabs, setTabs] = useState<Tab[]>(() => loadTabs(connectionId)?.tabs ?? [newTab(initialIndex ?? '')]);
+  const [activeId, setActiveId] = useState<string>(() => loadTabs(connectionId)?.activeId ?? tabs[0].id);
+  /** Tab đang đổi tên tại chỗ. */
+  const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
+
+  // Nhớ bộ tab theo kết nối (ghi trễ như lib/queryTabs) + báo sổ tab để tab khác gọi được `{{@tên.field}}`.
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSave = useRef<string | null>(null);
+  const flushSave = useCallback(() => {
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    if (pendingSave.current !== null) { writeLocal(storeKey(connectionId), pendingSave.current); pendingSave.current = null; }
+  }, [connectionId]);
+  useEffect(() => {
+    publishTabs('es', connectionId, toStored(tabs));
+    pendingSave.current = JSON.stringify({ activeId, tabs: toStored(tabs) });
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(flushSave, SAVE_DEBOUNCE_MS);
+  }, [tabs, activeId, connectionId, flushSave]);
+  useEffect(() => {
+    const onHide = () => flushSave();
+    window.addEventListener('pagehide', onHide);
+    return () => { window.removeEventListener('pagehide', onHide); flushSave(); unpublishTabs('es', connectionId); };
+  }, [connectionId, flushSave]);
+  const setTabBody = useCallback((id: string, body: string) => {
+    setTabs((list) => (list.some((t) => t.id === id && t.body !== body) ? list.map((t) => (t.id === id ? { ...t, body } : t)) : list));
+  }, []);
+  const commitRename = () => {
+    if (!renaming) return;
+    const name = renaming.draft.trim().slice(0, 40);
+    setTabs((list) => list.map((t) => (t.id === renaming.id ? { ...t, title: name || undefined } : t)));
+    setRenaming(null);
+  };
 
   // Danh sách indices nạp MỘT LẦN cho cả cluster rồi chia cho mọi tab dùng —
   // mỗi tab tự gọi _cat/indices thì mở 5 tab là 5 lần gọi y hệt nhau.
@@ -87,7 +152,7 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
   useEffect(() => { void loadIndices(); }, [loadIndices]);
 
   const setTabIndex = useCallback((id: string, index: string) => {
-    setTabs((list) => list.map((t) => (t.id === id ? { ...t, index } : t)));
+    setTabs((list) => list.map((t) => (t.id === id ? { ...t, index, ...(t.index !== index ? { body: '' } : {}) } : t)));
   }, []);
 
   /** Tăng lên mỗi lần ghi một phiên — buộc SessionHistory đọc lại danh sách. */
@@ -101,10 +166,11 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
   const restoreSeq = useRef(0);
 
   const addTab = useCallback((index = '') => {
+    if (tabs.length >= MAX_TABS) return;
     const t = newTab(index);
     setTabs((list) => [...list, t]);
     setActiveId(t.id);
-  }, []);
+  }, [tabs.length]);
 
   const closeTab = useCallback((id: string) => {
     // Đóng tab cuối cùng = làm mới nó (luôn còn một tab để làm việc). Đóng tab
@@ -166,21 +232,43 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
   /** Yêu cầu chèn biến vào ô body của một tab (nút "Lưu & chèn vào body"). */
   const [varInsert, setVarInsert] = useState<{ tabId: string; name: string; field: string; seq: number } | null>(null);
   const activeIndex = tabs.find((t) => t.id === activeId)?.index ?? '';
+  // Tab query đang mở (ở đây và ở MongoDB / PostgreSQL) cũng là biến: `{{@logs.userId}}` (lib/tabVars).
+  const tabRefs = useTabRefs();
+  const selfTab = tabAliasOf('es', connectionId, activeId, tabRefs);
 
   return (
     <div className="es-dtabs-wrap">
       <div className="es-dtabs" role="tablist">
         {tabs.map((t) => (
           <span key={t.id} className={`es-dtab${t.id === activeId ? ' on' : ''}`}>
-            <button
-              className="es-dtab-main"
-              role="tab"
-              aria-selected={t.id === activeId}
-              title={t.index || 'Tab mới — chọn một index'}
-              onClick={() => setActiveId(t.id)}
-            >
-              {t.index || 'tab mới'}
-            </button>
+            {renaming?.id === t.id ? (
+              <input
+                className="qtab-rename"
+                autoFocus
+                value={renaming.draft}
+                placeholder={t.index || 'tên tab'}
+                onChange={(e) => setRenaming({ id: t.id, draft: e.target.value })}
+                onBlur={commitRename}
+                onFocus={(e) => e.target.select()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
+                  else if (e.key === 'Escape') { e.preventDefault(); setRenaming(null); }
+                  e.stopPropagation();
+                }}
+              />
+            ) : (
+              <button
+                className="es-dtab-main"
+                role="tab"
+                aria-selected={t.id === activeId}
+                title={`${t.index || 'Tab mới — chọn một index'}${tabRefs.find((r) => r.ns === 'es' && r.connectionId === connectionId && r.tabId === t.id)?.name
+                  ? `\nDùng làm biến ở tab khác: {{${tabRefs.find((r) => r.ns === 'es' && r.connectionId === connectionId && r.tabId === t.id)!.name}.field}}` : ''}\n\nBấm đúp để đặt tên (tên tab = tên biến)`}
+                onClick={() => setActiveId(t.id)}
+                onDoubleClick={() => setRenaming({ id: t.id, draft: tabTitle(t) })}
+              >
+                {t.title || t.index || 'tab mới'}
+              </button>
+            )}
             <button
               className="es-dtab-x"
               title={tabs.length === 1 ? 'Xoá nội dung tab' : 'Đóng tab'}
@@ -197,6 +285,13 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
           title={'Biến truy vấn: lấy giá trị từ query ở ES / Mongo / PG khác rồi dùng trong body, vd. {{q1.tenantId}}'}>
           𝑥 Biến{vars.length ? ` (${vars.length})` : ''}
         </button>
+        <TabVarsButton
+          refs={tabRefs}
+          self={selfTab}
+          hostLabel="body"
+          insertBlocked={activeIndex ? null : 'Tab đang xem chưa chọn index — chọn index trước rồi mới chèn được'}
+          onInsert={(name, field) => setVarInsert((p) => ({ tabId: activeId, name, field, seq: (p?.seq ?? 0) + 1 }))}
+        />
         <SessionHistory
           scope="es"
           connectionId={connectionId}
@@ -225,6 +320,9 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
             onRecordSession={() => setSessBump((n) => n + 1)}
             toolbarSlot={t.id === activeId ? slot : null}
             vars={vars}
+            tabRefs={tabRefs}
+            initialBody={t.body}
+            onBodyChange={setTabBody}
             insertVar={varInsert && varInsert.tabId === t.id ? varInsert : null}
           />
         </div>
@@ -267,13 +365,19 @@ interface BrowserSessionProps {
   vars: QueryVar[];
   /** Biến cần chèn vào ô body (null = không có). */
   insertVar: { name: string; field: string; seq: number } | null;
+  /** Các tab query đang mở — dùng làm biến `{{@tên.field}}`. */
+  tabRefs: ReturnType<typeof listTabRefs>;
+  /** Body đã lưu của tab (mở app lại vẫn còn). */
+  initialBody: string;
+  /** Báo body mới lên cha để lưu + cho tab khác gọi làm biến. */
+  onBodyChange: (tabId: string, body: string) => void;
 }
 
 /** Một phiên truy vấn: index + body + kết quả + mapping của riêng một tab. */
 function BrowserSession({
   connectionId, tabId, index: selected, onPickIndex,
   indices, idxLoading, onReloadIndices, onOpenInNewTab,
-  restoreBody, onRecordSession, toolbarSlot, vars, insertVar,
+  restoreBody, onRecordSession, toolbarSlot, vars, insertVar, tabRefs, initialBody, onBodyChange,
 }: BrowserSessionProps) {
   /** Tiền tố khoá model Monaco cho mọi khung JSON của phiên này. Gồm cả index
    *  vì đổi index là nội dung khác hẳn, đừng dùng lại model cũ.
@@ -290,7 +394,8 @@ function BrowserSession({
 
   const [idxTab, setIdxTab] = useState<IdxTab>('docs');
   /** NGUYÊN body _search (JSON) — trống = match_all, size mặc định 50. */
-  const [body, setBody] = useState('');
+  const [body, setBody] = useState(initialBody);
+  useEffect(() => { onBodyChange(tabId, body); }, [tabId, body, onBodyChange]);
 
   const [result, setResult] = useState<EsSearchResult | null>(null);
   const [countInfo, setCountInfo] = useState<string | null>(null);
@@ -310,9 +415,13 @@ function BrowserSession({
   const [varNote, setVarNote] = useState<string | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const resolvedPretty = useMemo(() => (showResolved && resolved ? prettyResolved(resolved.text) : ''), [showResolved, resolved]);
+  const selfTab = tabAliasOf('es', connectionId, tabId, tabRefs);
   const varNames = useMemo(
-    () => vars.map((v) => ({ name: v.name, detail: v.field ? `${v.name}.${v.field}` : v.object || v.kind })),
-    [vars],
+    () => [
+      ...vars.map((v) => ({ name: v.name, detail: v.field ? `${v.name}.${v.field}` : v.object || v.kind })),
+      ...tabVarNames(tabRefs, selfTab),
+    ],
+    [vars, tabRefs, selfTab],
   );
   // Chèn biến: đang ở Mapping/Info thì về Documents để ô body hiện ra nhận chèn. `insertDone` giữ seq đã chèn
   // để ô body mount lại (đổi qua lại Documents) không chèn lần nữa.
@@ -327,13 +436,14 @@ function BrowserSession({
     if (!hasRefs(body)) { setResolved(null); return body; }
     if (reuse && resolved?.from === body) return resolved.text;
     try {
-      const r = await resolveVars(body, vars, { onProgress: setVarNote });
+      const refs = listTabRefs();
+      const r = await resolveVars(body, [...vars, ...tabQueryVars(refs)], { onProgress: setVarNote, self: tabAliasOf('es', connectionId, tabId, refs) });
       setResolved({ from: body, text: r.text, stats: r.stats });
       return r.text;
     } finally {
       setVarNote(null);
     }
-  }, [body, vars, resolved]);
+  }, [body, vars, resolved, connectionId, tabId]);
 
   /** Nút 👁: chạy biến (dùng lại kết quả nếu body chưa đổi, `fresh` = chạy lại) rồi mở hộp xem — CHƯA search. */
   const previewVars = useCallback(async (fresh = false) => {
@@ -425,6 +535,8 @@ function BrowserSession({
     const key = `${connectionId}/${selected}`;
     if (lastAuto.current === key) return;
     lastAuto.current = key;
+    // Body có biến `{{…}}` thì KHÔNG tự chạy: nó kéo theo query sang tab / kết nối khác mà người dùng chưa bấm gì.
+    if (hasRefs(body)) return;
     void runSearch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, connectionId]);

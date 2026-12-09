@@ -26,7 +26,82 @@
 // tiên — người đang có câu query dở lúc nâng cấp app không bị mất.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { readLocal, writeLocal, removeLocal } from './localKeys';
+import { readLocal, writeLocal, removeLocal, key as localKey } from './localKeys';
+
+// ── Sổ đăng ký tab (cho "tab làm biến" — lib/tabVars) ─────────────────────────
+//
+// Query ở tab này được gọi kết quả của tab KHÁC (`{{@orders.customerId}}`), kể cả tab ở tab dữ liệu khác
+// (Mongo gọi ES…). Tab của màn đang mở nằm trong RAM, còn mới hơn bản đã ghi (ghi trễ 400ms); tab của màn
+// đang đóng chỉ còn trong localStorage. Sổ này gộp hai nguồn: bản sống đè lên bản đã lưu.
+
+/** Các tab dữ liệu có tab query đăng ký vào sổ. */
+export const TAB_NAMESPACES = ['mongo', 'pg', 'es'] as const;
+export type TabNs = typeof TAB_NAMESPACES[number];
+
+export interface RegisteredTab {
+  ns: TabNs;
+  connectionId: string;
+  id: string;
+  title: string;
+  /** Thứ tự trong thanh tab — giữ tên @ ổn định khi hai tab trùng tên. */
+  order: number;
+  state: unknown;
+}
+
+const live = new Map<string, { ns: TabNs; connectionId: string; tabs: Array<{ id: string; title: string; state: unknown }> }>();
+let version = 0;
+const listeners = new Set<() => void>();
+const bump = () => { version++; for (const l of listeners) l(); };
+
+/** Màn đang mở báo bộ tab mới nhất của nó (mỗi lần đổi). */
+export function publishTabs(ns: TabNs, connectionId: string, tabs: Array<{ id: string; title: string; state: unknown }>): void {
+  live.set(`${ns}.tabs.${connectionId}`, { ns, connectionId, tabs });
+  bump();
+}
+
+/** Màn đóng lại — từ giờ đọc bản đã lưu (nó đã ghi nốt trước khi gỡ). */
+export function unpublishTabs(ns: TabNs, connectionId: string): void {
+  if (live.delete(`${ns}.tabs.${connectionId}`)) bump();
+}
+
+export function subscribeTabs(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
+export const tabsVersion = () => version;
+
+/** Mọi tab query của mọi kết nối (Mongo · PG · ES), bản sống ưu tiên hơn bản đã lưu. */
+export function allRegisteredTabs(): RegisteredTab[] {
+  const groups = new Map(live);
+  if (typeof window !== 'undefined') {
+    try {
+      const ls = window.localStorage;
+      for (let i = 0; i < ls.length; i++) {
+        const k = ls.key(i);
+        if (!k) continue;
+        for (const ns of TAB_NAMESPACES) {
+          const pre = localKey(`${ns}.tabs.`);
+          if (!k.startsWith(pre)) continue;
+          const suffix = `${ns}.tabs.${k.slice(pre.length)}`;
+          if (groups.has(suffix)) continue;
+          try {
+            const parsed = JSON.parse(ls.getItem(k) ?? 'null') as { tabs?: unknown } | null;
+            const tabs = Array.isArray(parsed?.tabs) ? (parsed!.tabs as unknown[]).filter(
+              (t): t is { id: string; title: string; state: unknown } => !!t && typeof t === 'object'
+                && typeof (t as { id?: unknown }).id === 'string' && typeof (t as { title?: unknown }).title === 'string',
+            ) : [];
+            groups.set(suffix, { ns, connectionId: k.slice(pre.length), tabs });
+          } catch { /* khoá hỏng — bỏ qua */ }
+        }
+      }
+    } catch { /* localStorage bị chặn */ }
+  }
+  const out: RegisteredTab[] = [];
+  for (const g of [...groups.values()].sort((a, b) => TAB_NAMESPACES.indexOf(a.ns) - TAB_NAMESPACES.indexOf(b.ns) || a.connectionId.localeCompare(b.connectionId))) {
+    g.tabs.forEach((t, order) => out.push({ ns: g.ns, connectionId: g.connectionId, id: t.id, title: t.title, order, state: t.state }));
+  }
+  return out;
+}
 
 /** Ghi trễ sau khi ngừng gõ — mỗi phím một lần ghi localStorage (đồng bộ, chặn
  *  main thread) thì editor bắt đầu khựng. Giống useLastSession. */
@@ -343,6 +418,16 @@ export function useQueryTabs<T>(
     setTabs(fresh);
     setActiveId(fresh[0].id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ns, connectionId]);
+
+  // Đăng ký vào sổ tab để tab khác gọi được kết quả của tab này (`{{@tên_tab.field}}`).
+  useEffect(() => {
+    if (!ready || !connectionId || !(TAB_NAMESPACES as readonly string[]).includes(ns)) return;
+    publishTabs(ns as TabNs, connectionId, tabs);
+  }, [ready, ns, connectionId, tabs]);
+  useEffect(() => {
+    if (!connectionId || !(TAB_NAMESPACES as readonly string[]).includes(ns)) return;
+    return () => unpublishTabs(ns as TabNs, connectionId);
   }, [ns, connectionId]);
 
   const active = useMemo(() => tabs.find((t) => t.id === activeId) ?? null, [tabs, activeId]);

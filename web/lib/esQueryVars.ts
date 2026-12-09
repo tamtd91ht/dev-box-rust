@@ -30,6 +30,9 @@
 // và số dòng quét tối đa của query nguồn. VƯỢT là báo lỗi — không cắt bớt âm thầm, vì kết quả thiếu mà trông như đủ
 // còn tệ hơn không có kết quả.
 //
+// TAB LÀM BIẾN: tên bắt đầu bằng `@` (`{{@orders.customerId}}`) là một tab query đang mở, không phải biến khai sẵn —
+// lib/tabVars dựng nó thành biến ảo rồi nối vào danh sách trước khi resolve. Mọi luật ở trên áp y nguyên.
+//
 // Danh sách biến lưu như preset (configs/presets.json, nhóm 'es.queryvars'). Browser-only.
 
 import { readLocal } from './localKeys';
@@ -75,7 +78,7 @@ const PG_PAGE = 500;
 
 const NAME_RE = /^[A-Za-z_]\w*$/;
 /** `{{ name }}` · `{{ name.field.path }}` · `{{ name.field | fn | fn:arg }}` — phần sau `|` không bắt buộc. */
-const REF_RE = /\{\{\s*([A-Za-z_]\w*)(?:\.([^\s{}|]+?))?\s*(?:\|([^{}]*))?\}\}/y;
+const REF_RE = /\{\{\s*(@?[A-Za-z_]\w*)(?:\.([^\s{}|]+?))?\s*(?:\|([^{}]*))?\}\}/y;
 
 export type Prim = string | number | boolean;
 /** Giá trị sau hàm xử lý: vẫn là giá trị đơn, hoặc EJSON của Mongo (`oid` / `date`). */
@@ -265,8 +268,22 @@ export function varUsers(name: string, others: QueryVar[]): string[] {
   return others.filter((x) => re.test(x.query)).map((x) => x.name);
 }
 
+/** Tên bắt đầu bằng `@` = tab query đang mở làm biến (lib/tabVars), không phải biến khai sẵn. */
+export const isTabVarName = (name: string) => name.startsWith('@');
+
+/** "Biến q1" / "Tab @orders" — tiền tố của mọi câu báo lỗi. */
+export const varWho = (name: string) => (isTabVarName(name) ? `Tab ${name}` : `Biến ${name}`);
+
 /** Lỗi cấu hình của một biến (null = hợp lệ). */
 export function queryVarProblem(v: QueryVar, all: QueryVar[]): string | null {
+  if (isTabVarName(v.name)) {
+    if (!v.connectionId) return 'tab chưa có kết nối';
+    if (v.kind === 'es' && !v.object.trim()) return 'tab chưa chọn index';
+    if (v.kind === 'mongo' && !v.object.trim()) return 'tab chưa chọn collection';
+    if (v.kind === 'pg' && !v.db.trim()) return 'tab chưa chọn database';
+    if (v.kind === 'pg' && !v.query.trim()) return 'tab chưa có câu SQL';
+    return null;
+  }
   if (!NAME_RE.test(v.name)) return 'tên chỉ gồm chữ, số, gạch dưới và không bắt đầu bằng số';
   if (all.some((x) => x.id !== v.id && x.name === v.name)) return `trùng tên "${v.name}"`;
   if (!v.connectionId) return 'chưa chọn kết nối';
@@ -327,7 +344,7 @@ export function findRefs(text: string, quote: '"' | "'"): VarRef[] {
   return out;
 }
 
-export const hasRefs = (text: string) => /\{\{\s*[A-Za-z_]/.test(text);
+export const hasRefs = (text: string) => /\{\{\s*@?[A-Za-z_]/.test(text);
 
 /**
  * Đổi placeholder trần thành chuỗi giữ chỗ để body vẫn là JSON hợp lệ — cho Format và kiểm tra cú pháp.
@@ -700,7 +717,13 @@ function substitute(
 export async function resolveVars(
   text: string,
   vars: QueryVar[],
-  opts: { quote?: '"' | "'"; target?: QueryVarKind; onProgress?: (msg: string) => void } = {},
+  opts: {
+    quote?: '"' | "'";
+    target?: QueryVarKind;
+    onProgress?: (msg: string) => void;
+    /** Tên `@…` của tab đang chạy (nếu `text` là query của một tab) — để chặn tab gọi lại chính nó qua tab khác. */
+    self?: string;
+  } = {},
 ): Promise<ResolveResult> {
   const quote = opts.quote ?? '"';
   /** Loại query của `text` — mặc định theo dấu nháy: SQL → pg, JSON → es (body _search). */
@@ -717,21 +740,36 @@ export async function resolveVars(
       if (mistake) throw new Error(mistake);
       pipesOf(r, kind); // hàm xử lý viết sai thì báo ngay, trước khi chạy query nào
       const v = byName.get(r.name);
-      if (!v) throw new Error(`Biến {{${r.name}}} chưa được khai báo (mở "𝑥 Biến" để thêm)`);
-      if (stack.includes(r.name)) throw new Error(`Biến tham chiếu vòng: ${[...stack, r.name].join(' → ')}`);
+      if (!v) {
+        if (isTabVarName(r.name)) {
+          const tabs = vars.filter((x) => isTabVarName(x.name) && x.name !== opts.self).map((x) => x.name);
+          throw new Error(`Không có tab ${r.name} — tab đã đóng hoặc đã đổi tên.${tabs.length ? ` Các tab đang có: ${tabs.join(', ')}` : ''} (bấm "@ Tab" để xem và chèn)`);
+        }
+        throw new Error(`Biến {{${r.name}}} chưa được khai báo (mở "𝑥 Biến" để thêm)`);
+      }
+      if (stack.includes(r.name)) {
+        const loop = [...stack, r.name];
+        throw new Error(loop.length === 2 && loop[0] === loop[1]
+          ? `${varWho(r.name)} không dùng được chính nó`
+          : `Tham chiếu vòng: ${loop.join(' → ')} — bỏ một chiều gọi để hết vòng lặp`);
+      }
       const p = pathOf(r);
-      if (!p) throw new Error(`{{${r.name}}} không ghi field và biến cũng chưa khai field mặc định — viết {{${r.name}.tên_field}}`);
+      if (!p) {
+        throw new Error(isTabVarName(r.name)
+          ? `{{${r.name}}} phải ghi field cần lấy — viết {{${r.name}.tên_field}}`
+          : `{{${r.name}}} không ghi field và biến cũng chưa khai field mặc định — viết {{${r.name}.tên_field}}`);
+      }
       const first = !need.has(r.name);
       if (first) need.set(r.name, new Set());
       need.get(r.name)!.add(p);
       if (first) {
         const problem = queryVarProblem(v, vars);
-        if (problem) throw new Error(`Biến ${r.name}: ${problem}`);
+        if (problem) throw new Error(`${varWho(r.name)}: ${problem}`);
         visit(v.query, quoteOf(v.kind), v.kind, [...stack, r.name]);
       }
     }
   };
-  visit(text, quote, target, []);
+  visit(text, quote, target, opts.self ? [opts.self] : []);
 
   // 2. Chạy mỗi biến đúng một lần; biến phụ thuộc chờ biến nó cần. Các nhánh độc lập chạy song song.
   const runs = new Map<string, Promise<{ sets: Map<string, Prim[]>; stat: Omit<VarStat, 'path' | 'count'> }>>();
@@ -751,10 +789,10 @@ export async function resolveVars(
         await Promise.all(deps.map(exec));
         let query: string;
         try { query = substitute(v.query, q, v.kind, (r) => values.get(r.name)?.get(pathOf(r)) ?? [], onSkip); }
-        catch (e) { throw new Error(`Biến ${name}: ${(e as Error).message}`); }
+        catch (e) { throw new Error(`${varWho(name)}: ${(e as Error).message}`); }
         const paths = [...need.get(name)!];
         const col = new Collector(v, paths);
-        opts.onProgress?.(`Đang chạy biến ${name}…`);
+        opts.onProgress?.(`Đang chạy ${isTabVarName(name) ? `tab ${name}` : `biến ${name}`}…`);
         const t0 = Date.now();
         try {
           if (v.kind === 'es') {
@@ -777,7 +815,7 @@ export async function resolveVars(
           else if (v.kind === 'mongo') await scanMongo(v, query, paths, col);
           else await scanPg(v, query, col);
         } catch (e) {
-          throw new Error(`Biến ${name}: ${(e as Error).message}`);
+          throw new Error(`${varWho(name)}: ${(e as Error).message}`);
         }
         const sets = new Map([...col.sets].map(([k, m]) => [k, [...m.values()]]));
         values.set(name, sets);
@@ -814,11 +852,15 @@ export async function fetchVarRows(
   opts: { onProgress?: (msg: string) => void } = {},
 ): Promise<Record<string, unknown>[]> {
   const v = vars.find((x) => x.name === name);
-  if (!v) throw new Error(`biến "${name}" không còn trong danh sách biến (mở "𝑥 Biến" để khai lại)`);
+  if (!v) {
+    throw new Error(isTabVarName(name)
+      ? `tab ${name} không còn mở (đã đóng hoặc đổi tên) — mở lại tab đó hoặc chọn nguồn khác`
+      : `biến "${name}" không còn trong danh sách biến (mở "𝑥 Biến" để khai lại)`);
+  }
   const problem = queryVarProblem(v, vars);
-  if (problem) throw new Error(`biến ${name}: ${problem}`);
+  if (problem) throw new Error(`${varWho(name).toLowerCase()}: ${problem}`);
   const q = quoteOf(v.kind);
-  const query = (await resolveVars(v.query, vars, { quote: q, target: v.kind, onProgress: opts.onProgress })).text;
+  const query = (await resolveVars(v.query, vars, { quote: q, target: v.kind, onProgress: opts.onProgress, self: v.name })).text;
   const rows: Record<string, unknown>[] = [];
   const sink: RowSink = {
     add: (doc) => {
@@ -826,7 +868,7 @@ export async function fetchVarRows(
       if (doc && typeof doc === 'object') rows.push(doc as Record<string, unknown>);
     },
   };
-  opts.onProgress?.(`Đang tải dữ liệu của biến ${name}…`);
+  opts.onProgress?.(`Đang tải dữ liệu của ${isTabVarName(name) ? 'tab' : 'biến'} ${name}…`);
   try {
     if (v.kind === 'es') await scanEs(v, query, fields, sink);
     else if (v.kind === 'mongo') await scanMongo(v, query, fields, sink);
@@ -912,12 +954,12 @@ export function varSuggestAt(
       .map((f) => ({ label: f.name, hint: f.hint, insert: `${lead}${f.name}${f.arg ? ':' : more ? '' : '}}'}` }));
     return { kind: 'pipe', word, from: caret - word.length, to: caret, items };
   }
-  const vm = /^\s*(\w*)$/.exec(inner);
+  const vm = /^\s*(@?\w*)$/.exec(inner);
   if (!vm) return null;
   const word = vm[1];
   const items = vars
     .filter((v) => v.name.toLowerCase().startsWith(word.toLowerCase()))
-    .map((v) => ({ label: v.name, hint: `biến · ${v.detail}`, insert: closed ? v.name : `${v.name}}}` }));
+    .map((v) => ({ label: v.name, hint: isTabVarName(v.name) ? v.detail : `biến · ${v.detail}`, insert: closed ? v.name : `${v.name}}}` }));
   return { kind: 'var', word, from: caret - word.length, to: caret, items };
 }
 

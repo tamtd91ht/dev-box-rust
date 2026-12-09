@@ -29,6 +29,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **MongoDB · PostgreSQL · Elasticsearch: dùng tab query đang mở làm biến — `{{@tên_tab.field}}`.** Query ở tab A lọc theo
+  kết quả của tab B mà không phải khai biến (`lib/tabVars.ts`). Mỗi tab (mọi kết nối, mọi loại) được dựng thành một biến
+  ảo rồi đi qua bộ giải biến sẵn có: chuỗi tab (A gọi B, B gọi C), một tab gọi nhiều tab, hàm xử lý `| oid`, trần số giá
+  trị. **Gọi vòng bị chặn trước khi chạy** và báo rõ đường vòng (`@a → @b → @a`), tab gọi chính nó cũng bị chặn.
+  - Tên biến = tên tab (bỏ dấu, ký tự lạ thành `_`); đặt tên tay bằng cách bấm đúp vào tab để tên đứng yên.
+  - Mỗi lần chạy, tab nguồn được CHẠY LẠI đầy đủ (dữ liệu mới); Mongo / ES bỏ qua limit, sort, size của tab nguồn, PG
+    dùng nguyên câu SQL (kể cả LIMIT).
+  - Nút **@ Tab** trên thanh tab: danh sách tab dùng được, chọn tab → gõ field (có gợi ý) → ⤵ Chèn. Gõ `{{@` trong ô
+    query cũng có gợi ý.
+  - Xuất Excel: "Lấy cột từ biến / tab" nhận cả tab, và tự đề nghị khi query đang lọc theo một tab.
+  - Tab của **Elasticsearch** giờ được nhớ lại khi mở app (index + body, `es.tabs.<kết nối>`), đặt tên được bằng bấm đúp.
+  - Body ES / filter Mongo có biến thì không tự chạy khi mở tab.
+- **Xuất Excel: "Bổ sung dữ liệu cho ô" theo từng cột** (nút `ƒ+`): thêm chuỗi bên trái / phải và/hoặc gọi **hàm tự viết
+  bằng JavaScript** (`v`, `row`, `i` + hàm tiện ích `str num pad date money get join empty`), có 9 mẫu bấm-là-chèn và ô
+  **xem trước** chạy ngay lúc gõ. Thứ tự: giá trị gốc → đổi giá trị → hàm → định dạng → thêm trái/phải. Ô trống giữ
+  trống trừ khi bật "áp cả cho ô trống". Hàm chạy trong Web Worker (`lib/cellFn*.ts`), quá 30 giây thì huỷ; lỗi ở dòng
+  nào thì dừng xuất và báo dòng + giá trị. Lưu cùng cấu hình xuất. Chọn JavaScript thay vì Java: chạy tại chỗ trong app,
+  không cần JDK, không tốn thời gian khởi động JVM, xem trước được tức thì.
+
+### Changed
+
+- Hướng dẫn trong hộp **𝑥 Biến** không còn mở sẵn: thành nút "📖 Cách dùng" dạng tooltip — rê chuột để xem, bấm để ghim
+  (`components/HelpTip.tsx`, dùng chung cho các hướng dẫn mới).
+
+_Chưa kiểm:_ đã thử trong trình duyệt trên server Next riêng (Mongo dev: tab gọi tab, chặn vòng, popover @ Tab, xem trước
+hàm, tooltip), và kiểm file Excel có hàm bằng script; chưa xuất file thật từ giao diện, chưa chạy tab PG / ES làm nguồn
+với dữ liệu thật, chưa thử trong app desktop.
+
 - **Giọng nói › Import file — làm lại theo file thật (danh sách phiên gọi + link ghi âm), nhanh hơn, dễ dùng hơn, hỏi được trợ lý AI.**
   - _Nhanh hơn:_ gộp dòng trùng (cùng file / cùng chữ + ngôn ngữ + nhà cung cấp chỉ chạy một lần, dòng sau dùng lại kết quả); chạy song song
     1–8 việc (đổi được lúc đang chạy) — với Whisper trên máy thì file sau được tải + giải mã sẵn trong lúc file trước nhận dạng; lỗi

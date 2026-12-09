@@ -20,12 +20,17 @@
 // bảng đổi giá trị (xem ValueMap trong lib/mongoReport.ts). Để trong ô mở rộng
 // chứ không bày thẳng ra dòng vì phần lớn cột không cần tới, mà dòng cột thì đã
 // chật sẵn. Nút hiện số luật + dấu ↵ khi đang bật wrap, khỏi phải mở ra xem.
+//
+// NÚT `ƒ+`: "Bổ sung dữ liệu cho ô" — thêm chuỗi bên trái / phải và/hoặc một hàm JavaScript tự viết (xem
+// lib/cellFnCore: vì sao là JS, biến v / row / i, hàm tiện ích). Có mẫu bấm-là-chèn và ô XEM TRƯỚC chạy ngay lúc gõ.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import SuggestInput, { type SuggestOption } from '../SuggestInput';
+import HelpTip from '../HelpTip';
+import { previewCellFn } from '@/lib/cellFn';
 import {
-  COLUMN_FORMATS, DEFAULT_SEP, DEFAULT_TIME_PATTERN, NO_COLUMN_PATH, TIME_UNITS, hasValueMap, isValidTimeZone,
-  type ColumnFormat, type ReportColumn, type TimeUnit, type ValueMap,
+  COLUMN_FORMATS, DEFAULT_SEP, DEFAULT_TIME_PATTERN, NO_COLUMN_PATH, TIME_UNITS, hasFill, hasValueMap, isValidTimeZone,
+  type CellFill, type ColumnFormat, type ReportColumn, type TimeUnit, type ValueMap,
 } from '@/lib/mongoReport';
 
 const PATTERN_OPTIONS: SuggestOption[] = [
@@ -89,7 +94,7 @@ export function hasDataColumn(columns: ColumnDraft[]): boolean {
 export function toReportColumns(columns: ColumnDraft[]): ReportColumn[] {
   return columns
     .filter((c) => c.path.trim())
-    .map(({ header, path, format, sep, map, timeUnit, pattern, tz, wrap }) => ({
+    .map(({ header, path, format, sep, map, timeUnit, pattern, tz, wrap, fill }) => ({
       header: header.trim() || path.trim(),
       path: path.trim(),
       format,
@@ -105,6 +110,10 @@ export function toReportColumns(columns: ColumnDraft[]): ReportColumn[] {
         ? { map: { rules: map.rules.filter((r) => r.when.trim() !== '' || r.to !== ''), fallback: map.fallback } }
         : {}),
       ...(wrap ? { wrap: true } : {}),
+      // Bổ sung dữ liệu: giữ nguyên chuỗi trái/phải (khoảng trắng có nghĩa), bỏ phần trống.
+      ...(hasFill(fill) && fill
+        ? { fill: { ...(fill.prefix ? { prefix: fill.prefix } : {}), ...(fill.suffix ? { suffix: fill.suffix } : {}), ...(fill.fn?.trim() ? { fn: fill.fn } : {}), ...(fill.onEmpty ? { onEmpty: true } : {}) } }
+        : {}),
     }));
 }
 
@@ -121,6 +130,8 @@ export default function ColumnMapper(props: ColumnMapperProps) {
   const { columns, setColumns, fieldSuggestions, placeholder, disabled } = props;
   /** Cột đang mở bảng đổi giá trị — mỗi lúc chỉ một, modal không đủ chỗ cho nhiều. */
   const [openMap, setOpenMap] = useState<number | null>(null);
+  /** Cột đang mở khung "Bổ sung dữ liệu cho ô". */
+  const [openFill, setOpenFill] = useState<number | null>(null);
 
   const patch = (key: number, p: Partial<ColumnDraft>) =>
     setColumns((cs) => cs.map((c) => (c.key === key ? { ...c, ...p } : c)));
@@ -174,10 +185,20 @@ export default function ColumnMapper(props: ColumnMapperProps) {
                   ].filter(Boolean).join('\n')}
                   onClick={() => setOpenMap((k) => (k === c.key ? null : c.key))}
                 >⋯{nRules > 0 ? ` ${nRules}` : ''}{c.wrap ? ' ↵' : ''}</button>
+                <button
+                  className={`chip-btn export-fillbtn${hasFill(c.fill) ? ' on' : ''}`}
+                  disabled={disabled || c.path === NO_COLUMN_PATH}
+                  aria-expanded={openFill === c.key}
+                  title={hasFill(c.fill)
+                    ? `Bổ sung dữ liệu cho ô:${c.fill?.prefix ? `\n· thêm trái "${c.fill.prefix}"` : ''}${c.fill?.suffix ? `\n· thêm phải "${c.fill.suffix}"` : ''}${c.fill?.fn?.trim() ? `\n· hàm: ${c.fill.fn.trim().slice(0, 80)}` : ''}`
+                    : 'Bổ sung dữ liệu cho ô: thêm chuỗi bên trái / phải, hoặc gọi hàm tự viết (JavaScript)'}
+                  onClick={() => setOpenFill((k) => (k === c.key ? null : c.key))}
+                >{hasFill(c.fill) ? (c.fill?.fn?.trim() ? 'ƒ ✓' : '+ ✓') : 'ƒ+'}</button>
                 <button className="chip-btn" title="Bỏ cột" disabled={disabled || columns.length <= 1}
                   onClick={() => {
                     setColumns((cs) => cs.filter((x) => x.key !== c.key));
                     setOpenMap((k) => (k === c.key ? null : k));
+                    setOpenFill((k) => (k === c.key ? null : k));
                   }}>✕</button>
               </div>
               {c.format === 'custom' && (
@@ -201,6 +222,15 @@ export default function ColumnMapper(props: ColumnMapperProps) {
                       onChange={(v) => patch(c.key, { tz: v })} />
                   </div>
                 </div>
+              )}
+              {openFill === c.key && (
+                <FillEditor
+                  value={c.fill}
+                  path={c.path}
+                  disabled={disabled}
+                  onChange={(fill) => patch(c.key, { fill })}
+                  onClose={() => setOpenFill(null)}
+                />
               )}
               {openMap === c.key && (
                 <ValueMapEditor
@@ -293,6 +323,153 @@ function ValueMapEditor({ value, disabled, onChange, onClose, wrap, onWrap }: {
         (thiếu field); ô <b>ghi ra Excel</b> để trống = ghi ô rỗng. Field là list object thì đổi từng phần tử
         rồi mới nối.
       </p>
+    </div>
+  );
+}
+
+/** Mẫu hàm bấm-là-chèn — phủ các nhu cầu hay gặp, sửa tiếp được. */
+const FN_SAMPLES: Array<{ label: string; code: string; hint: string }> = [
+  { label: 'VIẾT HOA', code: 'str(v).toUpperCase()', hint: 'abc → ABC' },
+  { label: 'Bỏ khoảng trắng', code: 'str(v).trim()', hint: '"  a b  " → "a b"' },
+  { label: 'Đệm số 0', code: 'pad(v, 6)', hint: '42 → 000042' },
+  { label: 'Định dạng ngày', code: 'date(v, "dd/MM/yyyy HH:mm", "Asia/Ho_Chi_Minh")', hint: 'epoch / ISO → 09/12/2026 14:05' },
+  { label: 'Tiền VN', code: 'money(v)', hint: '1234567.5 → 1.234.567,5' },
+  { label: 'Che bớt', code: 'str(v).slice(0, 3) + "****" + str(v).slice(-3)', hint: '0912345678 → 091****678' },
+  { label: 'Ghép field khác', code: 'v + " - " + str(get(row, "name"))', hint: 'lấy thêm field của cùng dòng' },
+  { label: 'Nếu… thì…', code: 'v === "active" ? "Đang dùng" : "Ngừng"', hint: 'điều kiện ba ngôi' },
+  { label: 'Nhiều dòng', code: 'if (num(v) === null) return "?";\nif (num(v) >= 1000000) return "Lớn";\nreturn "Nhỏ";', hint: 'thân hàm có return' },
+];
+
+/** Giá trị thử: gõ số / true / [..] / {..} thì hiểu theo JSON, còn lại là chuỗi. */
+function parseTestValue(s: string): unknown {
+  if (s === '') return '';
+  try { return JSON.parse(s); } catch { return s; }
+}
+
+const showValue = (v: unknown) => (v === null || v === undefined ? '(trống)' : typeof v === 'string' ? v : JSON.stringify(v));
+
+/**
+ * Khung "Bổ sung dữ liệu cho ô": thêm trái / phải + hàm JS, xem trước ngay lúc gõ (chạy trong worker có hạn giờ).
+ */
+function FillEditor({ value, path, disabled, onChange, onClose }: {
+  value?: CellFill;
+  path: string;
+  disabled?: boolean;
+  onChange: (fill: CellFill) => void;
+  onClose: () => void;
+}) {
+  const fill = value ?? {};
+  const set = (p: Partial<CellFill>) => onChange({ ...fill, ...p });
+  const [test, setTest] = useState('');
+  const [out, setOut] = useState<{ value: unknown } | { error: string } | null>(null);
+  const code = fill.fn ?? '';
+
+  // Xem trước: debounce nhẹ, chạy trong worker (vòng lặp vô hạn chỉ làm ô xem trước báo quá giờ, không treo app).
+  useEffect(() => {
+    let alive = true;
+    const t = setTimeout(async () => {
+      const v = parseTestValue(test);
+      const row = path ? { [path.split('.')[0]]: v } : {};
+      const r = code.trim() ? await previewCellFn(code, v, row, !!fill.onEmpty) : { value: v };
+      if (alive) setOut(r);
+    }, 250);
+    return () => { alive = false; clearTimeout(t); };
+  }, [code, test, path, fill.onEmpty]);
+
+  const finalText = out && 'value' in out
+    ? (out.value === null || out.value === '' || out.value === undefined) && !fill.onEmpty
+      ? '(trống)'
+      : `${fill.prefix ?? ''}${out.value === null || out.value === undefined ? '' : typeof out.value === 'string' ? out.value : JSON.stringify(out.value)}${fill.suffix ?? ''}`
+    : null;
+
+  return (
+    <div className="export-map export-fill">
+      <div className="export-map-head">
+        <b>Bổ sung dữ liệu cho ô</b>
+        <span>thêm chuỗi trái / phải, hoặc gọi hàm tự viết</span>
+        <HelpTip title="Bổ sung dữ liệu cho ô — cách dùng" width={560}>
+          <p><b>Thứ tự xử lý một ô:</b> giá trị gốc → đổi giá trị (⋯) → <b>hàm</b> → định dạng cột → <b>thêm trái / phải</b>.</p>
+          <p><b>Hàm viết bằng JavaScript</b> — một biểu thức (<code>str(v).toUpperCase()</code>) hoặc nhiều dòng có <code>return</code>.
+            Cú pháp gần Java: <code>v.substring(0, 3)</code>, <code>a ? b : c</code>, <code>if / else</code>; khác Java: chuỗi có
+            <code>.length</code> (không có ngoặc), so sánh bằng <code>===</code>.</p>
+          <table className="qv-syntax"><tbody>
+            <tr><td><code>v</code></td><td>giá trị của ô (field là list thì <code>v</code> là mảng)</td></tr>
+            <tr><td><code>row</code></td><td>nguyên dòng dữ liệu — <code>row.status</code>, <code>get(row, "profile.phone")</code></td></tr>
+            <tr><td><code>i</code></td><td>số thứ tự dòng, từ 0</td></tr>
+            <tr><td><code>str(v)</code> · <code>num(v)</code></td><td>chuỗi an toàn (trống → "") · số hoặc null</td></tr>
+            <tr><td><code>pad(v, 6)</code></td><td>đệm số 0 bên trái → 000042</td></tr>
+            <tr><td><code>date(v, "dd/MM/yyyy", tz)</code></td><td>epoch giây/ms hoặc chuỗi ISO → ngày theo pattern</td></tr>
+            <tr><td><code>money(v)</code></td><td>số kiểu Việt Nam 1.234.567,5</td></tr>
+            <tr><td><code>join(v, " | ")</code> · <code>empty(v)</code></td><td>nối mảng · kiểm ô rỗng</td></tr>
+          </tbody></table>
+          <ul className="qv-notes">
+            <li>Ô <b>trống</b> mặc định giữ trống, hàm không chạy trên nó (khỏi phải kiểm null). Bật “áp cả ô trống” nếu muốn điền giá trị cho ô trống.</li>
+            <li>Thêm chuỗi trái / phải biến ô thành <b>chữ</b> (cột số sẽ không cộng được trong Excel).</li>
+            <li>Hàm lỗi ở dòng nào thì việc xuất dừng lại và báo đúng dòng + giá trị. Hàm chạy trong luồng riêng, quá 30 giây thì bị huỷ.</li>
+            <li>Cấu hình (kể cả hàm) được lưu cùng “cấu hình xuất” để dùng lại.</li>
+          </ul>
+        </HelpTip>
+        <span style={{ flex: 1 }} />
+        <button className="chip-btn" onClick={onClose} title="Thu lại">▲</button>
+      </div>
+
+      <div className="export-fill-affix">
+        <label>Thêm bên trái
+          <input className="input mono" value={fill.prefix ?? ''} disabled={disabled} placeholder='vd. "+84 " hoặc "KH-"'
+            onChange={(e) => set({ prefix: e.target.value })} />
+        </label>
+        <span className="export-fill-cell">giá trị</span>
+        <label>Thêm bên phải
+          <input className="input mono" value={fill.suffix ?? ''} disabled={disabled} placeholder='vd. " đ" hoặc "%"'
+            onChange={(e) => set({ suffix: e.target.value })} />
+        </label>
+        <label className="export-fill-check" title="Mặc định ô trống giữ trống: không thêm chuỗi, không gọi hàm">
+          <input type="checkbox" checked={!!fill.onEmpty} disabled={disabled} onChange={(e) => set({ onEmpty: e.target.checked })} />
+          áp cả cho ô trống
+        </label>
+      </div>
+
+      <div className="export-map-head">
+        <b>Hàm</b>
+        <span>JavaScript · biến <code>v</code>, <code>row</code>, <code>i</code> — bấm một mẫu để chèn</span>
+      </div>
+      <div className="export-fill-samples">
+        {FN_SAMPLES.map((x) => (
+          <button key={x.label} className="chip-btn" disabled={disabled} title={`${x.code}\n\n${x.hint}`}
+            onClick={() => set({ fn: x.code })}>{x.label}</button>
+        ))}
+        {code && <button className="chip-btn" disabled={disabled} onClick={() => set({ fn: '' })} title="Bỏ hàm">✕ bỏ hàm</button>}
+      </div>
+      <textarea
+        className="input mono export-fill-code"
+        value={code}
+        disabled={disabled}
+        spellCheck={false}
+        rows={Math.min(8, Math.max(2, code.split('\n').length + 1))}
+        placeholder={'vd.  str(v).toUpperCase()\nhoặc nhiều dòng:  if (v > 100) return "Cao"; return "Thấp";'}
+        onChange={(e) => set({ fn: e.target.value })}
+        onKeyDown={(e) => {
+          // Tab chèn 2 dấu cách thay vì nhảy ô — đang viết code.
+          if (e.key === 'Tab' && !e.shiftKey) {
+            e.preventDefault();
+            const ta = e.currentTarget;
+            const a = ta.selectionStart; const b = ta.selectionEnd;
+            set({ fn: `${code.slice(0, a)}  ${code.slice(b)}` });
+            requestAnimationFrame(() => ta.setSelectionRange(a + 2, a + 2));
+          }
+        }}
+      />
+
+      <div className="export-fill-try">
+        <span className="xhint">Thử với giá trị</span>
+        <input className="input mono" value={test} disabled={disabled} placeholder='vd. 0912345678 · 1733720000 · "abc"'
+          title="Gõ số / true / [..] / {..} thì hiểu theo JSON, còn lại là chuỗi"
+          onChange={(e) => setTest(e.target.value)} />
+        <span className="export-map-arrow">→</span>
+        {out && 'error' in out
+          ? <span className="export-fill-out err">⚠ {out.error}</span>
+          : <span className="export-fill-out" title={out && 'value' in out ? showValue(out.value) : ''}>{finalText ?? '…'}</span>}
+      </div>
     </div>
   );
 }
