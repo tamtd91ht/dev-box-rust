@@ -4,9 +4,10 @@
 // đổi giá trị), lưu/nạp cấu hình theo tên, xác nhận số dòng rồi tải toàn bộ + dựng .xlsx ở trình duyệt (ExcelJS nạp động).
 // Từng loại chỉ cung cấp: đếm (countRows) và cách tải hết các dòng (fetchRows) — phân trang tuỳ backend.
 
-import { useCallback, useMemo, useState } from 'react';
-import { buildReportXlsx, explodeRows, reportFilename, columnInput, MAX_EXPORT_ROWS, NO_COLUMN_PATH } from '@/lib/mongoReport';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { buildReportXlsx, explodeRows, reportFilename, columnInput, MAX_EXPORT_ROWS, NO_COLUMN_PATH, COMPUTED_PATH } from '@/lib/mongoReport';
 import { runCellFns } from '@/lib/cellFn';
+import { fnRefs, mergeFnRefs } from '@/lib/cellFnCore';
 import { pickSaveTarget } from '@/lib/saveFile';
 import { loadQueryVars } from '@/lib/esQueryVars';
 import { tabQueryVars } from '@/lib/tabVars';
@@ -99,12 +100,65 @@ export default function ExportDialog(props: ExportDialogProps) {
     });
   }, []);
 
-  // Phép nối được dùng = có cột trỏ vào "~alias…"; phép nối khai mà không cột nào dùng thì bỏ qua (không tốn request).
+  // Field / phép nối mà HÀM của các cột nhắc tới (`row.fileName`, `q1.callId`) — phải tải về dù không cột nào khai.
+  const aliases = useMemo(() => joins.map((j) => j.alias), [joins]);
+  const fnUse = useMemo(
+    () => mergeFnRefs(validColumns.map((c) => (c.fill?.fn?.trim() ? fnRefs(c.fill.fn, aliases) : null))),
+    [validColumns, aliases],
+  );
+  // Phép nối được dùng = có cột trỏ vào "~alias…" hoặc hàm của cột dùng tới; khai mà không dùng thì bỏ qua (không tốn request).
   const usedJoins = useMemo(() => {
     if (!allowJoin) return [];
     const used = new Set(validColumns.map((c) => splitJoinPath(c.path.trim())?.alias).filter((a): a is string => !!a));
+    for (const a of Object.keys(fnUse.joins)) used.add(a);
     return joins.filter((j) => used.has(j.alias));
-  }, [allowJoin, joins, validColumns]);
+  }, [allowJoin, joins, validColumns, fnUse]);
+  /** Field cấp 1 cần tải của dữ liệu đang xuất + field cần của từng phép nối (null = mọi field). */
+  const fetchPlan = useMemo(() => {
+    // __no là số thứ tự dựng ở client, __fn là cột tính toán — không phải field của dữ liệu.
+    // Field list cần tách cũng phải được tải về dù không có cột nào trỏ vào nó.
+    // Cột "~alias.…" là cột nối (lấy từ bên kia), không phải field của dữ liệu này — thay bằng field khoá của phép nối.
+    const paths = [...new Set([
+      ...validColumns.map((c) => c.path).filter((p) => !isJoinPath(p)),
+      ...(explode ? [explode] : []),
+      ...usedJoins.map((j) => j.sourceField),
+      ...fnUse.fields,
+    ].map((p) => p.trim().split('.')[0]))].filter((t) => t !== NO_COLUMN_PATH && t !== COMPUTED_PATH && t);
+    const need: Record<string, string[] | null> = {};
+    for (const j of usedJoins) {
+      const mine = validColumns.map((c) => splitJoinPath(c.path.trim())).filter((s) => s && s.alias === j.alias);
+      const fromFn = fnUse.joins[j.alias];
+      need[j.alias] = mine.some((s) => s && !s.rest) || fromFn === null
+        ? null
+        : [...new Set([...mine.map((s) => s!.rest.split('.')[0]), ...(fromFn ?? []).map((f) => f.split('.')[0])])];
+    }
+    return { paths, need };
+  }, [validColumns, explode, usedJoins, fnUse]);
+
+  // DÒNG MẪU cho ô xem trước của hàm: 5 dòng đầu của đúng tập sẽ xuất, đã nối dữ liệu biến / tab. Chỉ tải khi có
+  // khung hàm đang mở (wantSample), và tải lại khi field / phép nối cần đổi.
+  const [wantSample, setWantSample] = useState(false);
+  const [sample, setSample] = useState<{ rows: Record<string, unknown>[] | null; loading: boolean; error: string | null }>({ rows: null, loading: false, error: null });
+  const sampleKey = useMemo(() => JSON.stringify({ p: fetchPlan.paths, n: fetchPlan.need, j: usedJoins }), [fetchPlan, usedJoins]);
+  const fetchRowsRef = useRef(fetchRows);
+  fetchRowsRef.current = fetchRows;
+  useEffect(() => {
+    if (!wantSample) return;
+    let alive = true;
+    const t = setTimeout(async () => {
+      setSample((s) => ({ ...s, loading: true, error: null }));
+      try {
+        const got = await fetchRowsRef.current({ paths: fetchPlan.paths, max: 5, onProgress: () => {} });
+        const rows = got.rows.slice(0, 5);
+        if (usedJoins.length) await enrichRows(rows, usedJoins, fetchPlan.need, { vars });
+        if (alive) setSample({ rows, loading: false, error: null });
+      } catch (e) {
+        if (alive) setSample({ rows: null, loading: false, error: (e as Error).message });
+      }
+    }, 700);
+    return () => { alive = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantSample, sampleKey]);
   const unknownJoinCols = useMemo(
     () => (allowJoin ? validColumns.filter((c) => { const a = splitJoinPath(c.path.trim())?.alias; return a !== undefined && !joins.some((j) => j.alias === a); }) : []),
     [allowJoin, joins, validColumns],
@@ -147,14 +201,7 @@ export default function ExportDialog(props: ExportDialogProps) {
     if (!save) return;
     setBusy(true);
     try {
-      // __no là số thứ tự dựng ở client, không phải field của dữ liệu.
-      // Field list cần tách cũng phải được tải về dù không có cột nào trỏ vào nó.
-      // Cột "~alias.…" là cột nối (lấy từ bên kia), không phải field của dữ liệu này — thay bằng field khoá của phép nối.
-      const paths = [...new Set([
-        ...validColumns.map((c) => c.path).filter((p) => !isJoinPath(p)),
-        ...(explode ? [explode] : []),
-        ...usedJoins.map((j) => j.sourceField),
-      ].map((p) => p.trim().split('.')[0]))].filter((t) => t !== NO_COLUMN_PATH && t);
+      const { paths, need } = fetchPlan;
       const fetched = await fetchRows({
         paths,
         max: MAX_EXPORT_ROWS,
@@ -164,11 +211,6 @@ export default function ExportDialog(props: ExportDialogProps) {
       // Nối cột: gom khoá khác nhau của A, hỏi bên kia theo lô, gắn kết quả vào từng dòng (trước khi tách dòng).
       let joinNote = '';
       if (usedJoins.length) {
-        const need: Record<string, string[] | null> = {};
-        for (const j of usedJoins) {
-          const mine = validColumns.map((c) => splitJoinPath(c.path.trim())).filter((s) => s && s.alias === j.alias);
-          need[j.alias] = mine.some((s) => s && !s.rest) ? null : [...new Set(mine.map((s) => s!.rest.split('.')[0]))];
-        }
         const stats = await enrichRows(fetched.rows, usedJoins, need, { onProgress: setProgress, vars });
         joinNote = stats.map((s) => `nối ${s.alias}: ${s.matched.toLocaleString('en-US')}/${fetched.rows.length.toLocaleString('en-US')} dòng khớp${s.truncated ? ' (có khoá khớp quá nhiều, đã cắt)' : ''}`).join(' · ');
       }
@@ -192,10 +234,14 @@ export default function ExportDialog(props: ExportDialogProps) {
       let fnValues: Map<number, unknown[]> | undefined;
       if (fnCols.length) {
         setProgress(`Đang chạy hàm của ${fnCols.length} cột… ${rows.length.toLocaleString('en-US')} dòng`);
-        const needRow = fnCols.some(({ c }) => /\b(row|get)\b/.test(c.fill!.fn!));
+        // Gửi nguyên dòng sang worker khi hàm cần (row / get / dữ liệu nối) — không thì chỉ gửi giá trị của ô.
+        const needRow = fnCols.some(({ c }) => c.path === COMPUTED_PATH || /\b(row|get|all)\b/.test(c.fill!.fn!)
+          || aliases.some((a) => new RegExp(`(?<![\\w$.])${a}(?![\\w$])`).test(c.fill!.fn!)));
         const r = await runCellFns({
-          cols: fnCols.map(({ c, i }) => ({ id: i, label: c.header, code: c.fill!.fn!, onEmpty: !!c.fill!.onEmpty, values: rows.map((d) => columnInput(d, c)) })),
+          // Cột tính toán không có giá trị ô → hàm luôn chạy.
+          cols: fnCols.map(({ c, i }) => ({ id: i, label: c.header, code: c.fill!.fn!, onEmpty: c.path === COMPUTED_PATH || !!c.fill!.onEmpty, values: rows.map((d) => columnInput(d, c)) })),
           rows: needRow ? rows : null,
+          aliases,
         });
         if (!r.ok) throw new Error(r.error);
         fnValues = new Map(r.out.map((o) => [o.id, o.values]));
@@ -277,6 +323,9 @@ export default function ExportDialog(props: ExportDialogProps) {
               fieldSuggestions={allSuggestions}
               placeholder={placeholder ?? 'field code (vd. user.name)'}
               disabled={busy}
+              aliases={allowJoin ? aliases : []}
+              sample={sample}
+              onWantSample={setWantSample}
             />
           </div>
 

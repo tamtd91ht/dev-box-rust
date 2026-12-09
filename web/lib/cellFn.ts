@@ -30,8 +30,8 @@ export function runCellFns(job: CellFnJob, timeoutMs = CELL_FN_TIMEOUT_MS): Prom
 }
 
 /** Xem trước một giá trị (lúc đang gõ hàm). */
-export async function previewCellFn(code: string, value: unknown, row: unknown, onEmpty: boolean): Promise<{ value: unknown } | { error: string }> {
-  const r = await runCellFns({ cols: [{ id: 0, label: 'xem trước', code, onEmpty, values: [value] }], rows: [row] }, CELL_FN_PREVIEW_TIMEOUT_MS);
+export async function previewCellFn(code: string, value: unknown, row: unknown, onEmpty: boolean, aliases: string[] = []): Promise<{ value: unknown } | { error: string }> {
+  const r = await runCellFns({ cols: [{ id: 0, label: 'xem trước', code, onEmpty, values: [value] }], rows: [row], aliases }, CELL_FN_PREVIEW_TIMEOUT_MS);
   if (!r.ok) return { error: r.error.replace(/^Cột "xem trước": (hàm lỗi ở dòng 1 \([^)]*\): )?/, '') };
   return { value: r.out[0].values[0] };
 }

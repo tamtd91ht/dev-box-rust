@@ -90,6 +90,7 @@ export function hasFill(f?: CellFill): boolean {
 
 /** Giá trị vào của một ô TRƯỚC hàm / định dạng: field (đi xuyên list) → bảng đổi giá trị. */
 export function columnInput(doc: unknown, c: ReportColumn): unknown {
+  if (c.path === COMPUTED_PATH) return null;
   return applyValueMap(collectByPath(doc, c.path), c.map);
 }
 
@@ -144,6 +145,9 @@ export const MAX_EXPORT_ROWS = 100_000;
 
 /** Pseudo field path: sequential row number (1..n) instead of a document value. */
 export const NO_COLUMN_PATH = '__no';
+
+/** Pseudo field path: CỘT TÍNH TOÁN — không gắn field nào, giá trị do hàm `fill.fn` tính từ cả dòng. */
+export const COMPUTED_PATH = '__fn';
 
 export interface ReportMeta {
   title: string;

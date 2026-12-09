@@ -29,6 +29,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Xuất Excel: cột tính toán — cột = f(field A, field B…)** (nút "ƒ Thêm cột tính toán"). Cột không gắn field, giá trị do
+  hàm JavaScript tính từ cả dòng, luôn chạy trên mọi dòng. Vd. file ghi âm lúc ở `recordingFileName`, lúc phải dựng từ
+  `fileName`: `first(row.recordingFileName, row.fileName && "https://cdn/rec/" + row.fileName)`.
+  - Hàm (của cột tính toán lẫn cột thường) dùng thẳng dữ liệu **biến / tab đang nối** theo tên: `q1.fileName`, tab
+    `@orders` → `orders.total` (bản ghi khớp đầu tiên), `all.q1` = mọi bản ghi khớp. Hàm tiện ích mới `first(a, b, …)`.
+  - **Tự dò field mà hàm dùng** (`row.x`, `get(row, "a.b")`, `q1.x`) rồi tải thêm khi xuất và tự bật phép nối tương ứng —
+    trước đây field chỉ dùng trong hàm (không cột nào khai) luôn rỗng mà không báo. Dưới ô hàm có dòng "Hàm dùng: …";
+    chỗ đọc `row[x]` không dò được thì cảnh báo.
+  - **Xem trước trên 5 dòng đầu của dữ liệu thật** (đã nối biến / tab), thay cho chỉ gõ tay một giá trị (vẫn giữ ô thử tay
+    cho cột thường). Chip field của dòng và của biến / tab đang nối, bấm là chèn vào chỗ con trỏ.
+
+_Chưa kiểm:_ đã thử trong trình duyệt trên server Next riêng (Mongo dev: cột tính toán, xem trước 5 dòng, nối tab
+`@zaloapi_messages` dùng trong hàm) và kiểm file Excel có cột tính toán bằng script; chưa bấm xuất file thật từ giao diện,
+chưa thử với ES / PG, chưa thử trong app desktop. Dòng mẫu được tải bằng chính hàm tải dữ liệu xuất với trần 5 dòng — với
+nguồn tải theo trang lớn có thể tải nhiều hơn 5 dòng rồi mới cắt.
+
 - **MongoDB · PostgreSQL · Elasticsearch: dùng tab query đang mở làm biến — `{{@tên_tab.field}}`.** Query ở tab A lọc theo
   kết quả của tab B mà không phải khai biến (`lib/tabVars.ts`). Mỗi tab (mọi kết nối, mọi loại) được dựng thành một biến
   ảo rồi đi qua bộ giải biến sẵn có: chuỗi tab (A gọi B, B gọi C), một tab gọi nhiều tab, hàm xử lý `| oid`, trần số giá
