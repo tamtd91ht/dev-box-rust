@@ -37,19 +37,29 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { STT_DEFAULT_MODEL, STT_LANGS, STT_LIMITS, STT_MODELS, TTS_PART, type SttPoll, type SttStatus } from './speech';
+import {
+  SENSEVOICE_LANGS, SENSEVOICE_MODEL, SENSEVOICE_PROVIDER, STT_DEFAULT_MODEL, STT_LANGS, STT_LIMITS, STT_MODELS, TTS_PART,
+  type SttPoll, type SttStatus,
+} from './speech';
 import { DEFAULT_PROVIDER } from './speechProviders';
 import { callStt, callTts, providerGet } from './speechProviderServer';
 
 const SAMPLE_RATE = 16_000;
 const MODEL_DIR = path.join(process.cwd(), 'data', 'models');
-const WORKER = path.join(process.cwd(), 'scripts', 'stt-worker.cjs');
+/** Engine chạy trên máy: Whisper (mặc định) hoặc SenseVoice Small — mỗi engine một script worker, chung giao thức. */
+type Engine = 'whisper' | 'sensevoice';
+const WORKER: Record<Engine, string> = {
+  whisper: path.join(process.cwd(), 'scripts', 'stt-worker.cjs'),
+  sensevoice: path.join(process.cwd(), 'scripts', 'sensevoice-worker.cjs'),
+};
 const KEEP_DONE_MS = 10 * 60_000;
 
 interface Job {
   id: string;
-  /** id nhà cung cấp API; null = mặc định (Whisper trên máy). */
+  /** id nhà cung cấp API; null = chạy trên máy (engine ở `engine`). */
   provider: string | null;
+  /** Engine trên máy khi `provider` null. */
+  engine: Engine;
   /** Để huỷ lượt gọi API đang chờ. */
   abort: AbortController | null;
   model: string;
@@ -77,8 +87,9 @@ type WorkerMsg =
   | { type: 'done'; id: string; text: string; language?: string | null }
   | { type: 'error'; id: string; error: string };
 
-/** Một tiến trình Whisper trong nhóm. */
+/** Một tiến trình nhận dạng trong nhóm (Whisper hoặc SenseVoice). */
 interface Slot {
+  engine: Engine;
   child: ChildProcess | null;
   /** Số luồng onnxruntime tiến trình này được fork với (0 = để onnxruntime tự chọn — như trước khi có nhóm). */
   threads: number;
@@ -127,6 +138,11 @@ export function setSttWorkers(n: number): void {
   dispatch();
 }
 
+const senseVoiceDir = path.join(MODEL_DIR, ...SENSEVOICE_MODEL.repo.split('/'));
+const senseVoiceCached = () => SENSEVOICE_MODEL.files.every((f) => existsSync(path.join(senseVoiceDir, f)));
+/** Model của job đã nằm trên máy chưa (chưa thì lần chạy này sẽ tải về). */
+const jobModelCached = (job: Job) => (job.engine === 'sensevoice' ? senseVoiceCached() : modelCached(job.model));
+
 const modelCached = (id: string) =>
   existsSync(path.join(MODEL_DIR, ...id.split('/'), 'onnx', 'decoder_model_merged_quantized.onnx'))
   && existsSync(path.join(MODEL_DIR, ...id.split('/'), 'onnx', 'encoder_model_quantized.onnx'));
@@ -144,22 +160,30 @@ function sweep(): void {
 export function sttStatus(): SttStatus {
   return {
     models: STT_MODELS.map((m) => ({ ...m, cached: modelCached(m.id) })),
+    senseVoice: { cached: senseVoiceCached(), sizeMb: SENSEVOICE_MODEL.sizeMb },
     busy: store().slots.some((x) => x.current !== null),
   };
 }
 
 export function sttStart(body: Record<string, unknown>): { id: string } {
-  const provider = typeof body.provider === 'string' && body.provider && body.provider !== DEFAULT_PROVIDER ? body.provider : null;
-  // Model Whisper chỉ có nghĩa với nhà cung cấp mặc định.
-  const model = provider ? STT_DEFAULT_MODEL : STT_MODELS.find((m) => m.id === body.model)?.id;
+  const engine: Engine = body.provider === SENSEVOICE_PROVIDER ? 'sensevoice' : 'whisper';
+  const provider = engine === 'sensevoice' || typeof body.provider !== 'string' || !body.provider || body.provider === DEFAULT_PROVIDER
+    ? null : body.provider;
+  // Model Whisper chỉ có nghĩa với Whisper trên máy (SenseVoice chỉ có một model).
+  const model = provider || engine === 'sensevoice' ? STT_DEFAULT_MODEL : STT_MODELS.find((m) => m.id === body.model)?.id;
   if (!model) throw new Error(`model: ${STT_MODELS.map((m) => m.id).join(' | ')}`);
-  const language = STT_LANGS.find((l) => l.id === body.language)?.id;
-  if (!language) throw new Error(`language: ${STT_LANGS.map((l) => l.id).join(' | ')}`);
+  const langs = engine === 'sensevoice' ? SENSEVOICE_LANGS : STT_LANGS;
+  const language = langs.find((l) => l.id === body.language)?.id;
+  if (!language) {
+    throw new Error(engine === 'sensevoice'
+      ? `SenseVoice không hỗ trợ ngôn ngữ "${String(body.language)}" — chỉ nhận: ${langs.map((l) => l.id).join(', ')}`
+      : `language: ${langs.map((l) => l.id).join(' | ')}`);
+  }
   if (!provider && typeof body.workers === 'number') setSttWorkers(body.workers);
   sweep();
   const job: Job = {
     id: `stt_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
-    provider, abort: null, model, language, detected: null, chunks: [], bytes: 0, status: 'uploading', progress: 0, loadPct: null,
+    provider, engine, abort: null, model, language, detected: null, chunks: [], bytes: 0, status: 'uploading', progress: 0, loadPct: null,
     text: '', error: null, seconds: 0, createdAt: Date.now(), startedAt: null, endedAt: null,
   };
   store().jobs.set(job.id, job);
@@ -276,11 +300,24 @@ function dispatch(): void {
     if (!s.queue.length) return;
     // Model chưa có trên máy: chỉ MỘT tiến trình chạy (nó tải model về) — nhiều tiến trình cùng ghi một thư mục
     // cache là hỏng file. Tải xong (job đầu chạy xong) thì nhóm mới mở rộng.
-    if (!modelCached(s.queue[0].model) && s.slots.some((x) => x.current)) return;
-    let slot = s.slots.slice(0, s.size).find((x) => !x.current);
+    const next = s.queue[0];
+    if (!jobModelCached(next) && s.slots.some((x) => x.current)) return;
+    // Ưu tiên tiến trình rảnh CÙNG engine (model đã nạp sẵn); nhóm chưa đủ thì mở thêm; hết chỗ thì thay một tiến
+    // trình rảnh khác engine (đổi nhà cung cấp giữa chừng: Whisper → SenseVoice).
+    const live = s.slots.slice(0, s.size);
+    let slot = live.find((x) => !x.current && x.engine === next.engine);
     if (!slot && s.slots.length < s.size) {
-      slot = { child: null, threads: threadsFor(s.size), current: null };
+      slot = { engine: next.engine, child: null, threads: threadsFor(s.size), current: null };
       s.slots.push(slot);
+    }
+    if (!slot) {
+      const other = live.find((x) => !x.current);
+      if (other) {
+        killSlot(other);
+        other.engine = next.engine;
+        other.threads = threadsFor(s.size);
+        slot = other;
+      }
     }
     if (!slot) return;
     runJob(s.queue.shift()!, slot);
@@ -308,7 +345,7 @@ function worker(slot: Slot): ChildProcess {
   // Server của bản desktop chạy bằng Electron-làm-Node (process.execPath là
   // electron.exe) → tiến trình con cũng phải mang ELECTRON_RUN_AS_NODE, không
   // thì nó mở ra một cửa sổ app thay vì chạy script.
-  const child = fork(WORKER, [], {
+  const child = fork(WORKER[slot.engine], [], {
     cwd: process.cwd(),
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', STT_THREADS: String(slot.threads) },
     serialization: 'advanced',
@@ -350,7 +387,8 @@ function runJob(job: Job, slot: Slot): void {
   try {
     worker(slot).send({
       type: 'run', id: job.id, model: job.model, language: job.language, pcm,
-      modelDir: MODEL_DIR, downloading: !modelCached(job.model),
+      modelDir: MODEL_DIR, downloading: !jobModelCached(job),
+      ...(job.engine === 'sensevoice' ? { repo: SENSEVOICE_MODEL.repo, files: SENSEVOICE_MODEL.files } : {}),
     }, (err) => {
       if (!err || slot.current?.job !== job) return;
       slot.current = null;

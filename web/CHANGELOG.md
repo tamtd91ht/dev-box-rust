@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Giọng nói › STT: thêm nhà cung cấp "SenseVoice Small — chạy trên máy" cạnh Whisper.** Chọn ở ô "Nhà cung cấp"
+  (Import file và nhận dạng một file). Model SenseVoice của Alibaba, bản ONNX int8 của sherpa-onnx, chạy bằng thư viện
+  mới `sherpa-onnx-node` (2.0.4) trong tiến trình con `scripts/sensevoice-worker.cjs`, dùng chung nhóm tiến trình song
+  song với Whisper (`lib/speechServer.ts`, ô "SenseVoice song song"). Model ~240 MB tự tải từ Hugging Face lần dùng đầu
+  vào `data/models/` (tải ra `.part` rồi đổi tên). Không tự hồi quy nên nhanh hơn Whisper nhiều, nhưng **chỉ tối ưu
+  tiếng Trung, Quảng Đông, Anh, Nhật, Hàn** — danh sách ngôn ngữ đổi theo nhà cung cấp, ngôn ngữ không hỗ trợ (vd
+  tiếng Việt) bị chặn trước khi chạy; dòng có cột ngôn ngữ ngoài danh sách thành lỗi, đổi về Whisper rồi "Chạy lại
+  dòng lỗi" được. Đổi nguồn giữa chừng: ⏸ Tạm dừng → chọn nhà cung cấp khác (Whisper / SenseVoice / API) → ▶ Tiếp tục
+  (có dòng hướng dẫn trên giao diện); cột "Nhà cung cấp" trong Excel ghi nguồn từng dòng. Nhóm tiến trình: thiếu chỗ
+  thì thay tiến trình rảnh khác engine.
+  _Đã kiểm:_ `tsc`, `next build`; chạy worker thật (tải model 22 s, nạp 2,5 s, 6 s âm thanh tổng hợp nhận trong 0,5 s,
+  giao thức IPC đúng). _Chưa kiểm:_ độ chính xác trên giọng nói thật, đổi nguồn giữa chừng và chạy qua server trong app
+  desktop, RAM mỗi tiến trình.
+
 - **Giọng nói › Import file: Whisper trên máy chạy song song thật + nâng trần "Song song" lên 32.** Trước đây chọn
   1–8 việc song song nhưng server chỉ có MỘT tiến trình Whisper (`lib/speechServer.ts` xếp hàng từng job) nên thực
   chất vẫn tuần tự. Giờ server giữ một **nhóm tiến trình** (ô mới "Whisper song song", 1 … nửa số luồng CPU, tối đa

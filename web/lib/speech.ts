@@ -39,6 +39,34 @@ export const STT_LANGS: { id: string; label: string }[] = [
   { id: 'ar', label: 'العربية' },
 ];
 
+// ── SenseVoice Small — nhà cung cấp STT thứ hai chạy TRÊN MÁY ───────────────
+// Model của Alibaba (FunAudioLLM), bản ONNX int8 của sherpa-onnx, chạy bằng thư viện `sherpa-onnx-node` trong tiến
+// trình con riêng (scripts/sensevoice-worker.cjs), dùng chung nhóm tiến trình với Whisper (lib/speechServer).
+// Không tự hồi quy → nhanh hơn Whisper nhiều, nhưng CHỈ tối ưu 5 ngôn ngữ: Trung (phổ thông), Quảng Đông, Anh,
+// Nhật, Hàn — không có tiếng Việt / Đông Nam Á. Model ~240 MB tải từ Hugging Face ở lần dùng đầu.
+
+/** id "nhà cung cấp" của SenseVoice — đứng cạnh DEFAULT_PROVIDER (Whisper) và id của nhà cung cấp API. */
+export const SENSEVOICE_PROVIDER = 'local:sensevoice';
+export const SENSEVOICE_NAME = 'SenseVoice Small — chạy trên máy';
+export const SENSEVOICE_MODEL = {
+  /** Thư mục trong data/models/ (cùng tên repo trên Hugging Face). */
+  repo: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
+  files: ['model.int8.onnx', 'tokens.txt'],
+  sizeMb: 240,
+};
+/** Ngôn ngữ SenseVoice nhận (`yue` = Quảng Đông, chỉ có ở SenseVoice). */
+export const SENSEVOICE_LANGS: { id: string; label: string }[] = [
+  { id: 'auto', label: 'Tự nhận diện' },
+  { id: 'zh', label: '中文' },
+  { id: 'yue', label: '粵語 (Quảng Đông)' },
+  { id: 'en', label: 'English' },
+  { id: 'ja', label: '日本語' },
+  { id: 'ko', label: '한국어' },
+];
+/** Danh sách ngôn ngữ STT theo nhà cung cấp (API dùng danh sách của Whisper như trước). */
+export const sttLangsFor = (provider?: string | null): { id: string; label: string }[] =>
+  (provider === SENSEVOICE_PROVIDER ? SENSEVOICE_LANGS : STT_LANGS);
+
 export const TTS_LANGS: { id: string; label: string }[] = [
   { id: 'auto', label: 'Tự nhận diện' },
   { id: 'vi', label: 'Tiếng Việt' },
@@ -65,6 +93,8 @@ export const TTS_MAX_CHARS = 30_000;
 
 export interface SttStatus {
   models: { id: string; label: string; hint: string; sizeMb: number; cached: boolean }[];
+  /** SenseVoice Small: model đã nằm trên máy chưa (chưa = lần dùng đầu tải ~sizeMb MB). */
+  senseVoice?: { cached: boolean; sizeMb: number };
   busy: boolean;
 }
 

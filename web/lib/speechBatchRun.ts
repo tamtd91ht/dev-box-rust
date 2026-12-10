@@ -14,7 +14,7 @@
 //   · Lỗi mạng tạm thời (429, 5xx, timeout) tự thử lại 2 lần, giãn cách tăng dần.
 
 import {
-  STT_LANGS, TTS_LANGS, TTS_MAX_CHARS, decodeToPcm16k, guessLang, sttStatusText, transcribe, ttsToBlob,
+  SENSEVOICE_PROVIDER, sttLangsFor, TTS_LANGS, TTS_MAX_CHARS, decodeToPcm16k, guessLang, sttStatusText, transcribe, ttsToBlob,
 } from './speech';
 import {
   DEFAULT_MAX_ROWS, TTS_EXPIRY_DAYS, TTS_EXPIRY_RULE, TTS_PREFIX_ROOT, cellText, dedupeKey, readWorkbook, suggest, tableOf,
@@ -225,7 +225,8 @@ async function runStt(job: Job, opts: RunOptions, signal: AbortSignal): Promise<
   if (signal.aborted) throw new Error('Đã dừng.');
   const p = await transcribe(pcm, {
     model: opts.model ?? '', language: job.lang, provider: opts.providerId, signal,
-    workers: opts.providerId ? undefined : opts.sttWorkers,
+    // Engine trên máy (Whisper, SenseVoice) mới có nhóm tiến trình; nhà cung cấp API thì không.
+    workers: opts.providerId && opts.providerId !== SENSEVOICE_PROVIDER ? undefined : opts.sttWorkers,
     onUpdate: (u) => patchRow(job.lead, { step: u.status === 'queued' ? 'Chờ lượt nhận dạng…' : sttStatusText(u) }),
   });
   const text = p.text.trim();
@@ -363,7 +364,9 @@ export const speechBatch = {
     const { input, table } = state;
     if (!input || !table || state.phase !== 'idle') return;
     const kind = input.kind;
-    const langs = kind === 'stt' ? STT_LANGS : TTS_LANGS;
+    // SenseVoice nhận ít ngôn ngữ hơn: dòng có cột ngôn ngữ ngoài danh sách thành lỗi rõ ràng, đổi về Whisper rồi
+    // "Chạy lại dòng lỗi" được.
+    const langs = kind === 'stt' ? sttLangsFor(opts.providerId) : TTS_LANGS;
     const picked = state.results.map((r, i) => (r.status === 'pending' || (which === 'errors' && r.status === 'error') ? i : -1)).filter((i) => i >= 0);
     if (!picked.length) return;
 

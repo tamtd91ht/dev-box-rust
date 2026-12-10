@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  STT_DEFAULT_MODEL, STT_LANGS, STT_MODELS, decodeToPcm16k, startRecording, sttStatusText, transcribe,
+  SENSEVOICE_LANGS, STT_DEFAULT_MODEL, STT_LANGS, STT_MODELS, decodeToPcm16k, startRecording, sttStatusText, transcribe,
   type Recording, type SttPoll,
 } from './speech';
 
@@ -27,6 +27,9 @@ export interface SttState {
 
 const IDLE: SttState = { phase: 'idle', recSeconds: 0, status: '', progress: null, partial: '', error: null };
 
+/** Mọi mã ngôn ngữ STT hợp lệ (Whisper + SenseVoice — `yue` chỉ SenseVoice có). */
+const ANY_LANG = [...STT_LANGS, ...SENSEVOICE_LANGS];
+
 /** Ngôn ngữ + model STT người dùng chọn — nhớ chung cho mọi nơi dùng STT. */
 export function useSttPrefs() {
   const [language, setLanguageState] = useState(STT_LANGS[0].id);
@@ -34,13 +37,13 @@ export function useSttPrefs() {
   useEffect(() => {
     try {
       const l = window.localStorage.getItem(LANG_KEY);
-      if (l && STT_LANGS.some((x) => x.id === l)) setLanguageState(l);
+      if (l && ANY_LANG.some((x) => x.id === l)) setLanguageState(l);
       const m = window.localStorage.getItem(MODEL_KEY);
       if (m && STT_MODELS.some((x) => x.id === m)) setModelState(m);
     } catch { /* nicety */ }
   }, []);
   const setLanguage = useCallback((v: string) => {
-    if (!STT_LANGS.some((x) => x.id === v)) return;
+    if (!ANY_LANG.some((x) => x.id === v)) return;
     setLanguageState(v);
     try { window.localStorage.setItem(LANG_KEY, v); } catch { /* nicety */ }
   }, []);

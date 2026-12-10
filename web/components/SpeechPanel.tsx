@@ -23,7 +23,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  STT_LANGS, STT_LIMITS, STT_MODELS, TTS_LANGS, TTS_MAX_CHARS, decodeToPcm16k, fmtDuration, pcmSampleBase64, speaker, sttStatus, ttsToBlob,
+  SENSEVOICE_NAME, SENSEVOICE_PROVIDER, STT_LANGS, STT_LIMITS, STT_MODELS, sttLangsFor, TTS_LANGS, TTS_MAX_CHARS, decodeToPcm16k, fmtDuration, pcmSampleBase64, speaker, sttStatus, ttsToBlob,
   type SttStatus,
 } from '@/lib/speech';
 import { DEFAULT_PROVIDER, DEFAULT_PROVIDER_NAME, extOfMime, type ProviderKind } from '@/lib/speechProviders';
@@ -65,6 +65,14 @@ export default function SpeechPanel() {
   /** Hộp thoại quản lý nhà cung cấp đang mở cho loại nào (null = đóng). */
   const [manage, setManage] = useState<ProviderKind | null>(null);
   const [models, setModels] = useState<SttStatus['models'] | null>(null);
+  const [senseVoiceInfo, setSenseVoiceInfo] = useState<SttStatus['senseVoice'] | null>(null);
+  /** SenseVoice Small trên máy (không phải API nên providers.stt là null). */
+  const senseVoice = !providers.stt && providers.sttSenseVoice;
+  const sttProviderId = providers.stt?.id ?? (senseVoice ? SENSEVOICE_PROVIDER : undefined);
+  const sttLangBase = sttLangsFor(senseVoice ? SENSEVOICE_PROVIDER : null);
+  const sttLangOk = sttLangBase.some((l) => l.id === prefs.language);
+  const sttLangList = sttLangOk ? sttLangBase
+    : [{ id: prefs.language, label: `${STT_LANGS.find((l) => l.id === prefs.language)?.label ?? prefs.language} — không hỗ trợ` }, ...sttLangBase];
   const [source, setSource] = useState<{ blob: Blob; name: string; url: string } | null>(null);
   const [text, setText] = useState('');
   const [sttNote, setSttNote] = useState<string | null>(null);
@@ -73,7 +81,9 @@ export default function SpeechPanel() {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const dragDepth = useRef(0);
 
-  const loadModels = useCallback(() => { sttStatus().then((s) => setModels(s.models)).catch(() => setModels(null)); }, []);
+  const loadModels = useCallback(() => {
+    sttStatus().then((s) => { setModels(s.models); setSenseVoiceInfo(s.senseVoice ?? null); }).catch(() => setModels(null));
+  }, []);
   useEffect(() => { loadModels(); }, [loadModels]);
 
   // Chữ hiện dần trong lúc nhận dạng.
@@ -85,13 +95,17 @@ export default function SpeechPanel() {
     setSttNote(null);
     setText('');
     if (!keepSource) setSource({ blob, name, url: URL.createObjectURL(blob) });
-    const done = await stt.transcribeBlob(blob, { model: prefs.model, language: prefs.language, provider: providers.stt?.id });
+    if (senseVoice && !sttLangOk) {
+      setSttNote('SenseVoice không hỗ trợ ngôn ngữ đang chọn — chọn Tự nhận diện / 中文 / English / 日本語 / 한국어, hoặc đổi nhà cung cấp về Whisper.');
+      return;
+    }
+    const done = await stt.transcribeBlob(blob, { model: prefs.model, language: prefs.language, provider: sttProviderId });
     if (done) {
       setText(done.text);
       if (!done.text) setSttNote('Không nghe ra chữ nào — âm thanh quá nhỏ, toàn nhạc/tiếng ồn, hoặc chọn sai ngôn ngữ.');
       loadModels(); // model vừa tải xong → đổi nhãn "đã tải"
     }
-  }, [stt, prefs.model, prefs.language, providers.stt?.id, loadModels]);
+  }, [stt, prefs.model, prefs.language, sttProviderId, senseVoice, sttLangOk, loadModels]);
 
   const pickFiles = (files: File[]) => {
     const f = files[0];
@@ -167,7 +181,8 @@ export default function SpeechPanel() {
           <div className="tools-pane-head">
             🎙 Âm thanh → Chữ{' '}
             <span className="tools-pane-hint">
-              {providers.stt ? `STT · âm thanh được gửi tới ${providers.stt.name}` : 'STT · Whisper chạy trên máy, âm thanh không gửi đi đâu'}
+              {providers.stt ? `STT · âm thanh được gửi tới ${providers.stt.name}`
+                : `STT · ${senseVoice ? 'SenseVoice' : 'Whisper'} chạy trên máy, âm thanh không gửi đi đâu`}
             </span>
           </div>
           <div className="epoch-card-body">
@@ -214,9 +229,10 @@ export default function SpeechPanel() {
             <div className="sp-opts">
               <label className="sp-field sp-field-wide">
                 <span>Nhà cung cấp</span>
-                <select className="input" value={providers.stt?.id ?? DEFAULT_PROVIDER} disabled={working || recording}
+                <select className="input" value={sttProviderId ?? DEFAULT_PROVIDER} disabled={working || recording}
                   onChange={(e) => speechProviders.select('stt', e.target.value)}>
                   <option value={DEFAULT_PROVIDER}>{DEFAULT_PROVIDER_NAME.stt}</option>
+                  <option value={SENSEVOICE_PROVIDER}>{SENSEVOICE_NAME}</option>
                   {providers.of('stt').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
               </label>
@@ -226,10 +242,10 @@ export default function SpeechPanel() {
               <label className="sp-field">
                 <span>Ngôn ngữ nói</span>
                 <select className="input" value={prefs.language} disabled={working || recording} onChange={(e) => prefs.setLanguage(e.target.value)}>
-                  {STT_LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+                  {sttLangList.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
                 </select>
               </label>
-              {!providers.stt && (
+              {!providers.stt && !senseVoice && (
               <label className="sp-field">
                 <span>Model</span>
                 <select className="input" value={prefs.model} disabled={working || recording} onChange={(e) => prefs.setModel(e.target.value)}>
@@ -245,7 +261,14 @@ export default function SpeechPanel() {
                 Nhận dạng bằng API của {providers.stt.name} ({providers.stt.endpoint.replace(/^https?:\/\//, '').split(/[/?]/)[0]}) — âm thanh rời máy, không có tiến độ từng đoạn.
               </p>
             )}
-            {!providers.stt && curModel && (
+            {senseVoice && (
+              <p className="small epoch-note">
+                SenseVoice Small — nhanh hơn Whisper nhiều, chỉ tối ưu tiếng Trung / Quảng Đông / Anh / Nhật / Hàn (không có
+                tiếng Việt) · {senseVoiceInfo?.cached ? 'đã có sẵn trên máy' : `sẽ tải ${senseVoiceInfo?.sizeMb ?? 240} MB ở lần dùng đầu (cần mạng)`}.
+              </p>
+            )}
+            {senseVoice && !sttLangOk && <p className="small sp-warn">SenseVoice không hỗ trợ ngôn ngữ đang chọn — đổi ngôn ngữ hoặc nhà cung cấp.</p>}
+            {!providers.stt && !senseVoice && curModel && (
               <p className="small epoch-note">
                 {curModel.hint} · {curModel.cached ? 'đã có sẵn trên máy' : `sẽ tải ${curModel.sizeMb} MB ở lần dùng đầu (cần mạng)`}.
               </p>
