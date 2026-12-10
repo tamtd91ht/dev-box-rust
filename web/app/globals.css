@@ -12617,6 +12617,28 @@ textarea.sp-text-tts { min-height: 220px; }
    Màn bắt đầu (.spb-empty) → thẻ thiết lập (dùng lại .sp-*) → thẻ kết quả: thanh
    tiến độ, chip lọc, bảng cuộn (đầu bảng dính), dòng mở chi tiết. Chỉ token màu. */
 .sp-wrap > [hidden], .sp-cols[hidden] { display: none; }
+
+/* Tab con của menu Giọng nói (components/SpeechPanel.tsx) — dùng lại kiểu .qtabs / .qtab của tab truy vấn. */
+.sp-tabs { overflow: visible; flex-wrap: wrap; row-gap: 4px; }
+.sp-tab-label { font-family: inherit; }
+.sp-tab-busy { color: var(--accent); font-size: 10px; line-height: 1; animation: sp-tab-pulse 1.4s ease-in-out infinite; }
+@keyframes sp-tab-pulse { 50% { opacity: .35; } }
+.qtab-x.sp-tab-confirm { opacity: 1; color: var(--err); font-size: 11px; font-weight: 600; padding: 0 5px; }
+.sp-tab-add { position: relative; flex: none; }
+.sp-tab-menu {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 50; min-width: 230px;
+  display: flex; flex-direction: column; padding: 4px;
+  background: var(--panel); border: 1px solid var(--glass-brd-hover); border-radius: 10px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / .35);
+}
+.sp-tab-menu > button {
+  text-align: left; background: transparent; border: 0; color: var(--text); cursor: pointer;
+  padding: 7px 10px; border-radius: 7px; font-size: 13px;
+}
+.sp-tab-menu > button:hover { background: var(--glass-bg); }
+/* Tab STT / TTS: một thẻ, rộng vừa đọc (trước là hai cột cạnh nhau). */
+.sp-single { max-width: 980px; width: 100%; }
+.sp-tabs-empty { padding: 24px 8px; color: var(--muted); }
 .spb { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .spb .sp-card-body { display: flex; flex-direction: column; gap: 12px; padding: 14px; }
 .spb-seg { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; border-radius: 12px; background: var(--glass-2); border: 1px solid var(--glass-brd); }

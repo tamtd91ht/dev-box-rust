@@ -29,7 +29,7 @@ import {
   STATUS_LABEL, TTS_EXPIRY_DAYS, TTS_PREFIX_ROOT, cellText, colLetter, columnStats, dedupeKey, exportBatchXlsx,
   sampleWorkbook, sourceName, type BatchKind, type RowResult, type RowStatus,
 } from '@/lib/speechBatch';
-import { fetchSource, speechBatch, type RunOptions } from '@/lib/speechBatchRun';
+import { fetchSource, type RunOptions, type SpeechBatchStore } from '@/lib/speechBatchRun';
 import { parseAiAnswer } from '@/lib/speechBatchAi';
 import { renderMarkdown } from '@/lib/md';
 import { DEFAULT_PROVIDER, DEFAULT_PROVIDER_NAME } from '@/lib/speechProviders';
@@ -98,7 +98,8 @@ function useTick(on: boolean): number {
 /** Số hàng bảng kết quả vẽ mỗi trang. */
 const TABLE_PAGE = 500;
 
-export default function SpeechBatch() {
+/** `store`: kho của tab Import file này (lib/speechBatchRun batchStore) — mỗi tab chạy độc lập. */
+export default function SpeechBatch({ store: speechBatch }: { store: SpeechBatchStore }) {
   const st = useSyncExternalStore(speechBatch.subscribe, speechBatch.getSnapshot, speechBatch.getServerSnapshot);
   const { input, table, results, phase, suggestion, run, ai } = st;
   const providers = useSpeechProviders();

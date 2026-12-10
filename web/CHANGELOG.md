@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Menu Giọng nói có tab con — mỗi tab một việc, chạy cùng lúc.** Thay cho hai chế độ "Từng file" / "Import file":
+  thanh tab ở đầu màn hình, nút **＋** mở tab mới theo loại 🎙 STT / 🔊 TTS / 📥 Import file (Excel); tên tự đặt
+  (STT 1, TTS 2, Import 1…, đóng rồi mở không dùng lại số), bấm đúp để đổi tên. Mặc định có STT 1, TTS 1, Import 1.
+  Các tab **chạy độc lập, cùng lúc được** — tab Import 1 đang nhận dạng thì Import 2 vẫn bấm Bắt đầu được (Whisper /
+  model trên máy dùng chung nhóm tiến trình ở server nên xếp hàng chia CPU; nhà cung cấp API song song thật). Tab
+  đang chạy có chấm ●; đóng nó phải bấm ✕ hai lần ("Dừng & đóng?") và việc của tab bị dừng. "→ Sang TTS" của tab STT
+  giờ mở một tab TTS mới điền sẵn chữ. **Lịch sử theo phiên**: tab + nội dung chỉ nằm trong bộ nhớ (`lib/speechTabs.ts`)
+  — sang menu khác rồi quay lại vẫn còn, thoát app là mất.
+  Cấu trúc: kho Import file thành `createSpeechBatch()` + `batchStore(id)` / `dropBatchStore(id)` theo tab
+  (`lib/speechBatchRun.ts`, trước là một kho chung); khung STT / TTS tách thành `components/speech/SttCard.tsx` /
+  `TtsCard.tsx` (mỗi tab một bản, khoá phát âm riêng). Nhà cung cấp vẫn chọn chung giữa các tab (lượt Import đang chạy
+  giữ cấu hình lúc bấm Bắt đầu).
+  _Đã kiểm:_ `npm run check:speech-tabs` (16 ca: mở / đóng / đổi tên / đánh số, tab đang xem khi đóng, kho Import độc
+  lập + bị bỏ khi đóng tab), `tsc`, `next build`. _Chưa kiểm:_ **chưa bấm thử giao diện trong app desktop** (thanh tab,
+  menu ＋, hai tab Import chạy cùng lúc, đóng tab đang chạy).
+
 ### Fixed
 
 - **File Excel có ghi chú (comment / note) không mở được ở menu Office** — "Không parse được file Excel: Cannot read

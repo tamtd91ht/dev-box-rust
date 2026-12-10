@@ -1,409 +1,142 @@
 'use client';
 
-// Tab "Giọng nói" trong Tools — STT & TTS, hai chiều cạnh nhau:
+// Menu "Giọng nói" — TAB CON, mỗi tab một việc (lib/speechTabs.ts):
 //
-//   · TRÁI  Âm thanh → Chữ (STT): thả / chọn file âm thanh hay video, hoặc ghi
-//           âm từ micro. Nhận dạng bằng Whisper CHẠY TRÊN MÁY (lib/speechServer.ts)
-//           — âm thanh không rời máy. Chữ hiện dần theo từng đoạn, dừng được.
-//   · PHẢI  Chữ → Âm thanh (TTS): dán chữ, nghe thử hoặc tải file .mp3. Giọng
-//           đọc của Google (cùng nguồn với nút 🔊 của Dịch nhanh) — chữ được gửi
-//           tới Google, nên đừng đưa nội dung mật vào đây.
+//   · 🎙 STT     Âm thanh → Chữ, từng file / ghi âm (components/speech/SttCard.tsx)
+//   · 🔊 TTS     Chữ → Âm thanh (components/speech/TtsCard.tsx)
+//   · 📥 Import  chạy hàng loạt từ Excel / CSV (components/speech/SpeechBatch.tsx, kho riêng từng tab —
+//                lib/speechBatchRun batchStore)
 //
-// NHÀ CUNG CẤP: mỗi cột có ô chọn nhà cung cấp. Mặc định là hai thứ trên; nút
-// "⚙ Nhà cung cấp" mở hộp thoại thêm nhà cung cấp tích hợp qua API bằng cấu
-// hình động (components/SpeechProviderManager.tsx). Lựa chọn dùng chung với
-// nút micro / nút Đọc của trợ lý (lib/useSpeechProviders.ts).
+// Nút ＋ mở tab mới theo loại; tên tự đặt (STT 1, TTS 2…), bấm đúp để đổi. Các tab chạy ĐỘC LẬP, cùng lúc được
+// (Whisper / model trên máy dùng chung nhóm tiến trình ở server nên xếp hàng chia CPU). Mọi tab luôn được giữ mounted
+// (chỉ ẩn) để chuyển tab không mất nội dung / lượt đang chạy. Tab đang chạy có chấm ●; đóng nó phải bấm ✕ hai lần
+// (việc của tab bị dừng).
 //
-// Ngôn ngữ + model STT nhớ chung với nút micro của trợ lý (lib/useStt.ts).
-// Mỗi cột chỉ một nút đặc; mọi khối có trạng thái đang chạy / trống / lỗi.
+// Tab + nội dung chỉ nằm trong bộ nhớ: sang menu khác rồi quay lại vẫn còn, THOÁT APP LÀ MẤT (người dùng yêu cầu).
 //
-// IMPORT FILE: thanh chuyển ở đầu tab mở chế độ chạy hàng loạt từ Excel / CSV
-// (components/speech/SpeechBatch.tsx). Hai chế độ luôn được giữ mounted (chỉ
-// ẩn) để chuyển qua lại không mất kết quả / lượt đang chạy.
+// NHÀ CUNG CẤP: mỗi tab có ô chọn + nút "⚙ Nhà cung cấp" (components/SpeechProviderManager.tsx). Lựa chọn dùng chung
+// giữa các tab và với nút micro / nút Đọc của trợ lý (lib/useSpeechProviders.ts); lượt Import đang chạy giữ cấu hình
+// lúc bấm Bắt đầu nên đổi ở tab khác không ảnh hưởng.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import {
-  LOCAL_STT_ENGINES, STT_LANGS, STT_LIMITS, STT_MODELS, sttLangsFor, TTS_LANGS, TTS_MAX_CHARS, decodeToPcm16k, fmtDuration, pcmSampleBase64, speaker, sttStatus, ttsToBlob,
-  type SttStatus,
-} from '@/lib/speech';
-import { DEFAULT_PROVIDER, DEFAULT_PROVIDER_NAME, extOfMime, type ProviderKind } from '@/lib/speechProviders';
-import { speechProviders, useSpeechProviders } from '@/lib/useSpeechProviders';
-import { useStt, useSttPrefs } from '@/lib/useStt';
-import SpeechProviderManager from './SpeechProviderManager';
+import { batchStore } from '@/lib/speechBatchRun';
+import { SPEECH_TAB_KINDS, speechTabs, tabKindInfo, type SpeechTab, type SpeechTabKind } from '@/lib/speechTabs';
 import SpeechBatch from './speech/SpeechBatch';
+import SttCard from './speech/SttCard';
+import TtsCard from './speech/TtsCard';
 
-const TTS_LANG_KEY = 'speech.ttsLang';
-const VIEW_KEY = 'speech.view';
-const SPEAK_KEY = 'tools-tts';
-const num = (n: number) => n.toLocaleString('vi-VN');
+/** Tab Import file: kho riêng; báo "đang chạy" theo phase của kho. */
+function BatchTab({ id, onBusy }: { id: string; onBusy: (busy: boolean) => void }) {
+  const store = batchStore(id);
+  const phase = useSyncExternalStore(store.subscribe, () => store.getSnapshot().phase, () => 'idle' as const);
+  useEffect(() => { onBusy(phase !== 'idle'); }, [phase, onBusy]);
+  return <SpeechBatch store={store} />;
+}
 
-function download(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+/** Nội dung một tab — onBusy ổn định theo id để effect trong tab không chạy lại mỗi lần render. */
+function TabBody({ tab, onBusy }: { tab: SpeechTab; onBusy: (id: string, busy: boolean) => void }) {
+  const report = useCallback((b: boolean) => onBusy(tab.id, b), [onBusy, tab.id]);
+  if (tab.kind === 'batch') return <BatchTab id={tab.id} onBusy={report} />;
+  // Thẻ <section className="epoch-card sp-card"> nằm sẵn trong SttCard / TtsCard.
+  if (tab.kind === 'tts') return <div className="sp-single"><TtsCard tabId={tab.id} seed={tab.seed} onBusy={report} /></div>;
+  return <div className="sp-single"><SttCard onBusy={report} onToTts={(text) => speechTabs.open('tts', text)} /></div>;
 }
 
 export default function SpeechPanel() {
-  const [view, setViewState] = useState<'single' | 'batch'>('single');
+  const { tabs, active } = useSyncExternalStore(speechTabs.subscribe, speechTabs.getSnapshot, speechTabs.getServerSnapshot);
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const onBusy = useCallback((id: string, b: boolean) => setBusy((cur) => (!!cur[id] === b ? cur : { ...cur, [id]: b })), []);
+  /** Tab đang chạy chờ bấm ✕ lần hai để đóng. */
+  const [confirmClose, setConfirmClose] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
+  const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  // Hết 3 giây không bấm lần hai thì thôi.
   useEffect(() => {
-    try { if (window.localStorage.getItem(VIEW_KEY) === 'batch') setViewState('batch'); } catch { /* nicety */ }
-  }, []);
-  const setView = (v: 'single' | 'batch') => {
-    setViewState(v);
-    try { window.localStorage.setItem(VIEW_KEY, v); } catch { /* nicety */ }
-  };
-
-  // ── STT ────────────────────────────────────────────────────────────────────
-  const stt = useStt();
-  const prefs = useSttPrefs();
-  const providers = useSpeechProviders();
-  /** Hộp thoại quản lý nhà cung cấp đang mở cho loại nào (null = đóng). */
-  const [manage, setManage] = useState<ProviderKind | null>(null);
-  const [models, setModels] = useState<SttStatus['models'] | null>(null);
-  const [localInfo, setLocalInfo] = useState<SttStatus['local'] | null>(null);
-  /** Model sherpa-onnx trên máy đang chọn (không phải API nên providers.stt là null). */
-  const localEng = providers.stt ? null : providers.sttLocal;
-  const sttProviderId = providers.stt?.id ?? localEng?.provider;
-  const sttLangBase = sttLangsFor(localEng?.provider);
-  const sttLangOk = sttLangBase.some((l) => l.id === prefs.language);
-  const sttLangList = sttLangOk ? sttLangBase
-    : [{ id: prefs.language, label: `${STT_LANGS.find((l) => l.id === prefs.language)?.label ?? prefs.language} — không hỗ trợ` }, ...sttLangBase];
-  const [source, setSource] = useState<{ blob: Blob; name: string; url: string } | null>(null);
-  const [text, setText] = useState('');
-  const [sttNote, setSttNote] = useState<string | null>(null);
-  const [dropping, setDropping] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const fileRef = useRef<HTMLInputElement | null>(null);
-  const dragDepth = useRef(0);
-
-  const loadModels = useCallback(() => {
-    sttStatus().then((s) => { setModels(s.models); setLocalInfo(s.local ?? null); }).catch(() => setModels(null));
-  }, []);
-  useEffect(() => { loadModels(); }, [loadModels]);
-
-  // Chữ hiện dần trong lúc nhận dạng.
-  useEffect(() => { if (stt.state.phase === 'working' && stt.state.partial) setText(stt.state.partial); }, [stt.state.phase, stt.state.partial]);
-
-  useEffect(() => () => { if (source) URL.revokeObjectURL(source.url); }, [source]);
-
-  const run = useCallback(async (blob: Blob, name: string, keepSource = false) => {
-    setSttNote(null);
-    setText('');
-    if (!keepSource) setSource({ blob, name, url: URL.createObjectURL(blob) });
-    if (localEng && !sttLangOk) {
-      setSttNote(`${localEng.short} không hỗ trợ ngôn ngữ đang chọn — chọn ${localEng.langs.map((l) => l.label).join(' / ')}, hoặc đổi nhà cung cấp.`);
-      return;
-    }
-    const done = await stt.transcribeBlob(blob, { model: prefs.model, language: prefs.language, provider: sttProviderId });
-    if (done) {
-      setText(done.text);
-      if (!done.text) setSttNote('Không nghe ra chữ nào — âm thanh quá nhỏ, toàn nhạc/tiếng ồn, hoặc chọn sai ngôn ngữ.');
-      loadModels(); // model vừa tải xong → đổi nhãn "đã tải"
-    }
-  }, [stt, prefs.model, prefs.language, sttProviderId, localEng, sttLangOk, loadModels]);
-
-  const pickFiles = (files: File[]) => {
-    const f = files[0];
-    if (!f) return;
-    if (files.length > 1) setSttNote(`Mỗi lượt một file — đang nhận dạng ${f.name}.`);
-    void run(f, f.name);
-  };
-
-  const toggleRec = async () => {
-    if (stt.state.phase === 'recording') {
-      const blob = await stt.stopRec();
-      if (blob && blob.size) void run(blob, `ghi-âm-${new Date().toLocaleTimeString('vi-VN').replace(/:/g, '-')}.webm`);
-      return;
-    }
-    void stt.startRec();
-  };
-
-  const working = stt.state.phase === 'working';
-  const recording = stt.state.phase === 'recording';
-  const curModel = models?.find((m) => m.id === prefs.model);
-
-  // ── TTS ────────────────────────────────────────────────────────────────────
-  const speak = useSyncExternalStore(speaker.subscribe, speaker.getSnapshot, speaker.getServerSnapshot);
-  const [ttsText, setTtsText] = useState('');
-  const [ttsLang, setTtsLang] = useState('auto');
-  const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null);
-  const [ttsErr, setTtsErr] = useState<string | null>(null);
-  const [mp3, setMp3] = useState<{ url: string; name: string } | null>(null);
-
+    if (!confirmClose) return;
+    const t = setTimeout(() => setConfirmClose(null), 3000);
+    return () => clearTimeout(t);
+  }, [confirmClose]);
+  // Bấm ra ngoài menu ＋ thì đóng menu.
   useEffect(() => {
-    try {
-      const l = window.localStorage.getItem(TTS_LANG_KEY);
-      if (l && TTS_LANGS.some((x) => x.id === l)) setTtsLang(l);
-    } catch { /* nicety */ }
-  }, []);
-  useEffect(() => () => { if (mp3) URL.revokeObjectURL(mp3.url); }, [mp3]);
-  // Rời tab thì ngừng đọc.
-  useEffect(() => () => { if (speaker.getSnapshot().key === SPEAK_KEY) speaker.stop(); }, []);
+    if (!menu) return;
+    const onDown = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [menu]);
 
-  const playing = speak.key === SPEAK_KEY;
-  const tooLong = ttsText.length > TTS_MAX_CHARS;
-  /** Nhà cung cấp đọc đang chọn (rỗng = Google) + cỡ mỗi lần gọi của nó. */
-  const ttsVia = providers.tts ? { provider: providers.tts.id, partChars: providers.tts.maxChars } : {};
-  const canSpeak = ttsText.trim() !== '' && !tooLong;
-
-  const exportMp3 = async () => {
-    if (!canSpeak || exporting) return;
-    setTtsErr(null);
-    setExporting({ done: 0, total: 1 });
-    try {
-      const blob = await ttsToBlob(ttsText, ttsLang, (done, total) => setExporting({ done, total }), ttsVia);
-      const ext = extOfMime(blob.type);
-      const name = `doc-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`;
-      setMp3({ url: URL.createObjectURL(blob), name });
-      download(blob, name);
-    } catch (e) {
-      setTtsErr((e as Error).message);
-    } finally {
-      setExporting(null);
-    }
+  const close = (t: SpeechTab) => {
+    if (busy[t.id] && confirmClose !== t.id) { setConfirmClose(t.id); return; }
+    setConfirmClose(null);
+    setBusy((cur) => { const { [t.id]: _gone, ...rest } = cur; void _gone; return rest; });
+    speechTabs.close(t.id);
+  };
+  const open = (kind: SpeechTabKind) => { setMenu(false); speechTabs.open(kind); };
+  const commitRename = () => {
+    if (renaming) speechTabs.rename(renaming.id, renaming.value);
+    setRenaming(null);
   };
 
   return (
     <div className="sp-wrap">
-      <div className="spb-seg spb-view" role="tablist" aria-label="Chế độ Giọng nói">
-        <button role="tab" aria-selected={view === 'single'} className={view === 'single' ? 'on' : ''} onClick={() => setView('single')}>Từng file</button>
-        <button role="tab" aria-selected={view === 'batch'} className={view === 'batch' ? 'on' : ''} onClick={() => setView('batch')}>📥 Import file (Excel)</button>
-      </div>
-      <div hidden={view !== 'batch'}><SpeechBatch /></div>
-      <div className="epoch-cols sp-cols" hidden={view !== 'single'}>
-        {/* ── STT ─────────────────────────────────────────────────────────── */}
-        <section className="epoch-card sp-card">
-          <div className="tools-pane-head">
-            🎙 Âm thanh → Chữ{' '}
-            <span className="tools-pane-hint">
-              {providers.stt ? `STT · âm thanh được gửi tới ${providers.stt.name}`
-                : `STT · ${localEng?.short ?? 'Whisper'} chạy trên máy, âm thanh không gửi đi đâu`}
-            </span>
-          </div>
-          <div className="epoch-card-body">
-            <div
-              className={`sp-drop${dropping ? ' on' : ''}${recording ? ' rec' : ''}`}
-              onDragEnter={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); dragDepth.current += 1; setDropping(true); } }}
-              onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; } }}
-              onDragLeave={(e) => {
-                if (!e.dataTransfer.types.includes('Files')) return;
-                dragDepth.current -= 1;
-                if (dragDepth.current <= 0) { dragDepth.current = 0; setDropping(false); }
-              }}
-              onDrop={(e) => {
-                if (!e.dataTransfer.types.includes('Files')) return;
-                e.preventDefault(); e.stopPropagation();
-                dragDepth.current = 0; setDropping(false);
-                if (!working && !recording) pickFiles([...e.dataTransfer.files]);
-              }}
-            >
-              {recording ? (
-                <>
-                  <p className="sp-drop-title"><span className="sp-recdot" aria-hidden /> Đang ghi âm · {fmtDuration(stt.state.recSeconds)}</p>
-                  <div className="sp-row">
-                    <button className="sp-cta" onClick={() => void toggleRec()}>■ Dừng &amp; nhận dạng</button>
-                    <button className="ghost sm" onClick={stt.cancel}>Huỷ</button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <p className="sp-drop-title">Thả file âm thanh hoặc video vào đây</p>
-                  <p className="sp-drop-sub">mp3 · wav · m4a · ogg · webm · mp4… tối đa {Math.round(STT_LIMITS.maxSeconds / 60)} phút mỗi lượt</p>
-                  <div className="sp-row">
-                    <button className="sp-cta" onClick={() => fileRef.current?.click()} disabled={working}>Chọn file</button>
-                    <button className="ghost sm" onClick={() => void toggleRec()} disabled={working} title="Ghi âm từ micro rồi nhận dạng">
-                      ● Ghi âm
-                    </button>
-                  </div>
-                </>
-              )}
-              <input ref={fileRef} type="file" hidden accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.oga,.opus,.flac,.aac,.webm,.mp4,.mkv,.mov"
-                onChange={(e) => { pickFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
-            </div>
-
-            <div className="sp-opts">
-              <label className="sp-field sp-field-wide">
-                <span>Nhà cung cấp</span>
-                <select className="input" value={sttProviderId ?? DEFAULT_PROVIDER} disabled={working || recording}
-                  onChange={(e) => speechProviders.select('stt', e.target.value)}>
-                  <option value={DEFAULT_PROVIDER}>{DEFAULT_PROVIDER_NAME.stt}</option>
-                  {LOCAL_STT_ENGINES.map((e) => <option key={e.id} value={e.provider}>{e.name}</option>)}
-                  {providers.of('stt').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-              </label>
-              <button className="ghost sm" onClick={() => setManage('stt')} title="Thêm / sửa nhà cung cấp tích hợp qua API">⚙ Nhà cung cấp</button>
-            </div>
-            <div className="sp-opts">
-              <label className="sp-field">
-                <span>Ngôn ngữ nói</span>
-                <select className="input" value={prefs.language} disabled={working || recording} onChange={(e) => prefs.setLanguage(e.target.value)}>
-                  {sttLangList.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-                </select>
-              </label>
-              {!providers.stt && !localEng && (
-              <label className="sp-field">
-                <span>Model</span>
-                <select className="input" value={prefs.model} disabled={working || recording} onChange={(e) => prefs.setModel(e.target.value)}>
-                  {(models ?? []).length
-                    ? models!.map((m) => <option key={m.id} value={m.id}>{m.label}{m.cached ? '' : ` — tải ${m.sizeMb} MB lần đầu`}</option>)
-                    : STT_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-                </select>
-              </label>
-              )}
-            </div>
-            {providers.stt && (
-              <p className="small epoch-note">
-                Nhận dạng bằng API của {providers.stt.name} ({providers.stt.endpoint.replace(/^https?:\/\//, '').split(/[/?]/)[0]}) — âm thanh rời máy, không có tiến độ từng đoạn.
-              </p>
-            )}
-            {localEng && (
-              <p className="small epoch-note">
-                {localEng.hint} · {localInfo?.[localEng.id]?.cached ? 'đã có sẵn trên máy' : `sẽ tải ${localEng.sizeMb} MB ở lần dùng đầu (cần mạng)`}.
-              </p>
-            )}
-            {localEng && !sttLangOk && <p className="small sp-warn">{localEng.short} không hỗ trợ ngôn ngữ đang chọn — đổi ngôn ngữ hoặc nhà cung cấp.</p>}
-            {!providers.stt && !localEng && curModel && (
-              <p className="small epoch-note">
-                {curModel.hint} · {curModel.cached ? 'đã có sẵn trên máy' : `sẽ tải ${curModel.sizeMb} MB ở lần dùng đầu (cần mạng)`}.
-              </p>
-            )}
-
-            {source && (
-              <div className="sp-source">
-                <span className="sp-source-name" title={source.name}>📄 {source.name}</span>
-                <audio className="sp-audio" src={source.url} controls preload="metadata" />
-              </div>
-            )}
-
-            {working && (
-              <div className="sp-progress" role="status">
-                <div className="sp-progress-row">
-                  <span>{stt.state.status}</span>
-                  <button className="ghost sm" onClick={stt.cancel}>Dừng</button>
-                </div>
-                <div className={`sp-bar${stt.state.progress === null ? ' busy' : ''}`} aria-hidden>
-                  <i style={{ width: `${Math.round((stt.state.progress ?? 0.3) * 100)}%` }} />
-                </div>
-              </div>
-            )}
-            {!working && stt.state.status && !stt.state.error && <p className="small sp-done">{stt.state.status}</p>}
-            {stt.state.error && (
-              <div className="sp-error" role="alert">
-                <span>{stt.state.error}</span>
-                {source && <button className="ghost sm" onClick={() => void run(source.blob, source.name, true)}>Thử lại</button>}
-              </div>
-            )}
-            {sttNote && <p className="small sp-warn" role="status">{sttNote}</p>}
-
-            <textarea
-              className="sp-text"
-              value={text}
-              readOnly={working}
-              placeholder="Chữ nhận dạng được sẽ hiện ở đây — sửa trực tiếp được."
-              aria-label="Chữ nhận dạng được"
-              onChange={(e) => setText(e.target.value)}
-            />
-            <div className="sp-row sp-actions">
-              <span className="small sp-count">{text ? `${num(text.length)} ký tự` : 'Chưa có chữ'}</span>
-              <span style={{ flex: 1 }} />
-              {source && !working && (
-                <button className="ghost sm" onClick={() => void run(source.blob, source.name, true)}
-                  title="Chạy lại với ngôn ngữ / model đang chọn">↻ Nhận dạng lại</button>
-              )}
-              <button className="ghost sm" disabled={!text}
-                onClick={async () => { try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1200); } catch { /* ignore */ } }}>
-                {copied ? '✓ Đã chép' : '⧉ Sao chép'}
+      <div className="qtabs sp-tabs" role="tablist" aria-label="Tab Giọng nói">
+        {tabs.map((t) => {
+          const info = tabKindInfo(t.kind);
+          const on = t.id === active;
+          return (
+            <div key={t.id} role="tab" aria-selected={on} className={`qtab${on ? ' on' : ''}`}
+              title={`${info.label}${busy[t.id] ? ' — đang chạy' : ''} · bấm đúp để đổi tên`}
+              onClick={() => speechTabs.select(t.id)}
+              onDoubleClick={() => setRenaming({ id: t.id, value: t.name })}>
+              <span aria-hidden>{info.icon}</span>
+              {renaming?.id === t.id ? (
+                <input className="qtab-rename" autoFocus value={renaming.value}
+                  onChange={(e) => setRenaming({ id: t.id, value: e.target.value })}
+                  onClick={(e) => e.stopPropagation()}
+                  onBlur={commitRename}
+                  onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setRenaming(null); }} />
+              ) : <span className="qtab-label sp-tab-label">{t.name}</span>}
+              {busy[t.id] && <span className="sp-tab-busy" aria-label="đang chạy">●</span>}
+              <button className={`qtab-x${confirmClose === t.id ? ' sp-tab-confirm' : ''}`}
+                aria-label={`Đóng ${t.name}`}
+                title={busy[t.id] ? 'Tab đang chạy — bấm lần nữa để dừng và đóng' : 'Đóng tab (nội dung mất)'}
+                onClick={(e) => { e.stopPropagation(); close(t); }}>
+                {confirmClose === t.id ? 'Dừng & đóng?' : '✕'}
               </button>
-              <button className="ghost sm" disabled={!text}
-                onClick={() => download(new Blob([text], { type: 'text/plain;charset=utf-8' }), `${(source?.name ?? 'van-ban').replace(/\.[^.]+$/, '')}.txt`)}>
-                ⬇ Tải .txt
-              </button>
-              <button className="ghost sm" disabled={!text} onClick={() => { setTtsText(text); setTtsErr(null); }}
-                title="Đưa chữ này sang cột bên phải để đọc lại">→ Sang TTS</button>
             </div>
-          </div>
-        </section>
-
-        {/* ── TTS ─────────────────────────────────────────────────────────── */}
-        <section className="epoch-card sp-card">
-          <div className="tools-pane-head">
-            🔊 Chữ → Âm thanh{' '}
-            <span className="tools-pane-hint">
-              {providers.tts ? `TTS · chữ được gửi tới ${providers.tts.name}` : 'TTS · giọng đọc Google, chữ được gửi tới Google'}
-            </span>
-          </div>
-          <div className="epoch-card-body">
-            <textarea
-              className="sp-text sp-text-tts"
-              value={ttsText}
-              placeholder="Dán hoặc gõ chữ cần đọc…"
-              aria-label="Chữ cần đọc"
-              onChange={(e) => { setTtsText(e.target.value); setTtsErr(null); }}
-            />
-            <div className="sp-opts">
-              <label className="sp-field sp-field-wide">
-                <span>Nhà cung cấp</span>
-                <select className="input" value={providers.tts?.id ?? DEFAULT_PROVIDER}
-                  onChange={(e) => { speaker.stop(); speechProviders.select('tts', e.target.value); }}>
-                  <option value={DEFAULT_PROVIDER}>{DEFAULT_PROVIDER_NAME.tts}</option>
-                  {providers.of('tts').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-              </label>
-              <button className="ghost sm" onClick={() => setManage('tts')} title="Thêm / sửa nhà cung cấp tích hợp qua API">⚙ Nhà cung cấp</button>
+          );
+        })}
+        <div className="sp-tab-add" ref={menuRef}>
+          <button className="qtab-add" aria-haspopup="menu" aria-expanded={menu} title="Mở tab mới" onClick={() => setMenu((v) => !v)}>＋</button>
+          {menu && (
+            <div className="sp-tab-menu" role="menu">
+              {SPEECH_TAB_KINDS.map((k) => (
+                <button key={k.kind} role="menuitem" onClick={() => open(k.kind)}>
+                  <span aria-hidden>{k.icon}</span> {k.label}
+                </button>
+              ))}
             </div>
-            <div className="sp-opts">
-              <label className="sp-field">
-                <span>Ngôn ngữ đọc</span>
-                <select className="input" value={ttsLang}
-                  onChange={(e) => {
-                    setTtsLang(e.target.value);
-                    try { window.localStorage.setItem(TTS_LANG_KEY, e.target.value); } catch { /* nicety */ }
-                  }}>
-                  {TTS_LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-                </select>
-              </label>
-              <span className={`small sp-count${tooLong ? ' over' : ''}`}>{num(ttsText.length)} / {num(TTS_MAX_CHARS)} ký tự</span>
-            </div>
-            {tooLong && <p className="small sp-warn" role="alert">Dài quá {num(TTS_MAX_CHARS)} ký tự — cắt bớt hoặc chia làm nhiều lần.</p>}
-            {(ttsErr || (speak.error && !playing)) && (
-              <div className="sp-error" role="alert"><span>{ttsErr ?? speak.error}</span></div>
-            )}
-            <div className="sp-row sp-actions">
-              <button className="sp-cta" disabled={!canSpeak && !playing}
-                onClick={() => void speaker.speak(SPEAK_KEY, ttsText, ttsLang, ttsVia)}>
-                {playing ? (speak.loading ? '… Đang tải' : '■ Dừng') : '▶ Nghe'}
-              </button>
-              <button className="ghost sm" disabled={!canSpeak || exporting !== null} onClick={() => void exportMp3()}
-                title="Ghép toàn bộ thành một file MP3 và tải về">
-                {exporting ? `Đang tạo file… ${exporting.done}/${exporting.total}` : '⬇ Tải file'}
-              </button>
-              <span style={{ flex: 1 }} />
-              <button className="ghost sm" disabled={!ttsText} onClick={() => { setTtsText(''); setTtsErr(null); }}>Xoá</button>
-            </div>
-            {mp3 && (
-              <div className="sp-source">
-                <span className="sp-source-name" title={mp3.name}>🎵 {mp3.name}</span>
-                <audio className="sp-audio" src={mp3.url} controls preload="metadata" />
-              </div>
-            )}
-            {!ttsText && !mp3 && <p className="small epoch-note">Chưa có chữ. Dán văn bản vào ô trên rồi bấm “Nghe”, hoặc bấm “→ Sang TTS” ở cột bên trái.</p>}
-          </div>
-        </section>
+          )}
+        </div>
       </div>
 
-      {manage && (
-        <SpeechProviderManager
-          kind={manage}
-          onClose={() => setManage(null)}
-          // Mẫu để thử nhà cung cấp STT: chính file đang mở ở cột trái.
-          getSttSample={async () => (source ? pcmSampleBase64(await decodeToPcm16k(source.blob)) : null)}
-        />
+      {tabs.length === 0 && (
+        <div className="sp-tabs-empty">
+          <p>Chưa có tab nào. Mở một việc:</p>
+          <div className="sp-row">
+            {SPEECH_TAB_KINDS.map((k) => (
+              <button key={k.kind} className="ghost sm" onClick={() => open(k.kind)}>{k.icon} {k.label}</button>
+            ))}
+          </div>
+        </div>
       )}
+
+      {tabs.map((t) => (
+        <div key={t.id} role="tabpanel" hidden={t.id !== active}>
+          <TabBody tab={t} onBusy={onBusy} />
+        </div>
+      ))}
     </div>
   );
 }
