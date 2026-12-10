@@ -10,7 +10,7 @@
 // Consent chạy trong <webview> với partition RIÊNG nên:
 //   · không liên quan Edge/Chrome hay profile nào của máy,
 //   · phiên đăng nhập Google ở đây độc lập, thêm nhiều tài khoản tuần tự được,
-//   · redirect về http://localhost:3000/api/google/callback vẫn chạy y nguyên
+//   · redirect về http://localhost:3210/api/google/callback (gateway v2, xem REDIRECT_URI ở lib/googleAuth.ts) vẫn chạy y nguyên
 //     (chính app đang serve cổng đó) → KHÔNG cần đổi gì trong Google Cloud.
 //
 // Google chặn "embedded browser" bằng cách soi UA ở các host đăng nhập; main

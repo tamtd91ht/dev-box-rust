@@ -4,7 +4,7 @@
 //
 // Flow (standard "loopback" for local dev tools):
 //   1. Dev creates an OAuth client (type Web) on console.cloud.google.com,
-//      adds http://localhost:3000/api/google/callback as redirect URI, puts
+//      adds http://localhost:3210/api/google/callback as redirect URI (cổng gateway của v2 — DEVBOX_PORT), puts
 //      GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET in .env.local.
 //   2. UI opens authUrl() in a new tab → Google consent (select_account cho
 //      phép chọn tài khoản khác) → /api/google/callback?code=… →
@@ -41,7 +41,12 @@ const on = (v: string | undefined) => /^(1|true|yes|on)$/i.test(v ?? '');
 export const GOOGLE_ENABLED = on(process.env.GOOGLE_TOOL_ENABLED);
 const CLIENT_ID = (process.env.GOOGLE_CLIENT_ID ?? '').trim();
 const CLIENT_SECRET = (process.env.GOOGLE_CLIENT_SECRET ?? '').trim();
-const REDIRECT_URI = (process.env.GOOGLE_OAUTH_REDIRECT ?? 'http://localhost:3000/api/google/callback').trim();
+// Google chuyển về đúng địa chỉ này sau bước đồng ý, nên nó phải là cổng app ĐANG chạy: gateway của v2 (DEVBOX_PORT,
+// mặc định 3210 — src-tauri/src/config.rs; Next sidecar thừa hưởng biến môi trường của vỏ Rust). Trước đây cố định
+// 3000 (cổng của v1) → "Liên kết lại" rơi vào trang không mở được. Địa chỉ phải có trong Authorized redirect URIs
+// của OAuth client. GOOGLE_OAUTH_REDIRECT vẫn ghi đè được.
+const GATEWAY_PORT = (process.env.DEVBOX_PORT ?? '').trim() || '3210';
+const REDIRECT_URI = (process.env.GOOGLE_OAUTH_REDIRECT ?? '').trim() || `http://localhost:${GATEWAY_PORT}/api/google/callback`;
 
 export const GOOGLE_CONFIGURED = CLIENT_ID.length > 0 && CLIENT_SECRET.length > 0;
 

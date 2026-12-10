@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Liên kết Google / "🔗 Liên kết lại" không xong được trên bản v2.** Sau bước đồng ý, Google chuyển về
+  `http://localhost:3000/api/google/callback` (mặc định cũ, cổng của v1) — v2 chạy ở cổng gateway **3210** nên trang
+  đó không mở được và tài khoản không bao giờ được cập nhật. Giờ địa chỉ tự theo cổng gateway (`DEVBOX_PORT`, mặc
+  định 3210); `GOOGLE_OAUTH_REDIRECT` vẫn ghi đè được. **Cần thêm** `http://localhost:3210/api/google/callback` vào
+  Authorized redirect URIs của OAuth client trong Google Cloud Console (hướng dẫn trong tab Google hiện đúng địa chỉ).
+  Ghi chú: tài khoản đang lưu bị Google báo `invalid_grant` (token hết hạn / bị thu hồi — hay gặp khi OAuth client ở
+  chế độ Testing, token chết sau 7 ngày), phải liên kết lại.
+  _Đã kiểm:_ `tsc`, `next build`, `/api/google/callback` trả lời ở cổng 3210. _Chưa kiểm:_ trọn luồng đồng ý với
+  Google (cần thêm redirect URI ở Console trước).
+
 ### Added
 
 - **Menu Giọng nói có tab con — mỗi tab một việc, chạy cùng lúc.** Thay cho hai chế độ "Từng file" / "Import file":
