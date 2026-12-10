@@ -8,6 +8,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Giọng nói › Import file: Whisper trên máy chạy song song thật + nâng trần "Song song" lên 32.** Trước đây chọn
+  1–8 việc song song nhưng server chỉ có MỘT tiến trình Whisper (`lib/speechServer.ts` xếp hàng từng job) nên thực
+  chất vẫn tuần tự. Giờ server giữ một **nhóm tiến trình** (ô mới "Whisper song song", 1 … nửa số luồng CPU, tối đa
+  8; mặc định 1 = như cũ); mỗi tiến trình được chia `số nhân ÷ N` luồng onnxruntime (`STT_THREADS` →
+  `session_options.intraOpNumThreads`) để không giành nhau CPU. Mỗi tiến trình nạp model riêng → RAM nhân N (model
+  small ≈ 0,5–1 GB / tiến trình). Model chưa có trên máy thì chỉ một tiến trình chạy (tải model) — nhiều tiến
+  trình cùng ghi cache là hỏng file. Nhận dạng một file (màn STT thường) luôn dùng 1 tiến trình trọn CPU. Sửa kèm:
+  tiến trình bị kill vì Dừng thoát trễ không còn đánh lỗi nhầm job mới của slot đó (lỗi có từ trước). Trần "Song
+  song" (tải + giải mã + gửi; nhà cung cấp API gọi song song thật) nâng từ 8 lên 32.
+  _Đã kiểm:_ `tsc`, `next build`. _Chưa kiểm:_ **chưa đo tốc độ / RAM thật với 1 / 2 / 3 tiến trình** (lệnh tạo file
+  âm thanh mẫu bị chặn), chưa bấm thử trong app desktop.
+
+- **Giọng nói › Import file: giới hạn số dòng đặt ngay trên giao diện, mặc định KHÔNG giới hạn** (trước cố định 500).
+  Ô "Giới hạn … dòng" cạnh tên file: trống / 0 = không giới hạn, Enter hoặc rời ô là áp; đổi số không mất kết quả
+  các dòng đã chạy (luôn lấy N dòng đầu), app nhớ cho file sau (localStorage `speech.batchMaxRows`). Bảng kết quả
+  vẽ từng trang 500 hàng (nút "Hiện thêm" / "Hiện hết") để file lớn không làm app giật — chạy và xuất Excel vẫn đủ
+  mọi dòng.
+  _Đã kiểm:_ `tsc`, `next build`. _Chưa kiểm:_ bấm thử trong app desktop, file thật vài chục nghìn dòng.
+
 - **Σ Aggregations của tab Elasticsearch chọn được cách xem.** Bộ chọn `▦ Bảng` (mặc định, như cũ) /
   `{ } JSON response`: xem nguyên JSON aggregations ES trả về trong khung Monaco chỉ-đọc (tô màu, gấp/mở, Ctrl+F)
   kèm nút **⧉ Copy**. Lựa chọn được nhớ (localStorage `es.aggsView`) cho mọi tab và lần mở app sau. Kết quả aggs bị

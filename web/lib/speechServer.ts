@@ -14,8 +14,11 @@
 // cần ffmpeg) thành PCM 16 kHz mono 16-bit rồi gửi lên theo từng khúc nhỏ —
 // body qua cầu apiFetch là chuỗi JSON, gửi một cục vài chục MB thì dễ nghẹn.
 // Nhận dạng chạy lâu hơn hạn 120s của cầu nên làm kiểu job + poll (như trợ lý).
-// Mỗi lúc chỉ chạy MỘT job (CPU); job khác xếp hàng. Dừng = kill tiến trình con
-// (dừng ngay kể cả giữa một đoạn 30 giây, và trả RAM của model).
+// Chạy song song bằng một NHÓM tiến trình con (mặc định 1 — như trước). Người dùng chọn số tiến trình ở
+// Giọng nói › Import file (gửi kèm `workers` ở stt.start); mỗi tiến trình được chia `số nhân ÷ N` luồng
+// onnxruntime (`STT_THREADS`) để N tiến trình không giành nhau cả CPU. Mỗi tiến trình nạp model riêng → RAM
+// nhân N (model small ≈ 0,5–1 GB / tiến trình). Job xếp chung một hàng đợi, tiến trình nào rảnh thì lấy.
+// Dừng = kill tiến trình đang chạy job đó (dừng ngay kể cả giữa một đoạn 30 giây, và trả RAM của model).
 //
 // ── NHÀ CUNG CẤP ─────────────────────────────────────────────────────────────
 // Hai thứ trên là nhà cung cấp MẶC ĐỊNH. Người dùng có thể thêm nhà cung cấp
@@ -32,6 +35,7 @@
 
 import { fork, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { STT_DEFAULT_MODEL, STT_LANGS, STT_LIMITS, STT_MODELS, TTS_PART, type SttPoll, type SttStatus } from './speech';
 import { DEFAULT_PROVIDER } from './speechProviders';
@@ -73,17 +77,55 @@ type WorkerMsg =
   | { type: 'done'; id: string; text: string; language?: string | null }
   | { type: 'error'; id: string; error: string };
 
-interface Store {
-  jobs: Map<string, Job>;
-  /** Hàng đợi tuần tự: mỗi job nối vào đuôi promise này. */
-  tail: Promise<void>;
+/** Một tiến trình Whisper trong nhóm. */
+interface Slot {
   child: ChildProcess | null;
-  /** Job đang nằm trong tiến trình con + hàm báo "xong" cho hàng đợi. */
+  /** Số luồng onnxruntime tiến trình này được fork với (0 = để onnxruntime tự chọn — như trước khi có nhóm). */
+  threads: number;
+  /** Job đang nằm trong tiến trình này + hàm báo "xong" cho hàng đợi. */
   current: { job: Job; settle: () => void } | null;
 }
 
-const g = globalThis as typeof globalThis & { __speechStore?: Store };
-const store = (): Store => (g.__speechStore ??= { jobs: new Map(), tail: Promise.resolve(), child: null, current: null });
+interface Store {
+  jobs: Map<string, Job>;
+  /** Job Whisper đang chờ tiến trình rảnh. */
+  queue: Job[];
+  slots: Slot[];
+  /** Số tiến trình được phép chạy cùng lúc (người dùng chọn). */
+  size: number;
+}
+
+const g = globalThis as typeof globalThis & { __speechPool?: Store };
+const store = (): Store => (g.__speechPool ??= { jobs: new Map(), queue: [], slots: [], size: 1 });
+
+/** Số luồng CPU logic của máy. */
+const CPUS = Math.max(1, typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length);
+/** Trần số tiến trình Whisper — quá số nhân thì chỉ thêm RAM, không nhanh hơn. */
+export const STT_MAX_WORKERS = Math.max(1, Math.min(8, Math.floor(CPUS / 2)));
+/**
+ * Luồng onnxruntime cho mỗi tiến trình khi nhóm có `size` tiến trình. size 1 → 0 (để onnxruntime tự chọn, đúng như
+ * trước). size > 1 → chia đều số nhân VẬT LÝ (ước bằng nửa số luồng logic — onnxruntime mặc định cũng dùng số nhân
+ * vật lý), tối thiểu 1.
+ */
+const threadsFor = (size: number): number => (size <= 1 ? 0 : Math.max(1, Math.floor(CPUS / 2 / size)));
+
+/**
+ * Đổi số tiến trình Whisper. Tiến trình đang RẢNH mà thừa (vượt `size`) hoặc sai số luồng thì tắt (lần dùng sau fork
+ * lại đúng cấu hình); tiến trình đang chạy job thì để chạy xong.
+ */
+export function setSttWorkers(n: number): void {
+  const s = store();
+  const size = Math.max(1, Math.min(STT_MAX_WORKERS, Math.floor(n) || 1));
+  s.size = size;
+  const want = threadsFor(size);
+  s.slots = s.slots.filter((slot, i) => {
+    if (slot.current) return true;
+    if (i < size && slot.threads === want) return true;
+    killSlot(slot);
+    return false;
+  });
+  dispatch();
+}
 
 const modelCached = (id: string) =>
   existsSync(path.join(MODEL_DIR, ...id.split('/'), 'onnx', 'decoder_model_merged_quantized.onnx'))
@@ -102,7 +144,7 @@ function sweep(): void {
 export function sttStatus(): SttStatus {
   return {
     models: STT_MODELS.map((m) => ({ ...m, cached: modelCached(m.id) })),
-    busy: store().current !== null,
+    busy: store().slots.some((x) => x.current !== null),
   };
 }
 
@@ -113,6 +155,7 @@ export function sttStart(body: Record<string, unknown>): { id: string } {
   if (!model) throw new Error(`model: ${STT_MODELS.map((m) => m.id).join(' | ')}`);
   const language = STT_LANGS.find((l) => l.id === body.language)?.id;
   if (!language) throw new Error(`language: ${STT_LANGS.map((l) => l.id).join(' | ')}`);
+  if (!provider && typeof body.workers === 'number') setSttWorkers(body.workers);
   sweep();
   const job: Job = {
     id: `stt_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
@@ -158,8 +201,8 @@ export function sttRun(id: unknown): { ok: true } {
     return { ok: true };
   }
   job.status = 'queued';
-  const s = store();
-  s.tail = s.tail.then(() => runJob(job)).catch(() => {});
+  store().queue.push(job);
+  dispatch();
   return { ok: true };
 }
 
@@ -178,9 +221,11 @@ export function sttCancel(id: unknown): void {
   if (!job || job.endedAt) return;
   finish(job, 'cancelled', null);
   job.abort?.abort();
+  s.queue = s.queue.filter((x) => x !== job);
   // Đang chạy trong tiến trình con → kill luôn: suy luận là đồng bộ, không có
   // cách nào chen ngang giữa một đoạn. Lần sau sẽ fork tiến trình mới.
-  if (s.current?.job === job) killWorker();
+  const slot = s.slots.find((x) => x.current?.job === job);
+  if (slot) killSlot(slot);
 }
 
 // ── Job qua nhà cung cấp API ─────────────────────────────────────────────────
@@ -214,18 +259,36 @@ function finish(job: Job, status: Job['status'], error: string | null): void {
   job.chunks = [];
 }
 
-function killWorker(): void {
-  const s = store();
-  const child = s.child;
-  s.child = null;
+function killSlot(slot: Slot): void {
+  const child = slot.child;
+  slot.child = null;
   if (child && child.exitCode === null) { try { child.kill(); } catch { /* đã thoát */ } }
   // 'exit' của child sẽ settle job đang chạy; phòng khi không bắn thì settle luôn.
-  const cur = s.current;
-  if (cur) { s.current = null; cur.settle(); }
+  const cur = slot.current;
+  if (cur) { slot.current = null; cur.settle(); }
 }
 
-function onMessage(m: WorkerMsg): void {
-  const cur = store().current;
+/** Giao job đang chờ cho tiến trình rảnh (mở thêm tiến trình nếu nhóm chưa đủ `size`). */
+function dispatch(): void {
+  const s = store();
+  for (;;) {
+    s.queue = s.queue.filter((j) => !j.endedAt); // đã huỷ lúc còn xếp hàng
+    if (!s.queue.length) return;
+    // Model chưa có trên máy: chỉ MỘT tiến trình chạy (nó tải model về) — nhiều tiến trình cùng ghi một thư mục
+    // cache là hỏng file. Tải xong (job đầu chạy xong) thì nhóm mới mở rộng.
+    if (!modelCached(s.queue[0].model) && s.slots.some((x) => x.current)) return;
+    let slot = s.slots.slice(0, s.size).find((x) => !x.current);
+    if (!slot && s.slots.length < s.size) {
+      slot = { child: null, threads: threadsFor(s.size), current: null };
+      s.slots.push(slot);
+    }
+    if (!slot) return;
+    runJob(s.queue.shift()!, slot);
+  }
+}
+
+function onMessage(slot: Slot, m: WorkerMsg): void {
+  const cur = slot.current;
   if (!cur || cur.job.id !== m.id || cur.job.endedAt) return;
   const job = cur.job;
   if (m.type === 'status') { job.status = m.status; job.loadPct = m.loadPct; return; }
@@ -236,65 +299,69 @@ function onMessage(m: WorkerMsg): void {
       ? `Không tải được model nhận dạng (cần mạng ở lần đầu): ${m.error}`
       : `Nhận dạng lỗi: ${m.error}`);
   }
-  store().current = null;
+  slot.current = null;
   cur.settle();
 }
 
-function worker(): ChildProcess {
-  const s = store();
-  if (s.child && s.child.connected && s.child.exitCode === null) return s.child;
+function worker(slot: Slot): ChildProcess {
+  if (slot.child && slot.child.connected && slot.child.exitCode === null) return slot.child;
   // Server của bản desktop chạy bằng Electron-làm-Node (process.execPath là
   // electron.exe) → tiến trình con cũng phải mang ELECTRON_RUN_AS_NODE, không
   // thì nó mở ra một cửa sổ app thay vì chạy script.
   const child = fork(WORKER, [], {
     cwd: process.cwd(),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', STT_THREADS: String(slot.threads) },
     serialization: 'advanced',
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
   let stderr = '';
   child.stderr?.on('data', (d: Buffer) => { stderr = (stderr + d.toString('utf8')).slice(-600); });
-  child.on('message', (m) => onMessage(m as WorkerMsg));
+  child.on('message', (m) => onMessage(slot, m as WorkerMsg));
   const gone = (why: string) => {
-    const cur = store();
-    if (cur.child === child) cur.child = null;
-    const running = cur.current;
+    // Tiến trình đã bị tách khỏi slot (killSlot — dừng / thu nhỏ nhóm) thì killSlot đã tự settle; slot có thể đang
+    // chạy job MỚI trong tiến trình khác, đừng đánh lỗi nhầm job đó.
+    if (slot.child !== child) return;
+    slot.child = null;
+    const running = slot.current;
     if (!running) return;
-    cur.current = null;
+    slot.current = null;
     finish(running.job, 'error', `Tiến trình nhận dạng dừng đột ngột (${why})${stderr.trim() ? `: ${stderr.trim().split('\n').pop()}` : ''}`);
     running.settle();
   };
   child.on('error', (e) => gone(e.message));
   child.on('exit', (code, signal) => gone(signal ? `tín hiệu ${signal}` : `mã ${code}`));
-  s.child = child;
+  slot.child = child;
   return child;
 }
 
-function runJob(job: Job): Promise<void> {
-  if (job.endedAt) return Promise.resolve(); // đã bị huỷ lúc còn xếp hàng
-  const s = store();
+function runJob(job: Job, slot: Slot): void {
   job.startedAt = Date.now();
   job.status = 'loading';
   const pcm = Buffer.concat(job.chunks);
   job.chunks = [];
-  return new Promise<void>((resolve) => {
-    s.current = { job, settle: resolve };
-    try {
-      worker().send({
-        type: 'run', id: job.id, model: job.model, language: job.language, pcm,
-        modelDir: MODEL_DIR, downloading: !modelCached(job.model),
-      }, (err) => {
-        if (!err || store().current?.job !== job) return;
-        store().current = null;
-        finish(job, 'error', `Không gửi được âm thanh cho tiến trình nhận dạng: ${err.message}`);
-        resolve();
-      });
-    } catch (e) {
-      s.current = null;
-      finish(job, 'error', `Không khởi động được tiến trình nhận dạng: ${(e as Error).message}`);
-      resolve();
-    }
-  });
+  // Xong (kể cả lỗi / bị huỷ) → tiến trình rảnh → lấy job kế. Tiến trình thừa sau khi nhóm thu nhỏ thì tắt.
+  const settle = () => {
+    const s = store();
+    const at = s.slots.indexOf(slot);
+    if (at >= s.size || (at >= 0 && slot.threads !== threadsFor(s.size))) { killSlot(slot); s.slots.splice(s.slots.indexOf(slot), 1); }
+    dispatch();
+  };
+  slot.current = { job, settle };
+  try {
+    worker(slot).send({
+      type: 'run', id: job.id, model: job.model, language: job.language, pcm,
+      modelDir: MODEL_DIR, downloading: !modelCached(job.model),
+    }, (err) => {
+      if (!err || slot.current?.job !== job) return;
+      slot.current = null;
+      finish(job, 'error', `Không gửi được âm thanh cho tiến trình nhận dạng: ${err.message}`);
+      settle();
+    });
+  } catch (e) {
+    slot.current = null;
+    finish(job, 'error', `Không khởi động được tiến trình nhận dạng: ${(e as Error).message}`);
+    settle();
+  }
 }
 
 // ── TTS ──────────────────────────────────────────────────────────────────────

@@ -26,7 +26,7 @@ import ConnectionForm from '../minio/ConnectionForm';
 import FolderPicker from '../FolderPicker';
 import { STT_LANGS, STT_MODELS, TTS_LANGS } from '@/lib/speech';
 import {
-  BATCH_MAX_ROWS, STATUS_LABEL, TTS_EXPIRY_DAYS, TTS_PREFIX_ROOT, cellText, colLetter, columnStats, dedupeKey, exportBatchXlsx,
+  STATUS_LABEL, TTS_EXPIRY_DAYS, TTS_PREFIX_ROOT, cellText, colLetter, columnStats, dedupeKey, exportBatchXlsx,
   sampleWorkbook, sourceName, type BatchKind, type RowResult, type RowStatus,
 } from '@/lib/speechBatch';
 import { fetchSource, speechBatch, type RunOptions } from '@/lib/speechBatchRun';
@@ -49,10 +49,17 @@ interface Prefs {
   connId: string;
   bucket: string;
   concurrency: number;
+  /** Whisper trên máy: số tiến trình nhận dạng song song (1 = như trước). */
+  sttWorkers: number;
   /** Cột hiển thị đã chọn tay, theo tên tiêu đề (để file cùng mẫu lần sau giữ nguyên). */
   cols: string[] | null;
 }
-const DEFAULT_PREFS: Prefs = { sttLang: 'auto', baseDir: '', store: 'local', localDir: '', connId: '', bucket: DEFAULT_BUCKET, concurrency: 3, cols: null };
+const DEFAULT_PREFS: Prefs = { sttLang: 'auto', baseDir: '', store: 'local', localDir: '', connId: '', bucket: DEFAULT_BUCKET, concurrency: 3, sttWorkers: 1, cols: null };
+/**
+ * Trần số tiến trình Whisper chọn được: nửa số luồng CPU (≈ số nhân vật lý), tối đa 8 — khớp STT_MAX_WORKERS của
+ * server (server cũng tự kẹp lại). WebView chạy trên chính máy chạy server nên hardwareConcurrency là CPU của nó.
+ */
+const MAX_STT_WORKERS = Math.max(1, Math.min(8, Math.floor((typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 2 : 2) / 2)));
 
 const num = (n: number) => n.toLocaleString('vi-VN');
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -87,6 +94,9 @@ function useTick(on: boolean): number {
   }, [on]);
   return t;
 }
+
+/** Số hàng bảng kết quả vẽ mỗi trang. */
+const TABLE_PAGE = 500;
 
 export default function SpeechBatch() {
   const st = useSyncExternalStore(speechBatch.subscribe, speechBatch.getSnapshot, speechBatch.getServerSnapshot);
@@ -221,6 +231,7 @@ export default function SpeechBatch() {
     ? {
       language, providerId: sttProvider?.id, providerName: sttProvider?.name ?? DEFAULT_PROVIDER_NAME.stt,
       model: sttPrefs.model, baseDir: prefs.baseDir.trim(),
+      sttWorkers: Math.min(MAX_STT_WORKERS, Math.max(1, prefs.sttWorkers || 1)),
     }
     : {
       language, providerId: ttsProvider?.id, providerName: ttsProvider?.name ?? DEFAULT_PROVIDER_NAME.tts, partChars: ttsProvider?.maxChars,
@@ -275,6 +286,14 @@ export default function SpeechBatch() {
   useEffect(() => { if (filter === 'ai' && !ai.tags) setFilter('all'); }, [filter, ai.tags]);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<number | null>(null);
+  // Bảng chỉ VẼ từng trang (file không giới hạn dòng có thể vài chục nghìn dòng — vẽ hết thì mỗi dòng chạy xong
+  // là vẽ lại cả nghìn hàng, app giật). Chạy / xuất Excel vẫn làm trên MỌI dòng. Đổi bộ lọc → về trang đầu.
+  const [shown, setShown] = useState(TABLE_PAGE);
+  useEffect(() => { setShown(TABLE_PAGE); }, [filter, query, input?.fileName, input?.sheetIdx]);
+  // Ô "Giới hạn dòng": sửa trên bản nháp, Enter / rời ô mới áp (mỗi lần áp là dựng lại bảng).
+  const [maxDraft, setMaxDraft] = useState('');
+  useEffect(() => { setMaxDraft(input?.maxRows ? String(input.maxRows) : ''); }, [input?.maxRows]);
+  const commitMaxRows = () => speechBatch.setMaxRows(Number(maxDraft) || 0);
   const [colsMenu, setColsMenu] = useState(false);
   const rows = useMemo(() => {
     if (!table || !input) return [];
@@ -338,7 +357,7 @@ export default function SpeechBatch() {
           <h3>Chạy giọng nói hàng loạt từ file Excel</h3>
           <p className="spb-empty-sub">Mỗi dòng một lượt. Kết quả hiện thành bảng và xuất lại Excel kèm đủ cột gốc.</p>
           <ol className="spb-steps">
-            <li><b>Thả file</b><span>.xlsx hoặc .csv, tối đa {num(BATCH_MAX_ROWS)} dòng</span></li>
+            <li><b>Thả file</b><span>.xlsx hoặc .csv, không giới hạn số dòng (đặt giới hạn được sau khi mở file)</span></li>
             <li><b>Kiểm tra cột</b><span>app tự nhận cột link ghi âm (STT) hoặc cột chữ (TTS)</span></li>
             <li><b>Chạy &amp; xuất</b><span>song song, gộp file trùng, xuất Excel kết quả</span></li>
           </ol>
@@ -381,9 +400,18 @@ export default function SpeechBatch() {
             <b title={input.fileName}>{input.fileName}</b>
             <span className="small">
               {num(st.totalRows)} dòng · {num(headers.length)} cột
-              {st.totalRows > BATCH_MAX_ROWS && <> · <span className="sp-warn">chỉ chạy {num(BATCH_MAX_ROWS)} dòng đầu</span></>}
+              {st.totalRows > total && <> · <span className="sp-warn">chỉ chạy {num(total)} dòng đầu</span></>}
             </span>
           </div>
+          <label className="spb-maxrows small" title="Chỉ nạp N dòng dữ liệu đầu của sheet. Để trống hoặc 0 = không giới hạn. Đổi số không làm mất kết quả các dòng đã chạy; app nhớ cho file sau.">
+            Giới hạn
+            <input className="input spb-mini" type="number" min={0} step={100} value={maxDraft} placeholder="không"
+              disabled={busy} aria-label="Giới hạn số dòng (trống = không giới hạn)"
+              onChange={(e) => setMaxDraft(e.target.value)}
+              onBlur={commitMaxRows}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitMaxRows(); } }} />
+            dòng
+          </label>
           {input.sheets.length > 1 && (
             <select className="input spb-mini" value={input.sheetIdx} disabled={busy} aria-label="Sheet"
               onChange={(e) => speechBatch.update({ sheetIdx: Number(e.target.value) })}>
@@ -463,13 +491,25 @@ export default function SpeechBatch() {
               <span>Song song</span>
               <select className="input" value={st.concurrency}
                 onChange={(e) => { const n = Number(e.target.value); speechBatch.setConcurrency(n); setPref('concurrency', n); }}>
-                {[1, 2, 3, 4, 6, 8].map((n) => <option key={n} value={n}>{n} việc cùng lúc</option>)}
+                {[1, 2, 3, 4, 6, 8, 12, 16, 24, 32].map((n) => <option key={n} value={n}>{n} việc cùng lúc</option>)}
               </select>
             </label>
+            {kind === 'stt' && !sttProvider && (
+              <label className="sp-field" title="Số tiến trình Whisper nhận dạng CÙNG LÚC. Mỗi tiến trình nạp model riêng (model small ≈ 0,5–1 GB RAM / tiến trình) và được chia đều số nhân CPU. Áp dụng ở lượt chạy kế tiếp.">
+                <span>Whisper song song</span>
+                <select className="input" value={Math.min(MAX_STT_WORKERS, prefs.sttWorkers || 1)} disabled={busy}
+                  onChange={(e) => setPref('sttWorkers', Number(e.target.value))}>
+                  {Array.from({ length: MAX_STT_WORKERS }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>{n} tiến trình{n === 1 ? ' (như cũ)' : ''}</option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
           {kind === 'stt' && !sttProvider && (
             <p className="small epoch-note">
-              Whisper trên máy nhận dạng lần lượt từng file; chạy song song để file sau được tải + giải mã sẵn trong lúc file trước đang nhận dạng.
+              Whisper trên máy: <b>Whisper song song</b> = số file nhận dạng cùng lúc (mỗi tiến trình được chia CPU và tốn
+              thêm RAM cho một bản model). <b>Song song</b> = số file được tải + giải mã sẵn — nên ≥ số tiến trình Whisper.
               Cần nhanh hơn nữa: chọn model <b>Nhanh</b> hoặc một nhà cung cấp API (song song thật).
             </p>
           )}
@@ -732,7 +772,7 @@ export default function SpeechBatch() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((i) => {
+              {rows.slice(0, shown).map((i) => {
                 const row = table.rows[i];
                 const r = results[i];
                 const target = cellText(row.cells[input.targetCol]).trim();
@@ -822,6 +862,13 @@ export default function SpeechBatch() {
             </tbody>
           </table>
           {rows.length === 0 && <p className="small epoch-note" style={{ padding: 16 }}>Không có dòng nào khớp bộ lọc.</p>}
+          {rows.length > shown && (
+            <div className="spb-more">
+              <span className="small">Đang hiện {num(shown)} / {num(rows.length)} dòng (chạy và xuất Excel vẫn đủ mọi dòng)</span>
+              <button className="ghost sm" onClick={() => setShown((n) => n + TABLE_PAGE)}>Hiện thêm {num(Math.min(TABLE_PAGE, rows.length - shown))}</button>
+              <button className="ghost sm" onClick={() => setShown(rows.length)} title="Vẽ hết mọi dòng — file lớn có thể chậm">Hiện hết</button>
+            </div>
+          )}
         </div>
         <audio ref={audioRef} hidden onEnded={() => setPlaying(null)} onError={() => setPlaying(null)} />
       </section>

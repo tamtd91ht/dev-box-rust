@@ -48,8 +48,11 @@ export interface RowResult {
   model?: string;
 }
 
-/** Số dòng dữ liệu tối đa mỗi lượt. */
-export const BATCH_MAX_ROWS = 500;
+/**
+ * Giới hạn số dòng dữ liệu được nạp vào bảng chạy — người dùng đặt ngay trên giao diện (Giọng nói › Import file),
+ * 0 = KHÔNG giới hạn (mặc định, người dùng yêu cầu). Trước đây cố định 500.
+ */
+export const DEFAULT_MAX_ROWS = 0;
 /** Âm thanh TTS nằm dưới prefix này trong bucket; luật tự xoá chỉ áp cho prefix này. */
 export const TTS_PREFIX_ROOT = 'devbox-tts/';
 export const TTS_EXPIRY_DAYS = 7;

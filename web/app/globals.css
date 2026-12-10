@@ -12651,6 +12651,10 @@ textarea.sp-text-tts { min-height: 220px; }
 .spb-file-meta b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spb-file-meta .small { color: var(--muted); }
 .spb-mini { height: 32px; border-radius: 10px; padding: 0 8px; font-size: 12px; width: auto; max-width: 220px; }
+/* Giọng nói › Import file: ô giới hạn dòng + nút "Hiện thêm" của bảng kết quả */
+.spb-maxrows { display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+.spb-maxrows input { width: 90px; }
+.spb-more { display: flex; align-items: center; gap: 8px; justify-content: center; padding: 10px; color: var(--muted); }
 .spb-kindrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .spb-hint { color: var(--muted); }
 .spb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 12px; align-items: start; }

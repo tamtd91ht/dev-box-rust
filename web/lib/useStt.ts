@@ -78,6 +78,9 @@ export function useStt() {
       if (ac.signal.aborted) throw new Error('Đã dừng.');
       const done = await transcribe(pcm, {
         ...opts,
+        // Nhận dạng MỘT file: một tiến trình Whisper dùng trọn CPU (nhóm nhiều tiến trình là của Import file — lượt
+        // hàng loạt kế tiếp tự đặt lại số tiến trình của nó).
+        workers: 1,
         signal: ac.signal,
         onUpdate: (p) => setState((s) => (s.phase !== 'working' ? s : {
           ...s,

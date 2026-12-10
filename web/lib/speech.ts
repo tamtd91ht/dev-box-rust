@@ -173,6 +173,11 @@ export interface TranscribeOptions {
   language: string;
   /** id nhà cung cấp API; bỏ trống / 'default' = Whisper trên máy. */
   provider?: string;
+  /**
+   * Whisper trên máy: số tiến trình nhận dạng chạy song song (server chia CPU cho từng tiến trình — lib/speechServer).
+   * Bỏ trống = giữ nguyên cấu hình server đang có.
+   */
+  workers?: number;
   /** Gọi mỗi nhịp poll (và trong lúc gửi âm thanh lên, với status 'uploading'). */
   onUpdate?: (p: SttPoll) => void;
   signal?: AbortSignal;
@@ -183,6 +188,7 @@ export async function transcribe(pcm: Int16Array, opts: TranscribeOptions): Prom
   const seconds = pcm.length / SAMPLE_RATE;
   const { id } = await call<{ id: string }>('stt.start', {
     model: opts.model, language: opts.language, provider: opts.provider ?? DEFAULT_PROVIDER,
+    ...(opts.workers ? { workers: opts.workers } : {}),
   });
   const cancel = () => { void call('stt.cancel', { id }).catch(() => {}); };
   const aborted = () => opts.signal?.aborted === true;

@@ -27,6 +27,8 @@ const SEG_MAX_S = 28;
 /** Tìm chỗ lặng để cắt trong khoảng này trước mốc SEG_MAX_S (giây). */
 const SEG_SEARCH_S = 8;
 const IDLE_EXIT_MS = 10 * 60 * 1000;
+/** Luồng onnxruntime cha chia cho tiến trình này (nhóm nhiều tiến trình — lib/speechServer). 0 = onnxruntime tự chọn. */
+const THREADS = Math.max(0, Math.floor(Number(process.env.STT_THREADS) || 0));
 
 let asr = null;
 let asrModel = null;
@@ -49,6 +51,7 @@ async function loadAsr(m) {
   let lastPct = -1;
   asr = await tf.pipeline('automatic-speech-recognition', m.model, {
     dtype: 'q8',
+    ...(THREADS ? { session_options: { intraOpNumThreads: THREADS, interOpNumThreads: 1 } } : {}),
     progress_callback: (p) => {
       if (!m.downloading || p.status !== 'progress' || !p.file || !p.file.endsWith('.onnx') || !p.total) return;
       files.set(p.file, { loaded: p.loaded || 0, total: p.total });

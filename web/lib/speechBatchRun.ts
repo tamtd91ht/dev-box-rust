@@ -17,13 +17,24 @@ import {
   STT_LANGS, TTS_LANGS, TTS_MAX_CHARS, decodeToPcm16k, guessLang, sttStatusText, transcribe, ttsToBlob,
 } from './speech';
 import {
-  BATCH_MAX_ROWS, TTS_EXPIRY_DAYS, TTS_EXPIRY_RULE, TTS_PREFIX_ROOT, cellText, dedupeKey, readWorkbook, suggest, tableOf,
+  DEFAULT_MAX_ROWS, TTS_EXPIRY_DAYS, TTS_EXPIRY_RULE, TTS_PREFIX_ROOT, cellText, dedupeKey, readWorkbook, suggest, tableOf,
   type BatchKind, type BatchSuggestion, type BatchTable, type RowResult, type SheetData,
 } from './speechBatch';
 import { extOfMime } from './speechProviders';
 import { listMinioBuckets, minioEnsureExpiry, minioMakeBucket, minioPresign, uploadMinioFiles } from './minio';
 import type { AiTurn } from './aiChat';
 import { askAi, buildAiData, buildAiQuestion, parseAiAnswer, type AiTag } from './speechBatchAi';
+import { readLocal, writeLocal } from './localKeys';
+
+/** Số việc chạy cùng lúc tối đa (tải file + giải mã + gửi; nhà cung cấp API thì gọi song song thật). */
+export const MAX_CONCURRENCY = 32;
+
+/** Giới hạn dòng người dùng chọn lần trước (0 = không giới hạn) — nhớ cho file sau. */
+const MAX_ROWS_KEY = 'speech.batchMaxRows';
+function loadMaxRows(): number {
+  const n = Number(readLocal(MAX_ROWS_KEY));
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_MAX_ROWS;
+}
 
 const LINK_SEC = 7 * 24 * 3600;
 const SAMPLE_RATE = 16_000;
@@ -39,6 +50,8 @@ export interface BatchInput {
   langCol: number;
   /** Cột hiện trong bảng kết quả (ngoài cột đích). */
   infoCols: number[];
+  /** Chỉ nạp N dòng dữ liệu đầu của sheet; 0 = không giới hạn. */
+  maxRows: number;
 }
 
 export type StorageRun =
@@ -58,6 +71,8 @@ export interface RunOptions {
   model?: string;
   /** STT: thư mục gốc cho đường dẫn tương đối. */
   baseDir?: string;
+  /** STT Whisper trên máy: số tiến trình nhận dạng song song (1 = như trước). */
+  sttWorkers?: number;
   /** TTS: cỡ mỗi lần gọi của nhà cung cấp. */
   partChars?: number;
   storage?: StorageChoice;
@@ -81,7 +96,7 @@ const AI_EMPTY: AiState = { running: false, question: '', raw: '', error: null, 
 export interface BatchState {
   input: BatchInput | null;
   table: BatchTable | null;
-  /** Tổng số dòng dữ liệu của sheet (trước khi cắt ở BATCH_MAX_ROWS). */
+  /** Tổng số dòng dữ liệu của sheet (trước khi cắt theo `input.maxRows`). */
   totalRows: number;
   suggestion: BatchSuggestion | null;
   results: RowResult[];
@@ -117,7 +132,8 @@ const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 function rebuild(input: BatchInput): Pick<BatchState, 'table' | 'totalRows' | 'results'> {
   const sheet = input.sheets[input.sheetIdx];
   const full = sheet ? tableOf(sheet, input.headerRow) : { headers: [], rows: [] };
-  const table = full.rows.length > BATCH_MAX_ROWS ? { ...full, rows: full.rows.slice(0, BATCH_MAX_ROWS) } : full;
+  const cap = input.maxRows > 0 ? input.maxRows : Infinity;
+  const table = full.rows.length > cap ? { ...full, rows: full.rows.slice(0, cap) } : full;
   return { table, totalRows: full.rows.length, results: table.rows.map(() => ({ status: 'pending' as const })) };
 }
 
@@ -209,6 +225,7 @@ async function runStt(job: Job, opts: RunOptions, signal: AbortSignal): Promise<
   if (signal.aborted) throw new Error('Đã dừng.');
   const p = await transcribe(pcm, {
     model: opts.model ?? '', language: job.lang, provider: opts.providerId, signal,
+    workers: opts.providerId ? undefined : opts.sttWorkers,
     onUpdate: (u) => patchRow(job.lead, { step: u.status === 'queued' ? 'Chờ lượt nhận dạng…' : sttStatusText(u) }),
   });
   const text = p.text.trim();
@@ -272,7 +289,7 @@ export const speechBatch = {
       const sheets = await readWorkbook(file);
       // Sheet đầu có dữ liệu.
       const sheetIdx = Math.max(0, sheets.findIndex((s) => s.rows.length > 1));
-      const base: BatchInput = { fileName: file.name, sheets, sheetIdx, headerRow: 1, kind: 'stt', targetCol: 0, langCol: -1, infoCols: [] };
+      const base: BatchInput = { fileName: file.name, sheets, sheetIdx, headerRow: 1, kind: 'stt', targetCol: 0, langCol: -1, infoCols: [], maxRows: loadMaxRows() };
       const built = rebuild(base);
       const sg = suggest(built.table!);
       cache = new Map();
@@ -283,6 +300,25 @@ export const speechBatch = {
     } catch (e) {
       set({ loading: false, error: (e as Error).message });
     }
+  },
+
+  /**
+   * Đổi giới hạn dòng (0 = không giới hạn). Chỉ cắt / nối thêm phần ĐUÔI của bảng: dòng đã chạy vẫn giữ kết quả
+   * (chỉ số dòng không đổi vì luôn lấy N dòng ĐẦU). Nhớ cho file sau.
+   */
+  setMaxRows(n: number): void {
+    if (!state.input || state.phase !== 'idle') return;
+    const maxRows = Math.max(0, Math.floor(n) || 0);
+    writeLocal(MAX_ROWS_KEY, String(maxRows));
+    if (maxRows === state.input.maxRows) return;
+    const input = { ...state.input, maxRows };
+    const built = rebuild(input);
+    const results = built.table!.rows.map((_, i) => state.results[i] ?? { status: 'pending' as const });
+    // AI đã gắn nhãn theo chỉ số dòng — dòng bị cắt đi thì bỏ nhãn của nó.
+    const tags = state.ai.tags
+      ? Object.fromEntries(Object.entries(state.ai.tags).filter(([k]) => Number(k) < results.length))
+      : null;
+    set({ input, table: built.table, totalRows: built.totalRows, results, ai: { ...state.ai, tags } });
   },
 
   /** Đổi đầu vào. Đổi sheet / dòng tiêu đề / chế độ / cột → bảng kết quả làm lại từ đầu. */
@@ -316,7 +352,7 @@ export const speechBatch = {
   },
 
   setConcurrency(n: number): void {
-    set({ concurrency: Math.max(1, Math.min(8, Math.floor(n) || 1)) });
+    set({ concurrency: Math.max(1, Math.min(MAX_CONCURRENCY, Math.floor(n) || 1)) });
     pump?.();
   },
 
