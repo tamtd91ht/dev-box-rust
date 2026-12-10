@@ -3,7 +3,7 @@
 // Danh sách nằm ở server (configs/speech-providers.json); lựa chọn nằm ở
 // localStorage của máy. Chọn một id không còn tồn tại → tự rơi về mặc định.
 
-import { SENSEVOICE_PROVIDER } from './speech';
+import { localEngineOf } from './speech';
 import { useEffect, useSyncExternalStore } from 'react';
 import { providersList } from './speech';
 import { DEFAULT_PROVIDER, type ProviderKind, type SpeechProvider } from './speechProviders';
@@ -77,8 +77,8 @@ export function useSpeechProviders() {
     list: s.list,
     error: s.error,
     stt: activeProvider(s, 'stt'),
-    /** Đang chọn SenseVoice Small trên máy (không phải nhà cung cấp API, nên `stt` là null). */
-    sttSenseVoice: s.selected.stt === SENSEVOICE_PROVIDER,
+    /** Model sherpa-onnx trên máy đang chọn (Zipformer / Qwen3-ASR / SenseVoice) — không phải API nên `stt` là null. */
+    sttLocal: localEngineOf(s.selected.stt),
     tts: activeProvider(s, 'tts'),
     of: (kind: ProviderKind) => (s.list ?? []).filter((p) => p.kind === kind),
   };

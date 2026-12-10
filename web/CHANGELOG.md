@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Giọng nói › STT: thêm hai nhà cung cấp chạy trên máy có TIẾNG VIỆT — "Zipformer tiếng Việt" và "Qwen3-ASR
+  0.6B".** SenseVoice Small không hỗ trợ tiếng Việt (chỉ zh / yue / en / ja / ko; thử câu tiếng Việt ra chữ Quảng
+  Đông vô nghĩa) nên giữ cho mấy ngôn ngữ đó. Cả ba model chạy bằng `sherpa-onnx-node` trong một worker chung
+  `scripts/sherpa-worker.cjs` (đổi tên từ `sensevoice-worker.cjs`, chọn model theo `engine`); danh sách model, file,
+  ngôn ngữ ở `LOCAL_STT_ENGINES` (`lib/speech.ts`). Zipformer (k2-fsa, ~75 MB) chỉ tiếng Việt, ra chữ IN HOA không
+  dấu câu → đổi về chữ thường + hoa chữ đầu. Qwen3-ASR (bản int8 của sherpa-onnx, ~940 MB) 30 ngôn ngữ, tự nhận
+  ngôn ngữ (không ép được), có dấu câu. Tải model giờ **tải tiếp từ chỗ đứt** (HTTP Range) và thử lại 5 lần — lần
+  đầu tải Qwen bị đứt giữa chừng (`terminated`).
+  Số đo thật (máy 6 nhân, 3 file tiếng Việt mẫu 1,6–3,7 s của bộ test Zipformer):
+  Zipformer ~0,1 s / file, RSS ~200 MB, đúng nội dung cả 3 câu; Qwen3-ASR 0,7–1,0 s / file (sau khi nạp), RSS ~1,4 GB,
+  đúng nội dung, có dấu câu ("Âm lượng TV giảm.").
+  _Đã kiểm:_ `tsc`, `next build`, chạy worker thật cả ba model. _Chưa kiểm:_ ghi âm thật dài / nhiều tạp âm, chạy qua
+  server trong app desktop, nhiều tiến trình Qwen cùng lúc (RAM ~1,4 GB mỗi tiến trình).
+
 - **Giọng nói › STT: thêm nhà cung cấp "SenseVoice Small — chạy trên máy" cạnh Whisper.** Chọn ở ô "Nhà cung cấp"
   (Import file và nhận dạng một file). Model SenseVoice của Alibaba, bản ONNX int8 của sherpa-onnx, chạy bằng thư viện
   mới `sherpa-onnx-node` (2.0.4) trong tiến trình con `scripts/sensevoice-worker.cjs`, dùng chung nhóm tiến trình song

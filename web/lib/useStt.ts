@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  SENSEVOICE_LANGS, STT_DEFAULT_MODEL, STT_LANGS, STT_MODELS, decodeToPcm16k, startRecording, sttStatusText, transcribe,
+  LOCAL_STT_ENGINES, STT_DEFAULT_MODEL, STT_LANGS, STT_MODELS, decodeToPcm16k, startRecording, sttStatusText, transcribe,
   type Recording, type SttPoll,
 } from './speech';
 
@@ -27,8 +27,8 @@ export interface SttState {
 
 const IDLE: SttState = { phase: 'idle', recSeconds: 0, status: '', progress: null, partial: '', error: null };
 
-/** Mọi mã ngôn ngữ STT hợp lệ (Whisper + SenseVoice — `yue` chỉ SenseVoice có). */
-const ANY_LANG = [...STT_LANGS, ...SENSEVOICE_LANGS];
+/** Mọi mã ngôn ngữ STT hợp lệ (Whisper + model trên máy — `yue` chỉ SenseVoice có). */
+const ANY_LANG = [...STT_LANGS, ...LOCAL_STT_ENGINES.flatMap((e) => e.langs)];
 
 /** Ngôn ngữ + model STT người dùng chọn — nhớ chung cho mọi nơi dùng STT. */
 export function useSttPrefs() {

@@ -39,33 +39,65 @@ export const STT_LANGS: { id: string; label: string }[] = [
   { id: 'ar', label: 'العربية' },
 ];
 
-// ── SenseVoice Small — nhà cung cấp STT thứ hai chạy TRÊN MÁY ───────────────
-// Model của Alibaba (FunAudioLLM), bản ONNX int8 của sherpa-onnx, chạy bằng thư viện `sherpa-onnx-node` trong tiến
-// trình con riêng (scripts/sensevoice-worker.cjs), dùng chung nhóm tiến trình với Whisper (lib/speechServer).
-// Không tự hồi quy → nhanh hơn Whisper nhiều, nhưng CHỈ tối ưu 5 ngôn ngữ: Trung (phổ thông), Quảng Đông, Anh,
-// Nhật, Hàn — không có tiếng Việt / Đông Nam Á. Model ~240 MB tải từ Hugging Face ở lần dùng đầu.
+// ── Model STT chạy TRÊN MÁY bằng sherpa-onnx — các "nhà cung cấp" cạnh Whisper ─
+// Chạy bằng thư viện `sherpa-onnx-node` trong tiến trình con scripts/sherpa-worker.cjs, dùng chung nhóm tiến trình
+// song song với Whisper (lib/speechServer). Model tự tải từ Hugging Face ở lần dùng đầu vào data/models/<repo>/.
+// Tên file phải khớp engineConfig() trong worker. Số RAM / tốc độ ghi trong `hint` là số đo thật 2026-12-10
+// (máy 6 nhân, file giọng nói tiếng Việt mẫu).
 
-/** id "nhà cung cấp" của SenseVoice — đứng cạnh DEFAULT_PROVIDER (Whisper) và id của nhà cung cấp API. */
-export const SENSEVOICE_PROVIDER = 'local:sensevoice';
-export const SENSEVOICE_NAME = 'SenseVoice Small — chạy trên máy';
-export const SENSEVOICE_MODEL = {
+export type LocalSttEngineId = 'zipformer-vi' | 'qwen3-asr' | 'sensevoice';
+export interface LocalSttEngine {
+  id: LocalSttEngineId;
+  /** id "nhà cung cấp" — đứng cạnh DEFAULT_PROVIDER (Whisper) và id của nhà cung cấp API. */
+  provider: string;
+  name: string;
+  short: string;
   /** Thư mục trong data/models/ (cùng tên repo trên Hugging Face). */
-  repo: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
-  files: ['model.int8.onnx', 'tokens.txt'],
-  sizeMb: 240,
-};
-/** Ngôn ngữ SenseVoice nhận (`yue` = Quảng Đông, chỉ có ở SenseVoice). */
-export const SENSEVOICE_LANGS: { id: string; label: string }[] = [
-  { id: 'auto', label: 'Tự nhận diện' },
-  { id: 'zh', label: '中文' },
-  { id: 'yue', label: '粵語 (Quảng Đông)' },
-  { id: 'en', label: 'English' },
-  { id: 'ja', label: '日本語' },
-  { id: 'ko', label: '한국어' },
+  repo: string;
+  files: string[];
+  sizeMb: number;
+  langs: { id: string; label: string }[];
+  hint: string;
+}
+
+const L = (ids: string[]) => ids.map((id) => ({ id, label: STT_LANGS.find((l) => l.id === id)?.label ?? id }));
+
+export const LOCAL_STT_ENGINES: LocalSttEngine[] = [
+  {
+    id: 'zipformer-vi', provider: 'local:zipformer-vi', name: 'Zipformer tiếng Việt — chạy trên máy', short: 'Zipformer',
+    repo: 'csukuangfj/sherpa-onnx-zipformer-vi-int8-2025-04-20',
+    files: ['encoder-epoch-12-avg-8.int8.onnx', 'decoder-epoch-12-avg-8.onnx', 'joiner-epoch-12-avg-8.int8.onnx', 'tokens.txt'],
+    sizeMb: 75,
+    langs: L(['vi']),
+    hint: 'Huấn luyện riêng cho tiếng Việt — rất nhanh (~0,1 s / câu), nhẹ (~200 MB RAM / tiến trình); không có dấu câu',
+  },
+  {
+    id: 'qwen3-asr', provider: 'local:qwen3-asr', name: 'Qwen3-ASR 0.6B — chạy trên máy', short: 'Qwen3-ASR',
+    repo: 'csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25',
+    files: ['conv_frontend.onnx', 'encoder.int8.onnx', 'decoder.int8.onnx',
+      'tokenizer/merges.txt', 'tokenizer/tokenizer_config.json', 'tokenizer/vocab.json'],
+    sizeMb: 940,
+    // Qwen3-ASR tự nhận ngôn ngữ (không ép được) — danh sách chỉ để kiểm ngôn ngữ có nằm trong 30 thứ tiếng nó học.
+    langs: [{ id: 'auto', label: 'Tự nhận diện' }, ...L(['vi', 'en', 'zh', 'ja', 'ko', 'fr', 'de', 'es', 'th', 'id', 'ms', 'tl', 'pt', 'ru', 'hi', 'ar'])],
+    hint: 'Đa ngôn ngữ gồm tiếng Việt, có dấu câu, tự nhận ngôn ngữ — chậm hơn Zipformer (~0,4 × thời lượng), nặng (~1,4 GB RAM / tiến trình)',
+  },
+  {
+    id: 'sensevoice', provider: 'local:sensevoice', name: 'SenseVoice Small — chạy trên máy', short: 'SenseVoice',
+    repo: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
+    files: ['model.int8.onnx', 'tokens.txt'],
+    sizeMb: 240,
+    langs: [{ id: 'auto', label: 'Tự nhận diện' }, ...L(['zh']), { id: 'yue', label: '粵語 (Quảng Đông)' }, ...L(['en', 'ja', 'ko'])],
+    hint: 'Rất nhanh nhưng CHỈ tiếng Trung, Quảng Đông, Anh, Nhật, Hàn — KHÔNG có tiếng Việt',
+  },
 ];
-/** Danh sách ngôn ngữ STT theo nhà cung cấp (API dùng danh sách của Whisper như trước). */
+
+/** Model trên máy ứng với id nhà cung cấp (null = Whisper mặc định hoặc nhà cung cấp API). */
+export const localEngineOf = (provider?: string | null): LocalSttEngine | null =>
+  LOCAL_STT_ENGINES.find((e) => e.provider === provider) ?? null;
+
+/** Danh sách ngôn ngữ STT theo nhà cung cấp (Whisper / API dùng danh sách của Whisper như trước). */
 export const sttLangsFor = (provider?: string | null): { id: string; label: string }[] =>
-  (provider === SENSEVOICE_PROVIDER ? SENSEVOICE_LANGS : STT_LANGS);
+  localEngineOf(provider)?.langs ?? STT_LANGS;
 
 export const TTS_LANGS: { id: string; label: string }[] = [
   { id: 'auto', label: 'Tự nhận diện' },
@@ -93,8 +125,8 @@ export const TTS_MAX_CHARS = 30_000;
 
 export interface SttStatus {
   models: { id: string; label: string; hint: string; sizeMb: number; cached: boolean }[];
-  /** SenseVoice Small: model đã nằm trên máy chưa (chưa = lần dùng đầu tải ~sizeMb MB). */
-  senseVoice?: { cached: boolean; sizeMb: number };
+  /** Model sherpa-onnx trên máy (theo LocalSttEngine.id): đã nằm trên máy chưa (chưa = lần dùng đầu tải ~sizeMb MB). */
+  local?: Record<string, { cached: boolean; sizeMb: number }>;
   busy: boolean;
 }
 

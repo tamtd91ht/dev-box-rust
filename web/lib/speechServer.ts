@@ -38,20 +38,20 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  SENSEVOICE_LANGS, SENSEVOICE_MODEL, SENSEVOICE_PROVIDER, STT_DEFAULT_MODEL, STT_LANGS, STT_LIMITS, STT_MODELS, TTS_PART,
-  type SttPoll, type SttStatus,
+  LOCAL_STT_ENGINES, localEngineOf, STT_DEFAULT_MODEL, STT_LANGS, STT_LIMITS, STT_MODELS, TTS_PART,
+  type LocalSttEngineId, type SttPoll, type SttStatus,
 } from './speech';
 import { DEFAULT_PROVIDER } from './speechProviders';
 import { callStt, callTts, providerGet } from './speechProviderServer';
 
 const SAMPLE_RATE = 16_000;
 const MODEL_DIR = path.join(process.cwd(), 'data', 'models');
-/** Engine chạy trên máy: Whisper (mặc định) hoặc SenseVoice Small — mỗi engine một script worker, chung giao thức. */
-type Engine = 'whisper' | 'sensevoice';
-const WORKER: Record<Engine, string> = {
-  whisper: path.join(process.cwd(), 'scripts', 'stt-worker.cjs'),
-  sensevoice: path.join(process.cwd(), 'scripts', 'sensevoice-worker.cjs'),
-};
+/**
+ * Engine chạy trên máy: Whisper (mặc định, scripts/stt-worker.cjs) hoặc một model sherpa-onnx (Zipformer tiếng Việt,
+ * Qwen3-ASR, SenseVoice — scripts/sherpa-worker.cjs). Chung giao thức IPC.
+ */
+type Engine = 'whisper' | LocalSttEngineId;
+const workerOf = (e: Engine) => path.join(process.cwd(), 'scripts', e === 'whisper' ? 'stt-worker.cjs' : 'sherpa-worker.cjs');
 const KEEP_DONE_MS = 10 * 60_000;
 
 interface Job {
@@ -138,10 +138,13 @@ export function setSttWorkers(n: number): void {
   dispatch();
 }
 
-const senseVoiceDir = path.join(MODEL_DIR, ...SENSEVOICE_MODEL.repo.split('/'));
-const senseVoiceCached = () => SENSEVOICE_MODEL.files.every((f) => existsSync(path.join(senseVoiceDir, f)));
+const localCached = (id: LocalSttEngineId) => {
+  const e = LOCAL_STT_ENGINES.find((x) => x.id === id)!;
+  const dir = path.join(MODEL_DIR, ...e.repo.split('/'));
+  return e.files.every((f) => existsSync(path.join(dir, f)));
+};
 /** Model của job đã nằm trên máy chưa (chưa thì lần chạy này sẽ tải về). */
-const jobModelCached = (job: Job) => (job.engine === 'sensevoice' ? senseVoiceCached() : modelCached(job.model));
+const jobModelCached = (job: Job) => (job.engine === 'whisper' ? modelCached(job.model) : localCached(job.engine));
 
 const modelCached = (id: string) =>
   existsSync(path.join(MODEL_DIR, ...id.split('/'), 'onnx', 'decoder_model_merged_quantized.onnx'))
@@ -160,23 +163,24 @@ function sweep(): void {
 export function sttStatus(): SttStatus {
   return {
     models: STT_MODELS.map((m) => ({ ...m, cached: modelCached(m.id) })),
-    senseVoice: { cached: senseVoiceCached(), sizeMb: SENSEVOICE_MODEL.sizeMb },
+    local: Object.fromEntries(LOCAL_STT_ENGINES.map((e) => [e.id, { cached: localCached(e.id), sizeMb: e.sizeMb }])),
     busy: store().slots.some((x) => x.current !== null),
   };
 }
 
 export function sttStart(body: Record<string, unknown>): { id: string } {
-  const engine: Engine = body.provider === SENSEVOICE_PROVIDER ? 'sensevoice' : 'whisper';
-  const provider = engine === 'sensevoice' || typeof body.provider !== 'string' || !body.provider || body.provider === DEFAULT_PROVIDER
+  const local = localEngineOf(typeof body.provider === 'string' ? body.provider : null);
+  const engine: Engine = local ? local.id : 'whisper';
+  const provider = local || typeof body.provider !== 'string' || !body.provider || body.provider === DEFAULT_PROVIDER
     ? null : body.provider;
-  // Model Whisper chỉ có nghĩa với Whisper trên máy (SenseVoice chỉ có một model).
-  const model = provider || engine === 'sensevoice' ? STT_DEFAULT_MODEL : STT_MODELS.find((m) => m.id === body.model)?.id;
+  // Model Whisper chỉ có nghĩa với Whisper trên máy (model sherpa-onnx mỗi loại chỉ có một bản).
+  const model = provider || local ? STT_DEFAULT_MODEL : STT_MODELS.find((m) => m.id === body.model)?.id;
   if (!model) throw new Error(`model: ${STT_MODELS.map((m) => m.id).join(' | ')}`);
-  const langs = engine === 'sensevoice' ? SENSEVOICE_LANGS : STT_LANGS;
+  const langs = local ? local.langs : STT_LANGS;
   const language = langs.find((l) => l.id === body.language)?.id;
   if (!language) {
-    throw new Error(engine === 'sensevoice'
-      ? `SenseVoice không hỗ trợ ngôn ngữ "${String(body.language)}" — chỉ nhận: ${langs.map((l) => l.id).join(', ')}`
+    throw new Error(local
+      ? `${local.short} không hỗ trợ ngôn ngữ "${String(body.language)}" — chỉ nhận: ${langs.map((l) => l.id).join(', ')}`
       : `language: ${langs.map((l) => l.id).join(' | ')}`);
   }
   if (!provider && typeof body.workers === 'number') setSttWorkers(body.workers);
@@ -345,7 +349,7 @@ function worker(slot: Slot): ChildProcess {
   // Server của bản desktop chạy bằng Electron-làm-Node (process.execPath là
   // electron.exe) → tiến trình con cũng phải mang ELECTRON_RUN_AS_NODE, không
   // thì nó mở ra một cửa sổ app thay vì chạy script.
-  const child = fork(WORKER[slot.engine], [], {
+  const child = fork(workerOf(slot.engine), [], {
     cwd: process.cwd(),
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', STT_THREADS: String(slot.threads) },
     serialization: 'advanced',
@@ -388,7 +392,10 @@ function runJob(job: Job, slot: Slot): void {
     worker(slot).send({
       type: 'run', id: job.id, model: job.model, language: job.language, pcm,
       modelDir: MODEL_DIR, downloading: !jobModelCached(job),
-      ...(job.engine === 'sensevoice' ? { repo: SENSEVOICE_MODEL.repo, files: SENSEVOICE_MODEL.files } : {}),
+      ...(job.engine !== 'whisper' ? (() => {
+        const e = LOCAL_STT_ENGINES.find((x) => x.id === job.engine)!;
+        return { engine: e.id, repo: e.repo, files: e.files };
+      })() : {}),
     }, (err) => {
       if (!err || slot.current?.job !== job) return;
       slot.current = null;

@@ -24,7 +24,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import ConnectionForm from '../minio/ConnectionForm';
 import FolderPicker from '../FolderPicker';
-import { SENSEVOICE_NAME, SENSEVOICE_PROVIDER, STT_MODELS, TTS_LANGS, sttLangsFor } from '@/lib/speech';
+import { LOCAL_STT_ENGINES, STT_MODELS, TTS_LANGS, sttLangsFor } from '@/lib/speech';
 import {
   STATUS_LABEL, TTS_EXPIRY_DAYS, TTS_PREFIX_ROOT, cellText, colLetter, columnStats, dedupeKey, exportBatchXlsx,
   sampleWorkbook, sourceName, type BatchKind, type RowResult, type RowStatus,
@@ -212,15 +212,15 @@ export default function SpeechBatch() {
   // ── Chặn chạy ──────────────────────────────────────────────────────────────
   const sttProvider = providers.stt;
   const ttsProvider = providers.tts;
-  /** SenseVoice Small trên máy (không phải API → sttProvider null). */
-  const senseVoice = !sttProvider && providers.sttSenseVoice;
-  /** Engine trên máy đang chọn cho STT: Whisper, SenseVoice, hoặc null khi dùng API. */
-  const sttLocal: 'whisper' | 'sensevoice' | null = sttProvider ? null : senseVoice ? 'sensevoice' : 'whisper';
+  /** Model sherpa-onnx trên máy đang chọn (Zipformer / Qwen3-ASR / SenseVoice); null = Whisper hoặc API. */
+  const localEng = sttProvider ? null : providers.sttLocal;
+  /** Engine trên máy đang chọn cho STT: Whisper, model sherpa-onnx, hoặc null khi dùng API. */
+  const sttLocal: 'whisper' | 'sherpa' | null = sttProvider ? null : localEng ? 'sherpa' : 'whisper';
   const blocker = ((): string | null => {
     if (!input || !table) return null;
     if (!table.rows.length) return 'Sheet không có dòng dữ liệu nào dưới dòng tiêu đề.';
-    if (kind === 'stt' && senseVoice && !sttLangsFor(SENSEVOICE_PROVIDER).some((l) => l.id === language)) {
-      return 'SenseVoice không hỗ trợ ngôn ngữ đang chọn — chọn Tự nhận diện / 中文 / English / 日本語 / 한국어, hoặc đổi nhà cung cấp về Whisper.';
+    if (kind === 'stt' && localEng && !localEng.langs.some((l) => l.id === language)) {
+      return `${localEng.short} không hỗ trợ ngôn ngữ đang chọn — chọn ${localEng.langs.map((l) => l.label).join(' / ')}, hoặc đổi nhà cung cấp${localEng.id === 'sensevoice' ? ' (tiếng Việt: Zipformer tiếng Việt / Qwen3-ASR / Whisper)' : ''}.`;
     }
     if (kind === 'tts') {
       if (prefs.store === 'local') return prefs.localDir.trim() ? null : 'Chọn thư mục lưu âm thanh.';
@@ -237,8 +237,8 @@ export default function SpeechBatch() {
   const options = (): RunOptions => (kind === 'stt'
     ? {
       language,
-      providerId: sttProvider?.id ?? (senseVoice ? SENSEVOICE_PROVIDER : undefined),
-      providerName: sttProvider?.name ?? (senseVoice ? SENSEVOICE_NAME : DEFAULT_PROVIDER_NAME.stt),
+      providerId: sttProvider?.id ?? localEng?.provider,
+      providerName: sttProvider?.name ?? localEng?.name ?? DEFAULT_PROVIDER_NAME.stt,
       model: sttPrefs.model, baseDir: prefs.baseDir.trim(),
       sttWorkers: Math.min(MAX_STT_WORKERS, Math.max(1, prefs.sttWorkers || 1)),
     }
@@ -395,7 +395,7 @@ export default function SpeechBatch() {
   const total = results.length;
   const finishedRows = counts.done + counts.error + counts.skipped;
   const autoKind = suggestion?.kind === kind;
-  const langBase = kind === 'stt' ? sttLangsFor(senseVoice ? SENSEVOICE_PROVIDER : null) : TTS_LANGS;
+  const langBase = kind === 'stt' ? sttLangsFor(localEng?.provider) : TTS_LANGS;
   // Ngôn ngữ đang chọn mà nhà cung cấp mới không có (vd tiếng Việt → SenseVoice): vẫn hiện để người dùng thấy, kèm
   // nhãn "không hỗ trợ" (ô chặn chạy báo cách sửa).
   const langList = langBase.some((l) => l.id === language) ? langBase
@@ -442,7 +442,7 @@ export default function SpeechBatch() {
               <span>{kind === 'stt' ? '🎙 Âm thanh → Chữ' : '🔊 Chữ → Âm thanh'}</span>
               <span>cột {colLetter(input.targetCol)} · {headers[input.targetCol]}</span>
               <span>{langList.find((l) => l.id === language)?.label ?? language}</span>
-              <span>{kind === 'stt' && senseVoice ? SENSEVOICE_NAME : (kind === 'stt' ? sttProvider?.name : ttsProvider?.name) ?? DEFAULT_PROVIDER_NAME[kind]}{kind === 'stt' && sttLocal === 'whisper' ? ` · ${STT_MODELS.find((m) => m.id === sttPrefs.model)?.label ?? ''}` : ''}</span>
+              <span>{kind === 'stt' && localEng ? localEng.name : (kind === 'stt' ? sttProvider?.name : ttsProvider?.name) ?? DEFAULT_PROVIDER_NAME[kind]}{kind === 'stt' && sttLocal === 'whisper' ? ` · ${STT_MODELS.find((m) => m.id === sttPrefs.model)?.label ?? ''}` : ''}</span>
               {kind === 'tts' && <span>lưu {prefs.store === 'local' ? 'máy này' : `MinIO ${prefs.bucket}`}</span>}
               <span>{st.concurrency} song song</span>
               <button className="spb-link" onClick={() => setSetupOpen(true)}>⚙ {busy ? 'Xem thiết lập' : 'Sửa thiết lập'}</button>
@@ -486,10 +486,10 @@ export default function SpeechBatch() {
             </label>
             <label className="sp-field">
               <span>Nhà cung cấp</span>
-              <select className="input" value={(kind === 'stt' ? sttProvider : ttsProvider)?.id ?? (kind === 'stt' && senseVoice ? SENSEVOICE_PROVIDER : DEFAULT_PROVIDER)} disabled={busy}
+              <select className="input" value={(kind === 'stt' ? sttProvider : ttsProvider)?.id ?? (kind === 'stt' && localEng ? localEng.provider : DEFAULT_PROVIDER)} disabled={busy}
                 onChange={(e) => speechProviders.select(kind, e.target.value)}>
                 <option value={DEFAULT_PROVIDER}>{DEFAULT_PROVIDER_NAME[kind]}</option>
-                {kind === 'stt' && <option value={SENSEVOICE_PROVIDER}>{SENSEVOICE_NAME}</option>}
+                {kind === 'stt' && LOCAL_STT_ENGINES.map((e) => <option key={e.id} value={e.provider}>{e.name}</option>)}
                 {providers.of(kind).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </label>
@@ -510,7 +510,7 @@ export default function SpeechBatch() {
             </label>
             {kind === 'stt' && sttLocal && (
               <label className="sp-field" title="Số tiến trình nhận dạng trên máy chạy CÙNG LÚC. Mỗi tiến trình nạp model riêng (≈ 0,5–1 GB RAM / tiến trình) và được chia đều số nhân CPU. Áp dụng ở lượt chạy kế tiếp.">
-                <span>{sttLocal === 'sensevoice' ? 'SenseVoice' : 'Whisper'} song song</span>
+                <span>{localEng?.short ?? 'Whisper'} song song</span>
                 <select className="input" value={Math.min(MAX_STT_WORKERS, prefs.sttWorkers || 1)} disabled={busy}
                   onChange={(e) => setPref('sttWorkers', Number(e.target.value))}>
                   {Array.from({ length: MAX_STT_WORKERS }, (_, i) => i + 1).map((n) => (
@@ -520,15 +520,15 @@ export default function SpeechBatch() {
               </label>
             )}
           </div>
-          {kind === 'stt' && sttLocal === 'sensevoice' && (
+          {kind === 'stt' && localEng && (
             <p className="small epoch-note">
-              SenseVoice Small chạy trên máy (âm thanh không gửi đi đâu): nhanh hơn Whisper nhiều nhưng <b>chỉ tối ưu
-              tiếng Trung, Quảng Đông, Anh, Nhật, Hàn</b> — không có tiếng Việt. Lần dùng đầu tải model ~240 MB (cần mạng).
+              {localEng.name} (âm thanh không gửi đi đâu): {localEng.hint}. Lần dùng đầu tải model ~{localEng.sizeMb} MB
+              (cần mạng; đứt mạng thì lần sau tải tiếp).
             </p>
           )}
           {kind === 'stt' && (
             <p className="small epoch-note">
-              Đổi nhà cung cấp giữa chừng: <b>⏸ Tạm dừng</b> → chọn nhà cung cấp khác (Whisper, SenseVoice hoặc API) →
+              Đổi nhà cung cấp giữa chừng: <b>⏸ Tạm dừng</b> → chọn nhà cung cấp khác (Whisper, Zipformer, Qwen3-ASR, SenseVoice hoặc API) →
               <b> ▶ Tiếp tục</b> — các dòng còn lại chạy bằng nguồn mới; Excel xuất ghi rõ nguồn từng lượt.
             </p>
           )}
