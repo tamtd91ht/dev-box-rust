@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Trợ lý AI đọc và phân tích được bảng tính `.xlsx` / `.xlsm` / `.csv` / `.tsv` đính kèm.** Trước đây bảng ✨ đọc
+  mọi file như file chữ nên `.xlsx` (zip) bị từ chối "không phải file chữ", CSV xuất từ Excel tiếng Việt cũ thì lỗi
+  font. Giờ file được đọc ngay trong app (`lib/sheetDigest.ts`, dùng `readWorkbook` của Giọng nói — file gốc không gửi
+  đi đâu) thành chữ cho trợ lý: mỗi sheet có **hồ sơ cột tính trên TẤT CẢ các dòng** (kiểu, số ô có dữ liệu, số giá
+  trị khác nhau; cột số: min / max / tổng / trung bình; cột ngày: khoảng ngày; cột chữ: giá trị hay gặp kèm số lần)
+  rồi tới dữ liệu CSV (cột `#` = số dòng trong file gốc). File dài thì phần CSV bị cắt (ngân sách 400.000 ký tự, chia
+  đều các sheet, ghi rõ chỗ cắt) nhưng con số tổng hợp vẫn đúng. Dòng tiêu đề = dòng đầu không trống; công thức lấy
+  kết quả. Rê chuột lên thẻ đính kèm thấy số sheet / dòng / phần bị cắt. System prompt dặn trợ lý lấy số tổng từ hồ
+  sơ cột, ghi số dòng khi trích, và nói rõ khi chỉ dựa trên N dòng đầu. `.xls` cũ báo lưu lại thành `.xlsx`.
+  Sửa kèm: CSV mã Windows-1258 đọc đúng ở cả Giọng nói › Import file (`decodeCsv`).
+  _Đã kiểm:_ `npm run check:sheet-digest` (26 ca: .xlsx thật 2 sheet 2.000 dòng, cắt theo ngân sách, CSV 1258, ô có
+  dấu phẩy / ngoặc / xuống dòng), `tsc`, `next build`. _Chưa kiểm:_ hỏi trợ lý thật trong app desktop với file thật.
+
 - **Giọng nói › STT: thêm hai nhà cung cấp chạy trên máy có TIẾNG VIỆT — "Zipformer tiếng Việt" và "Qwen3-ASR
   0.6B".** SenseVoice Small không hỗ trợ tiếng Việt (chỉ zh / yue / en / ja / ko; thử câu tiếng Việt ra chữ Quảng
   Đông vô nghĩa) nên giữ cho mấy ngôn ngữ đó. Cả ba model chạy bằng `sherpa-onnx-node` trong một worker chung

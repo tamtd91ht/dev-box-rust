@@ -42,6 +42,7 @@ import {
 } from '@/lib/aiScreen';
 import { buildFile, kindOf, parseExports, saveBlob, stripExports, type ExportSpec, type Shot } from '@/lib/aiExportClient';
 import { normText, parseSkillRequest, stripSkillRequest } from '@/lib/aiSkillFormat';
+import { isSheetFile, sheetFileDigest } from '@/lib/sheetDigest';
 import AiSkillsView, { skillsForScreen } from './AiSkillsView';
 import {
   AI_DEFAULT_MODEL, AI_LIMITS, AI_MAX_W, AI_MIN_W, AI_MODELS, KB_BUDGET, KB_LIMITS, SKILL_LIMITS, aiDock,
@@ -71,7 +72,8 @@ interface Msg {
   };
 }
 
-type Pending = AiAttachment & { id: string; bytes: number; preview?: string };
+/** `sheetNote`: bảng tính — số sheet / dòng, phần bị cắt (hiện khi rê chuột lên thẻ đính kèm). */
+type Pending = AiAttachment & { id: string; bytes: number; preview?: string; sheetNote?: string };
 
 const MSGS_KEY = 'ai.msgs';
 const MODEL_KEY = 'ai.model';
@@ -161,6 +163,12 @@ async function prepare(f: File): Promise<Pending> {
     return { id: uid(), kind: 'pdf', name, data: url.slice(url.indexOf(',') + 1), bytes: f.size };
   }
   if (f.type.startsWith('image/')) throw new Error(`${name}: chỉ nhận ảnh PNG / JPEG / GIF / WebP`);
+  // Bảng tính: đọc ngay trong app (không gửi file gốc) → hồ sơ cột tính trên mọi dòng + dữ liệu CSV (lib/sheetDigest).
+  if (isSheetFile(name)) {
+    const d = await sheetFileDigest(f, AI_LIMITS.maxTextChars);
+    return { id: uid(), kind: 'text', name, data: d.text, bytes: d.text.length, sheetNote: d.note };
+  }
+  if (/\.xls$/i.test(name)) throw new Error(`${name}: file .xls (Excel 97-2003) chưa đọc được — mở bằng Excel rồi lưu lại thành .xlsx hoặc .csv.`);
   const text = (await readTextFile(f)).slice(0, AI_LIMITS.maxTextChars);
   return { id: uid(), kind: 'text', name, data: text, bytes: text.length };
 }
@@ -876,7 +884,7 @@ export default function AiChat({ screen, tabs }: { screen: string; tabs: AiTab[]
               {pending.length > 0 && (
                 <ul className="aic-atts">
                   {pending.map((p) => (
-                    <li key={p.id} className={`aic-att ${p.kind}`} title={p.name}>
+                    <li key={p.id} className={`aic-att ${p.kind}`} title={p.sheetNote ? `${p.name} — ${p.sheetNote}` : p.name}>
                       {p.preview ? <img src={p.preview} alt={p.name} /> : (
                         <>
                           <span className="aic-att-name">{p.name}</span>

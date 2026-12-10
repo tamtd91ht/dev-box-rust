@@ -79,11 +79,21 @@ function plain(v: unknown): Cell {
   return String(v);
 }
 
+/** Chữ của file CSV: UTF-8 (bỏ BOM); không hợp lệ thì Windows-1258 (CSV xuất từ Excel tiếng Việt bản cũ). */
+export function decodeCsv(bytes: Uint8Array): string {
+  const body = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? bytes.subarray(3) : bytes;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(body);
+  } catch {
+    try { return new TextDecoder('windows-1258').decode(body); } catch { return new TextDecoder('latin1').decode(body); }
+  }
+}
+
 export async function readWorkbook(file: File): Promise<SheetData[]> {
   const name = file.name.toLowerCase();
   if (name.endsWith('.csv') || name.endsWith('.tsv') || name.endsWith('.txt')) {
     const Papa = (await import('papaparse')).default;
-    const text = (await file.text()).replace(/^﻿/, '');
+    const text = decodeCsv(new Uint8Array(await file.arrayBuffer()));
     const r = Papa.parse<string[]>(text, { skipEmptyLines: false, delimiter: name.endsWith('.tsv') ? '\t' : '' });
     return [{ name: file.name.replace(/\.[^.]+$/, ''), rows: r.data.map((row) => row.map((c) => (c === '' ? null : c))) }];
   }
