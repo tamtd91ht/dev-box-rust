@@ -3,6 +3,7 @@
 // gốc, nối thêm cột kết quả + metadata để file tự giải thích được).
 // Browser-safe: exceljs / papaparse nạp động khi cần.
 
+
 export type BatchKind = 'stt' | 'tts';
 export type Cell = string | number | boolean | Date | null;
 
@@ -100,11 +101,21 @@ export async function readWorkbook(file: File): Promise<SheetData[]> {
   if (!name.endsWith('.xlsx') && !name.endsWith('.xlsm')) throw new Error('Chỉ nhận .xlsx, .xlsm hoặc .csv (file .xls cũ: mở bằng Excel rồi lưu lại thành .xlsx).');
   const mod = await import('exceljs');
   const ExcelJS = (mod as unknown as { default?: typeof mod }).default ?? mod;
-  const wb = new ExcelJS.Workbook();
+  const bytes = await file.arrayBuffer();
+  let wb = new ExcelJS.Workbook();
   try {
-    await wb.xlsx.load(await file.arrayBuffer());
+    await wb.xlsx.load(bytes);
   } catch (e) {
-    throw new Error(`Không đọc được file Excel: ${(e as Error).message}`);
+    // ExcelJS vỡ với ghi chú / hình vẽ đặt tên lạ ('comments' / 'anchors') → sửa zip trong bộ nhớ rồi nạp lại.
+    const { isRepairableXlsxError, repairXlsx } = await import('./xlsxRepair'); // nạp động: chỉ khi cần (JSZip)
+    const fixed = isRepairableXlsxError(e) ? await repairXlsx(bytes).catch(() => null) : null;
+    if (!fixed) throw new Error(`Không đọc được file Excel: ${(e as Error).message}`);
+    wb = new ExcelJS.Workbook();
+    try {
+      await wb.xlsx.load(fixed.buffer.slice(fixed.byteOffset, fixed.byteOffset + fixed.byteLength) as ArrayBuffer);
+    } catch (e2) {
+      throw new Error(`Không đọc được file Excel: ${(e2 as Error).message}`);
+    }
   }
   const out: SheetData[] = [];
   wb.eachSheet((ws) => {

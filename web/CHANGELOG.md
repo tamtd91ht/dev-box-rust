@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **File Excel có ghi chú (comment / note) không mở được ở menu Office** — "Không parse được file Excel: Cannot read
+  properties of undefined (reading 'comments')". ExcelJS 4.4 chỉ nạp ghi chú ở `xl/commentsN.xml` +
+  `xl/drawings/vmlDrawingN.vml` và tra chúng bằng đúng nguyên văn Target trong rels của sheet; file do Excel bản mới /
+  Google Sheets / WPS xuất (ghi chú trong thư mục con, đường dẫn tuyệt đối, tên VML lạ, hoặc rels trỏ tới file không
+  có) làm nó vỡ. Giờ khi gặp lỗi này, app sửa cấu trúc zip **trong bộ nhớ** (chép phần đó sang tên chuẩn, viết lại
+  Target; file thiếu thì bỏ rel) rồi nạp lại — **ghi chú giữ nguyên**, file trên đĩa không đổi, file lành không bị
+  đụng tới. Phần sửa ở module mới `lib/xlsxRepair.ts` (browser-safe, gộp luôn cách xử lý lỗi `'anchors'` cũ của
+  `lib/xlsxLoad.ts`), dùng ở server (`loadXlsx`: menu Office, Trợ lý AI…) và trình duyệt (`readWorkbook`, nạp động:
+  Giọng nói › Import file, bảng tính đính kèm Trợ lý AI).
+  _Đã kiểm:_ `npm run check:xlsx-repair` (24 ca: 6 kiểu file hỏng — mỗi kiểu xác nhận ExcelJS gốc vỡ đúng lỗi, mở
+  được qua đường server và trình duyệt, ghi chú còn nguyên chữ; file lành không bị sửa), `tsc`, `next build`.
+  _Chưa kiểm:_ file thật của người dùng trong app desktop.
+
 ### Added
 
 - **Trợ lý AI đọc được PowerPoint `.pptx` đính kèm.** Server đọc qua action `file.read` của `/api/ai` (`pptxText` trong
