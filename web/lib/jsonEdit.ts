@@ -230,6 +230,29 @@ export function typeKey(key: string, text: string, from: number, to: number): Ed
   }
 }
 
+/**
+ * Bản MỘT DÒNG của `typeKey` — cho ô `<input>` như Projection / Sort của tab MongoDB, nơi khung nhiều dòng vô nghĩa.
+ *   · `{` ở ô trống → `{"|": value}` (value tuỳ ô: `1` cho projection, `-1` cho sort), con trỏ trong nháy key.
+ *   · `{` chỗ khác → `{|}`; ngay trong `{|}` gõ `{` nữa → `{{|}}` (placeholder biến).
+ *   · `[` → `[|]`; `"` `}` `]` Backspace như `typeKey`. Trong chuỗi thì gõ như thường.
+ */
+export function typeKeyInline(key: string, text: string, from: number, to: number, value = '""'): EditResult | null {
+  if (key === '{' || key === '[') {
+    if (isInsideString(text, from)) return null;
+    if (key === '{' && from === to && text.trim() === '') {
+      const body = `{"": ${value}}`;
+      return { text: body, caret: 2 };
+    }
+    if (key === '{' && from === to && text[from - 1] === '{' && text[from] === '}') {
+      return { text: splice(text, from, from, '{}'), caret: from + 1 };
+    }
+    const [open, close] = key === '{' ? ['{', '}'] : ['[', ']'];
+    if (from !== to) return { text: splice(text, from, to, `${open}${text.slice(from, to)}${close}`), caret: to + 2 };
+    return { text: splice(text, from, to, open + close), caret: from + 1 };
+  }
+  return typeKey(key, text, from, to);
+}
+
 /** Text có "ra dáng" JSON không — để khỏi đi format cái form-urlencoded. */
 export function looksLikeJson(text: string): boolean {
   const s = text.trim();

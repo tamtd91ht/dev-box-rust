@@ -292,6 +292,22 @@ export function buildMatch(
 }
 
 /**
+ * Gợi ý field cho ô Projection / Sort (một dòng): value luôn là khuôn cố định `tpl` (`1` / `-1`), bôi đen sẵn để
+ * gõ đè. Không gợi ý toán tử `$`. Ô viết dạng danh sách (`name, phone` — không mở bằng `{`) thì chỉ chèn tên trần.
+ */
+export function buildKeyMatches(fields: FieldInfo[], value: string, token: Token | null, tpl: string): Match[] {
+  if (!token || token.word.startsWith('$')) return [];
+  const w = token.word.toLowerCase();
+  const json = value.trimStart().startsWith('{');
+  const slot: Slot = json ? slotAt(value, token) : { bare: true, pair: null, needComma: false };
+  return fields
+    .filter((f) => f.path.toLowerCase().includes(w))
+    .sort((a, b) => Number(b.path.toLowerCase().startsWith(w)) - Number(a.path.toLowerCase().startsWith(w)))
+    .slice(0, MAX_MATCHES)
+    .map((f) => buildMatch(token, slot, f.path, f.type, tpl, 0));
+}
+
+/**
  * Danh sách gợi ý cho token đang gõ. Rỗng = không có gì để gợi ý.
  */
 export function buildMatches(fields: FieldInfo[], value: string, token: Token | null): Match[] {

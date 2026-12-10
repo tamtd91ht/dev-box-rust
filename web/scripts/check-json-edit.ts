@@ -15,7 +15,7 @@
 import { formatText } from '../lib/format';
 import {
   backspace, closeBracket, enclosing, enter, isInsideString, lineIndent,
-  looksLikeJson, openBrace, openBracket, quote, remapCaret, typeKey, type EditResult,
+  looksLikeJson, openBrace, openBracket, quote, remapCaret, typeKey, typeKeyInline, type EditResult,
 } from '../lib/jsonEdit';
 
 let failures = 0;
@@ -185,6 +185,32 @@ expect('gõ } trong {{q1|}} → nhảy qua', '{"a": {{q1|}}}',
 expect('gõ { trong chuỗi "{{q1}}" → gõ như thường', '{"a": "{|"}',
   (t, p) => typeKey('{', t, p, p), null);
 expect('typeKey phím khác → null', '{|}', (t, p) => typeKey('a', t, p, p), null);
+
+// ── 7c. typeKeyInline — ô một dòng Projection / Sort ────────────────────────
+
+expect('inline: { ở ô trống projection → {"|": 1}', '|',
+  (t, p) => typeKeyInline('{', t, p, p, '1'), '{"|": 1}');
+expect('inline: { ở ô trống sort → {"|": -1}', '|',
+  (t, p) => typeKeyInline('{', t, p, p, '-1'), '{"|": -1}');
+{
+  const [t, p] = cut('|');
+  const r = typeKeyInline('{', t, p, p, '-1')!;
+  check(formatText('json', r.text).ok, 'inline: khung {"": -1} parse được');
+}
+expect('inline: { sau dấu : → {|} trên cùng dòng', '{"a": |}',
+  (t, p) => typeKeyInline('{', t, p, p), '{"a": {|}}');
+expect('inline: { trong {|} → {{|}}', '{"a": {|}}',
+  (t, p) => typeKeyInline('{', t, p, p), '{"a": {{|}}}');
+expect('inline: [ → [|]', '{"a": |}',
+  (t, p) => typeKeyInline('[', t, p, p), '{"a": [|]}');
+expect('inline: " → cặp nháy', '{|}',
+  (t, p) => typeKeyInline('"', t, p, p), '{"|"}');
+expect('inline: } trước } → nhảy qua', '{"a": 1|}',
+  (t, p) => typeKeyInline('}', t, p, p), '{"a": 1}|');
+expect('inline: { trong chuỗi → gõ như thường', '{"a|": 1}',
+  (t, p) => typeKeyInline('{', t, p, p), null);
+expect('inline: { khi bôi đen → bọc phần chọn', 'x', (t) => typeKeyInline('{', t, 0, 1), '{x}|');
+expect('inline: Enter → để nguyên (ô một dòng)', '{|}', (t, p) => typeKeyInline('Enter', t, p, p), null);
 
 // ── 8. Mấy hàm phụ ──────────────────────────────────────────────────────────
 

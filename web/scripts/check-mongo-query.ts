@@ -19,7 +19,7 @@ import type { FieldInfo } from '../lib/mongo';
 import { formatJsonInput, smartEnter } from '../lib/mongo';
 import { isInsideString } from '../lib/jsonEdit';
 import { expandSnippet, FILTER_SNIPPETS, PIPELINE_SNIPPETS } from '../lib/mongoSnippets';
-import { buildMatches, tokenAt } from '../lib/mongoSuggest';
+import { buildKeyMatches, buildMatches, tokenAt } from '../lib/mongoSuggest';
 
 let failures = 0;
 const ok = (m: string): void => console.log(`✓ ${m}`);
@@ -368,6 +368,31 @@ for (const s of [...FILTER_SNIPPETS, ...PIPELINE_SNIPPETS]) {
     if (emptyString || emptySlot) ok(`${name} — con trỏ vào đúng chỗ gõ tiếp`);
     else fail(`${name} — con trỏ vào đúng chỗ gõ tiếp`, `…${JSON.stringify(text.slice(Math.max(caret - 12, 0), caret))}|${JSON.stringify(text.slice(caret, caret + 12))}…`);
   }
+}
+
+// ── Ô Projection / Sort (buildKeyMatches) — value cố định 1 / -1 ────────────
+function keyCase(name: string, input: string, tpl: string, label: string, expected: string): void {
+  const caret = input.indexOf('|');
+  const value = input.replace('|', '');
+  const m = buildKeyMatches(FIELDS, value, tokenAt(value, caret), tpl).find((x) => x.label === label);
+  if (!m) { fail(name, `không có gợi ý "${label}"`); return; }
+  const next = value.slice(0, m.from) + m.insert + value.slice(m.to);
+  const at = m.from + m.caretOffset;
+  const got = `${next.slice(0, at)}|${next.slice(at + m.selectLen)}`;
+  const sel = next.slice(at, at + m.selectLen);
+  if (got === expected) ok(`${name}${sel ? ` (bôi đen ${sel})` : ''}`);
+  else fail(name, `kỳ vọng ${JSON.stringify(expected)}\n    nhận về  ${JSON.stringify(got)}`);
+}
+// Dấu `|` ở kỳ vọng = con trỏ; phần bôi đen (value để gõ đè) bị cắt khỏi chuỗi kỳ vọng.
+keyCase('sort: khung {"|": -1} gõ crea → chỉ đổi tên key, giữ -1', '{"crea|": -1}', '-1', 'createdAt', '{"createdAt"|: -1}');
+keyCase('sort: {crea|} → chèn cặp, -1 bôi đen', '{crea|}', '-1', 'createdAt', '{"createdAt": |}');
+keyCase('projection: thêm field thứ hai → có cặp mới', '{"age": 1, ten|}', '1', 'tenant_id', '{"age": 1, "tenant_id": |}');
+keyCase('projection dạng danh sách → chèn tên trần', 'age, ten|', '1', 'tenant_id', 'age, tenant_id|');
+{
+  const v = '{"$sl|"}';
+  const n = buildKeyMatches(FIELDS, v, tokenAt(v, 4), '1').length;
+  if (n === 0) ok('projection: gõ $ → không gợi ý toán tử');
+  else fail('projection: gõ $ → không gợi ý toán tử', `có ${n} gợi ý`);
 }
 
 console.log(failures === 0 ? '\nTất cả ca đều đạt.' : `\n${failures} ca KHÔNG đạt.`);

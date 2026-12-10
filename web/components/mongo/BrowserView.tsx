@@ -53,6 +53,7 @@ import IndexBuildPanel from './IndexBuildPanel';
 import JsonView, { countHits } from './JsonView';
 import QuerySuggest from './QuerySuggest';
 import { typeKey } from '@/lib/jsonEdit';
+import KeySuggestInput from './KeySuggestInput';
 import QueryVarsModal from '../es/QueryVarsModal';
 import { loadQueryVars, saveQueryVars, resolveVars, hasRefs, maskRefs, describeStats, prettyResolved, type QueryVar } from '@/lib/esQueryVars';
 import { useTabRefs, listTabRefs, tabQueryVars, tabAliasOf, tabVarNames } from '@/lib/tabVars';
@@ -946,10 +947,12 @@ function BrowserViewInner({
                       {jsonError && <span className="mongo-json-err">{jsonError}</span>}
                       <div className="mongo-form-row">
                         <label className="mongo-field" style={{ flex: 1 }}><span>Projection</span>
-                          <input className="input mono" value={projection} onChange={(e) => setProjection(e.target.value)} placeholder='{"name": 1, "phone": 1}  hoặc  name, phone, address.district' title='JSON, hoặc danh sách field cách nhau bởi dấu phẩy (field con dùng dấu chấm): fullname, agency, address.district' />
+                          <KeySuggestInput value={projection} onChange={setProjection} fields={fields} valueTpl="1"
+                            placeholder='{"name": 1, "phone": 1}  hoặc  name, phone, address.district'
+                            title='JSON, hoặc danh sách field cách nhau bởi dấu phẩy (field con dùng dấu chấm): fullname, agency, address.district' />
                         </label>
                         <label className="mongo-field" style={{ flex: 1 }}><span>Sort</span>
-                          <input className="input mono" value={sort} onChange={(e) => setSort(e.target.value)} placeholder='{"createdAt": -1}' />
+                          <KeySuggestInput value={sort} onChange={setSort} fields={fields} valueTpl="-1" placeholder='{"createdAt": -1}' />
                         </label>
                         <label className="mongo-field" style={{ flex: '0 0 90px' }}><span>Limit ≤200</span>
                           <input className="input" type="number" min={1} max={200} value={limit}

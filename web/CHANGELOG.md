@@ -17,8 +17,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   đóng ngoặc + format như ô Filter chính và nút Format / Minify (Ctrl+Shift+F). Ô biến ES vốn là Monaco nên đã tự
   đóng ngoặc.
 
-_Đã kiểm:_ `check:json-edit` (thêm ca `{{` / `typeKey`), `tsc`, `next build`. _Chưa kiểm:_ bấm thử trong app
-desktop (chuyển menu khi hộp đang mở, gõ trong ô Filter / Pipeline / filter biến Mongo).
+- **Ô Projection / Sort của tab MongoDB cũng có trợ lý gõ JSON (bản một dòng, `typeKeyInline`).** Ô trống gõ
+  `{` → `{"|": 1}` (Projection) / `{"|": -1}` (Sort), con trỏ trong nháy key; chỗ khác `{` → `{|}`, `{` nữa →
+  `{{|}}`; `"` `[` tự đóng, nhảy qua dấu đóng, Backspace xoá cả cặp. Projection dạng `name, phone` gõ như cũ.
+  Hai ô có thêm **gợi ý field** của collection (`components/mongo/KeySuggestInput`, `buildKeyMatches`): chọn là ra
+  `"field": 1` / `"field": -1` (value bôi đen sẵn để gõ đè), khung có sẵn `: value` thì chỉ đổi tên key, dạng
+  danh sách thì chèn tên trần.
+
+_Đã kiểm:_ `check:json-edit` (thêm ca `{{` / `typeKey` / `typeKeyInline`), `check-mongo-query` (thêm ca
+Projection / Sort), `tsc`, `next build`. _Chưa kiểm:_ bấm thử trong app
+desktop (chuyển menu khi hộp đang mở, gõ trong ô Filter / Pipeline / Projection / Sort / filter biến Mongo).
 
 - **Hộp xuất Excel mất nút Xuất khi có nối bảng / tab.** Lớp phủ bám nhầm vào khung con của màn (vd. bảng dữ liệu
   Mongo) nên đáy hộp bị cắt; giờ lớp phủ đặt thẳng vào vùng của màn, và hàng Huỷ / Xuất .xlsx ghim ở đáy hộp — cột
