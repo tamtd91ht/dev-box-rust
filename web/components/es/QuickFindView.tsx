@@ -40,6 +40,8 @@ import {
   type EsQuickFieldType,
 } from '@/lib/esQuickFinds';
 import ExportModal from './ExportModal';
+import FieldPickInput from '../FieldPickInput';
+import type { FieldInfo } from '@/lib/mongo';
 import ColSplit from '../ColSplit';
 import JsonViewer from './JsonViewer';
 import TargetPicker from '../TargetPicker';
@@ -195,6 +197,17 @@ export default function QuickFindView({ connections }: QuickFindViewProps) {
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }, [run, runFields, buildSource, runIndices, indexArg, sortKeys]);
+
+  /** Gợi ý cho ô field (sắp xếp, thêm field): field khai sẵn của Tìm nhanh (kèm kiểu) rồi tới field lấy mẫu từ
+   *  document thật. Hiện bằng bảng chọn chung như ô Filter Mongo (components/FieldPickInput). */
+  const fieldInfos = useMemo<FieldInfo[]>(() => {
+    const seen = new Set<string>();
+    const out: FieldInfo[] = [];
+    const add = (path: string, type: string) => { if (path && !seen.has(path)) { seen.add(path); out.push({ path, type, seen: 0 }); } };
+    for (const f of run?.fields ?? []) add(f.path, f.type);
+    for (const f of srcSuggestions) add(f, '');
+    return out;
+  }, [run, srcSuggestions]);
 
   /** Nạp gợi ý tên field từ document thật — dùng chung cho tab Trường trả về
    *  và tab Sắp xếp, nên chỉ lấy mẫu một lần cho mỗi lần đổi index. */
@@ -438,13 +451,13 @@ export default function QuickFindView({ connections }: QuickFindViewProps) {
                     ))}
                   </div>
                   <div className="status-line" style={{ gap: 8 }}>
-                    <input
+                    <FieldPickInput
                       className="input mono"
                       style={{ flex: 1, maxWidth: 320 }}
                       value={srcCustom}
-                      onChange={(e) => setSrcCustom(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key !== 'Enter') return;
+                      onChange={setSrcCustom}
+                      fields={fieldInfos}
+                      onEnter={() => {
                         const f = srcCustom.trim();
                         if (!f) return;
                         setSrcSuggestions((s) => (s.includes(f) ? s : [...s, f].sort((a, b) => a.localeCompare(b))));
@@ -477,13 +490,13 @@ export default function QuickFindView({ connections }: QuickFindViewProps) {
                   {sortKeys.map((k, i) => (
                     <div key={i} className="es-qf-sortrow">
                       <span className="badge" title="Thứ tự ưu tiên">{i + 1}</span>
-                      <input
+                      <FieldPickInput
                         className="input mono"
-                        list="es-qf-sortfields"
                         value={k.path}
+                        fields={fieldInfos}
                         placeholder="tên field — vd. createdAt, status.keyword"
-                        onChange={(e) => setSortKeys((ks) => ks.map((x, j) => (j === i ? { ...x, path: e.target.value } : x)))}
-                        onKeyDown={(e) => { if (e.key === 'Enter' && !busy && enabledCount > 0) void doRun(); }}
+                        onChange={(v) => setSortKeys((ks) => ks.map((x, j) => (j === i ? { ...x, path: v } : x)))}
+                        onEnter={() => { if (!busy && enabledCount > 0) void doRun(); }}
                       />
                       <select
                         className="input"
@@ -530,11 +543,6 @@ export default function QuickFindView({ connections }: QuickFindViewProps) {
                     </div>
                   ))}
 
-                  <datalist id="es-qf-sortfields">
-                    {[...new Set([...srcSuggestions, ...(run?.fields ?? []).map((f) => f.path)])].map((f) => (
-                      <option key={f} value={f} />
-                    ))}
-                  </datalist>
 
                   <div className="status-line" style={{ gap: 8 }}>
                     <button

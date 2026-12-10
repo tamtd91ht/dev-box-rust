@@ -4,14 +4,15 @@
 //   · ô trống → cả danh sách field (kèm kiểu); gõ để lọc, field bắt đầu bằng chữ đang gõ lên đầu;
 //   · ↑↓ chọn · Tab/Enter điền tên field (buildKeyMatches ở chế độ tên trần) · bấm chuột cũng được;
 //   · chọn xong bảng ẩn tới khi gõ tiếp — Enter lần nữa gọi `onEnter` (vd. "⤵ Chèn" của khung @ Tab).
-// Dùng ở: ô "Lấy field" của khung @ Tab (TabVarsButton), ô "Field mặc định" của hộp "𝑥 Biến" (QueryVarsModal).
+// Dùng ở: ô "Lấy field" của khung @ Tab (TabVarsButton), ô "Field mặc định" của hộp "𝑥 Biến" (QueryVarsModal),
+// ô field của khoá sắp xếp + ô "thêm field" của Tìm nhanh ES (es/QuickFindView).
 
 import { useRef, useState } from 'react';
 import JsonSuggest from './JsonSuggest';
-import { buildKeyMatches, tokenAt, type Token } from '@/lib/mongoSuggest';
+import { buildKeyMatches, type Token } from '@/lib/mongoSuggest';
 import type { FieldInfo } from '@/lib/mongo';
 
-export default function FieldPickInput({ value, onChange, fields, onEnter, placeholder, className, autoFocus, disabled }: {
+export default function FieldPickInput({ value, onChange, fields, onEnter, placeholder, className, autoFocus, disabled, style }: {
   value: string;
   onChange: (v: string) => void;
   /** Field gợi ý — `type` hiện ở cột phải (Mongo: kiểu BSON · ES: kiểu mapping · PG: kiểu cột · aggs: mô tả). */
@@ -22,23 +23,26 @@ export default function FieldPickInput({ value, onChange, fields, onEnter, place
   className?: string;
   autoFocus?: boolean;
   disabled?: boolean;
+  /** Style của khung bọc (vd. bề rộng trong một hàng flex). */
+  style?: React.CSSProperties;
 }) {
   const ref = useRef<HTMLInputElement>(null);
-  const [caret, setCaret] = useState(0);
   const [focused, setFocused] = useState(false);
   // Vừa chọn gợi ý → ẩn bảng tới khi gõ tiếp, để Enter kế tiếp không chọn lại đúng mục đó.
   const [justPicked, setJustPicked] = useState(false);
+  // Ô chỉ chứa ĐÚNG MỘT tên field → cả ô là chữ đang lọc, chọn là thay cả ô. Không dùng tokenAt: nó dừng ở ký tự
+  // lạ nên field ES như `@timestamp` / `user-agent` sẽ bị chèn chồng (`@@timestamp`).
   const token: Token | null = !focused || justPicked ? null
-    : tokenAt(value, caret) ?? (value.trim() === '' ? { word: '', from: 0, to: value.length, quoted: false } : null);
-  const matches = buildKeyMatches(fields, value, token, '');
-  const track = (e: React.SyntheticEvent<HTMLInputElement>) => setCaret(e.currentTarget.selectionStart ?? 0);
+    : { word: value.trim(), from: 0, to: value.length, quoted: false };
+  const all = buildKeyMatches(fields, value, token, '');
+  // Đã gõ đúng tên field duy nhất còn khớp → bảng chẳng còn gì để chọn, ẩn đi để Enter đi thẳng tới `onEnter`.
+  const matches = all.length === 1 && all[0].label === value.trim() ? [] : all;
   return (
-    <span className="field-pick">
+    <span className="field-pick" style={style}>
       <input ref={ref} className={className} autoFocus={autoFocus} disabled={disabled} value={value}
         placeholder={placeholder} spellCheck={false}
-        onChange={(e) => { onChange(e.target.value); track(e); setJustPicked(false); }}
-        onSelect={track} onClick={track}
-        onFocus={(e) => { setFocused(true); setJustPicked(false); track(e); }}
+        onChange={(e) => { onChange(e.target.value); setJustPicked(false); }}
+        onFocus={() => { setFocused(true); setJustPicked(false); }}
         onBlur={() => setFocused(false)}
         onKeyDown={(e) => {
           // Bảng gợi ý đang mở thì nó bắt Enter / Tab ở capture phase (preventDefault) — đừng xử lý chồng lên.
@@ -49,7 +53,6 @@ export default function FieldPickInput({ value, onChange, fields, onEnter, place
         const at = r.from + r.text.length;
         onChange(next);
         setJustPicked(true);
-        setCaret(at);
         requestAnimationFrame(() => { ref.current?.focus(); ref.current?.setSelectionRange(at, at); });
       }} />
     </span>
