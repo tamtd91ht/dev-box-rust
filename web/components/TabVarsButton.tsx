@@ -3,8 +3,13 @@
 // Nút "@ Tab" trên thanh tab của MongoDB · PostgreSQL · Elasticsearch: danh sách các tab query đang mở (mọi kết nối,
 // mọi loại) dùng được làm biến — `{{@orders.customerId}}` (xem lib/tabVars). Chọn một tab → gõ field cần lấy
 // (có gợi ý theo collection / bảng / index của tab đó) → "⤵ Chèn" đưa placeholder vào ô query đang soạn.
+// Gợi ý field dùng bảng chọn chung JsonSuggest (như ô Filter Mongo): ↑↓ chọn · Tab/Enter chèn; chọn xong thì
+// bảng ẩn đi để Enter lần nữa là "⤵ Chèn".
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import JsonSuggest from './JsonSuggest';
+import { buildKeyMatches, tokenAt, type Token } from '@/lib/mongoSuggest';
+import type { FieldInfo } from '@/lib/mongo';
 import { AnchoredPop } from './HelpTip';
 import HelpTip from './HelpTip';
 import { TAB_KIND_LABEL, type TabRef } from '@/lib/tabVars';
@@ -15,20 +20,22 @@ import { listPgColumns } from '@/lib/pg';
 
 const KIND_ICON: Record<TabRef['ns'], string> = { mongo: '🍃', pg: '🐘', es: '🔎' };
 
-/** Field gợi ý cho tab nguồn — tải khi chọn tab, lỗi thì thôi (người dùng vẫn tự gõ được). */
-function useSourceFields(ref: TabRef | null): string[] {
-  const [fields, setFields] = useState<string[]>([]);
+/** Field gợi ý cho tab nguồn (kèm kiểu) — tải khi chọn tab, lỗi thì thôi (người dùng vẫn tự gõ được). */
+function useSourceFields(ref: TabRef | null): FieldInfo[] {
+  const [fields, setFields] = useState<FieldInfo[]>([]);
   useEffect(() => {
     setFields([]);
     if (!ref) return;
     let alive = true;
     const v = ref.v;
-    const load = async (): Promise<string[]> => {
-      if (v.kind === 'mongo' && v.db && v.object) return (await sampleMongoFields(v.connectionId, v.db, v.object)).map((f) => f.path);
-      if (v.kind === 'es' && v.object) return flattenEsMapping((await esMapping(v.connectionId, v.object)).json).map((f) => f.path);
+    const load = async (): Promise<FieldInfo[]> => {
+      if (v.kind === 'mongo' && v.db && v.object) return sampleMongoFields(v.connectionId, v.db, v.object);
+      if (v.kind === 'es' && v.object) {
+        return flattenEsMapping((await esMapping(v.connectionId, v.object)).json).map((f) => ({ path: f.path, type: f.type, seen: 0 }));
+      }
       if (v.kind === 'pg' && v.db) {
         const m = /^(.*) › (.+)\.(.+)$/.exec(ref.source);
-        if (m) return (await listPgColumns(v.connectionId, v.db, m[2], m[3])).map((c) => c.name);
+        if (m) return (await listPgColumns(v.connectionId, v.db, m[2], m[3])).map((c) => ({ path: c.name, type: c.dataType, seen: 0 }));
       }
       return [];
     };
@@ -36,6 +43,48 @@ function useSourceFields(ref: TabRef | null): string[] {
     return () => { alive = false; };
   }, [ref]);
   return fields;
+}
+
+/**
+ * Ô "Lấy field": gõ là lọc field của tab nguồn, ô trống thì hiện cả danh sách. Chọn gợi ý chỉ điền TÊN field
+ * (buildKeyMatches ở chế độ tên trần). Enter khi bảng đang ẩn (vừa chọn xong / không khớp gì) = "⤵ Chèn".
+ */
+function FieldPickInput({ value, onChange, fields, onEnter }: {
+  value: string;
+  onChange: (v: string) => void;
+  fields: FieldInfo[];
+  onEnter: () => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [caret, setCaret] = useState(0);
+  const [focused, setFocused] = useState(false);
+  // Vừa chọn gợi ý → ẩn bảng tới khi gõ tiếp, để Enter kế tiếp là Chèn chứ không chọn lại đúng mục đó.
+  const [justPicked, setJustPicked] = useState(false);
+  const token: Token | null = !focused || justPicked ? null
+    : tokenAt(value, caret) ?? (value.trim() === '' ? { word: '', from: 0, to: value.length, quoted: false } : null);
+  const matches = buildKeyMatches(fields, value, token, '');
+  const track = (e: React.SyntheticEvent<HTMLInputElement>) => setCaret(e.currentTarget.selectionStart ?? 0);
+  return (
+    <span className="tvb-field">
+      <input ref={ref} autoFocus value={value} placeholder="vd. customerId" spellCheck={false}
+        onChange={(e) => { onChange(e.target.value); track(e); setJustPicked(false); }}
+        onSelect={track} onClick={track}
+        onFocus={(e) => { setFocused(true); track(e); }}
+        onBlur={() => setFocused(false)}
+        onKeyDown={(e) => {
+          // Bảng gợi ý đang mở thì nó bắt Enter / Tab ở capture phase (preventDefault) — đừng Chèn chồng lên.
+          if (e.key === 'Enter' && !e.defaultPrevented) { e.preventDefault(); onEnter(); }
+        }} />
+      <JsonSuggest matches={matches} token={token} onPick={(r) => {
+        const next = value.slice(0, r.from) + r.text + value.slice(r.to);
+        const at = r.from + r.text.length;
+        onChange(next);
+        setJustPicked(true);
+        setCaret(at);
+        requestAnimationFrame(() => { ref.current?.focus(); ref.current?.setSelectionRange(at, at); });
+      }} />
+    </span>
+  );
 }
 
 export default function TabVarsButton({ refs, self, insertBlocked, onInsert, hostLabel }: {
@@ -57,7 +106,6 @@ export default function TabVarsButton({ refs, self, insertBlocked, onInsert, hos
   const others = useMemo(() => refs.filter((r) => r.name !== self), [refs, self]);
   const picked = others.find((r) => r.name === pick) ?? null;
   const fields = useSourceFields(open ? picked : null);
-  const listId = `tvb-fields-${self ?? 'x'}`.replace(/[^\w-]/g, '_');
 
   const insert = () => {
     if (!picked || !field.trim() || insertBlocked) return;
@@ -122,10 +170,7 @@ export default function TabVarsButton({ refs, self, insertBlocked, onInsert, hos
                   {on && (
                     <div className="tvb-pick">
                       <span className="xhint">Lấy field</span>
-                      <input autoFocus list={listId} value={field} placeholder="vd. customerId"
-                        onChange={(e) => setField(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); insert(); } }} />
-                      <datalist id={listId}>{fields.map((f) => <option key={f} value={f} />)}</datalist>
+                      <FieldPickInput value={field} onChange={setField} fields={fields} onEnter={insert} />
                       <button className="primary sm" disabled={!field.trim() || !!insertBlocked} onClick={insert}
                         title={insertBlocked ?? `Chèn {{${r.name}.${field || 'field'}}} vào ${hostLabel}`}>⤵ Chèn</button>
                       <code className="tvb-preview">{`{{${r.name}.${field.trim() || 'field'}}}`}</code>

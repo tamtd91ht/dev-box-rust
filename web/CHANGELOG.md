@@ -24,9 +24,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `"field": 1` / `"field": -1` (value bôi đen sẵn để gõ đè), khung có sẵn `: value` thì chỉ đổi tên key, dạng
   danh sách thì chèn tên trần.
 
+- **Ô "Lấy field" trong khung @ Tab dùng bảng gợi ý như ô Filter** thay cho `datalist` của trình duyệt: ô trống
+  là thấy cả danh sách field của tab nguồn (kèm kiểu: Mongo / ES / PG), gõ để lọc, ↑↓ chọn · Tab/Enter điền tên
+  field; chọn xong bảng ẩn đi để Enter lần nữa là "⤵ Chèn".
+
 _Đã kiểm:_ `check:json-edit` (thêm ca `{{` / `typeKey` / `typeKeyInline`), `check-mongo-query` (thêm ca
 Projection / Sort), `tsc`, `next build`. _Chưa kiểm:_ bấm thử trong app
-desktop (chuyển menu khi hộp đang mở, gõ trong ô Filter / Pipeline / Projection / Sort / filter biến Mongo).
+desktop (chuyển menu khi hộp đang mở, gõ trong ô Filter / Pipeline / Projection / Sort / filter biến Mongo, ô "Lấy field" của @ Tab).
 
 - **Hộp xuất Excel mất nút Xuất khi có nối bảng / tab.** Lớp phủ bám nhầm vào khung con của màn (vd. bảng dữ liệu
   Mongo) nên đáy hộp bị cắt; giờ lớp phủ đặt thẳng vào vùng của màn, và hàng Huỷ / Xuất .xlsx ghim ở đáy hộp — cột
