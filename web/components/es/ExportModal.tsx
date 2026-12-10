@@ -40,6 +40,8 @@ export interface ExportModalProps {
   queryText?: string;
   /** Tên biến của chính tab đang xuất (`@tên`) — không cho lấy cột từ chính nó (tự tham chiếu). */
   selfVar?: string;
+  /** Khoá bản nháp của tab query đang xuất (lib/exportDrafts) — hộp mở lại đúng cột đã khai lần trước. */
+  draftKey?: string;
   /** Gợi ý field code; có thể kèm nhãn kiểu field (mapping). */
   fieldSuggestions: Array<string | SuggestOption>;
   defaultTitle: string;
@@ -139,6 +141,7 @@ export default function ExportModal(props: ExportModalProps) {
       allowJoin
       queryText={props.queryText}
       selfVar={props.selfVar}
+      draftKey={props.draftKey}
       joinDefaults={{ connectionId, kind: 'es' }}
       extra={sortBox}
       blocked={!!sortError}

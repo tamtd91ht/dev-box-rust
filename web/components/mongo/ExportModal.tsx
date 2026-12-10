@@ -28,6 +28,8 @@ export interface ExportModalProps {
   queryText?: string;
   /** Tên biến của chính tab đang xuất (`@tên`) — không cho lấy cột từ chính nó (tự tham chiếu). */
   selfVar?: string;
+  /** Khoá bản nháp của tab query đang xuất (lib/exportDrafts) — hộp mở lại đúng cột đã khai lần trước. */
+  draftKey?: string;
   /** Tóm tắt ngắn hiện ở phụ đề sheet, vd `{domain:alice}`. */
   querySummary: string;
   /** Gợi ý tên field (đã phát hiện + path của preset) cho bảng khai cột. */
@@ -51,6 +53,7 @@ export default function ExportModal(props: ExportModalProps) {
       allowJoin
       queryText={props.queryText}
       selfVar={props.selfVar}
+      draftKey={props.draftKey}
       joinDefaults={{ connectionId, kind: 'mongo', db }}
       countRows={async () => (await countMongo(connectionId, db, coll, filter)).count}
       fetchRows={async ({ paths, max, onProgress }) => {

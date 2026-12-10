@@ -54,6 +54,7 @@ import JsonView, { countHits } from './JsonView';
 import QuerySuggest from './QuerySuggest';
 import { typeKey } from '@/lib/jsonEdit';
 import KeySuggestInput from './KeySuggestInput';
+import { exportDraftKey } from '@/lib/exportDrafts';
 import QueryVarsModal from '../es/QueryVarsModal';
 import { loadQueryVars, saveQueryVars, resolveVars, hasRefs, maskRefs, describeStats, prettyResolved, type QueryVar } from '@/lib/esQueryVars';
 import { useTabRefs, listTabRefs, tabQueryVars, tabAliasOf, tabVarNames } from '@/lib/tabVars';
@@ -1212,6 +1213,8 @@ function BrowserViewInner({
         <ExportModal
           connectionId={connectionId}
           selfVar={selfTab}
+          // Mỗi tab query nhớ cột xuất riêng (theo collection) tới khi đóng tab.
+          draftKey={exportDraftKey('mongo', connectionId, activeId)}
           db={selected.db}
           coll={selected.coll}
           filter={sentFilter}

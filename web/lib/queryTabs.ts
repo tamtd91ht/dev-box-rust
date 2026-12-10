@@ -27,6 +27,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readLocal, writeLocal, removeLocal, key as localKey } from './localKeys';
+import { dropExportDrafts, exportDraftKey, pruneExportDrafts } from './exportDrafts';
 
 // ── Sổ đăng ký tab (cho "tab làm biến" — lib/tabVars) ─────────────────────────
 //
@@ -277,6 +278,8 @@ export function useQueryTabs<T>(
     setTabs(restored.tabs);
     setActiveId(restored.activeId);
     setReady(true);
+    // Bản nháp hộp xuất của tab đã không còn (lib/exportDrafts) — dọn khi nạp bộ tab.
+    pruneExportDrafts(ns, connectionId, restored.tabs.map((t) => t.id));
     // `blank`/`isValid`/`titleOf` là hàm thuần khai báo ở cấp module.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ns, connectionId]);
@@ -387,6 +390,8 @@ export function useQueryTabs<T>(
   }, [queueSave]);
 
   const close = useCallback((id: string) => {
+    // Đóng tab = quên luôn cột xuất Excel đã khai của nó (lib/exportDrafts).
+    if (connectionId) dropExportDrafts(exportDraftKey(ns, connectionId, id));
     setTabs((cur) => {
       // Tab cuối cùng đóng lại thì thay bằng một tab trống, không để màn hình
       // rơi vào trạng thái "không có tab nào" — chẳng còn gì để bấm.
@@ -404,7 +409,7 @@ export function useQueryTabs<T>(
       return next;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queueSave]);
+  }, [queueSave, ns, connectionId]);
 
   const reset = useCallback(() => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
@@ -414,6 +419,7 @@ export function useQueryTabs<T>(
       // Dọn luôn phiên đơn đời cũ, không thì lần mở sau nó lại được vớt lên.
       removeLocal(legacySessionKey(ns, connectionId));
     }
+    if (connectionId) pruneExportDrafts(ns, connectionId, []);
     const fresh = [{ id: newId(), title: 'Tab 1', state: blank() }];
     setTabs(fresh);
     setActiveId(fresh[0].id);

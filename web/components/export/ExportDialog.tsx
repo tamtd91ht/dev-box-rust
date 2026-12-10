@@ -27,6 +27,7 @@ import { enrichRows, isJoinPath, joinProblem, lookupAlias, newJoin, splitJoinPat
 import { collectByPath } from '@/lib/mongoReport';
 import { fnAliases } from '@/lib/cellFnCore';
 import type { JoinRefInfo } from '@/lib/exportRefs';
+import { loadExportDraft, saveExportDraft } from '@/lib/exportDrafts';
 
 export interface ExportDialogProps {
   /** Đích hiển thị: "db.coll" / "index" / "topic"… — cũng là khoá nhóm cấu hình đã lưu. */
@@ -63,6 +64,12 @@ export interface ExportDialogProps {
   joinDefaults?: { connectionId: string; kind: JoinKind; db?: string };
   /** Tên biến của chính tab đang xuất (`@tên`) — không cho lấy cột từ chính nó (tự tham chiếu). */
   selfVar?: string;
+  /**
+   * Khoá bản nháp của tab query đang xuất (lib/exportDrafts `exportDraftKey`). Có thì hộp mở lại đúng tiêu đề / cột /
+   * phép nối / tách dòng đã khai lần trước cho cùng tab + `target`, và mỗi lần sửa được ghi lại; đóng tab mới mất.
+   * Vắng (màn không có tab, vd. Tìm nhanh) = mở trống như cũ.
+   */
+  draftKey?: string;
   onClose: () => void;
   onDone: (rows: number, filename: string) => void;
 }
@@ -70,21 +77,36 @@ export interface ExportDialogProps {
 const withKeys = (cols: MongoExportConfig['columns']): ColumnDraft[] => cols.map((c, i) => ({ ...c, key: i }));
 
 export default function ExportDialog(props: ExportDialogProps) {
-  const { target, querySummary, sortSummary, fieldSuggestions, defaultTitle, countRows, fetchRows, placeholder, allowExplode, allowJoin, extra, blocked, queryText, selfVar, joinDefaults, onClose, onDone } = props;
+  const { target, querySummary, sortSummary, fieldSuggestions, defaultTitle, countRows, fetchRows, placeholder, allowExplode, allowJoin, extra, blocked, queryText, selfVar, joinDefaults, draftKey, onClose, onDone } = props;
 
-  const [title, setTitle] = useState(defaultTitle);
-  const [columns, setColumns] = useState<ColumnDraft[]>(initialColumns);
+  // Bản nháp của tab + nguồn này (đọc MỘT lần khi mở hộp) — có thì mở lại đúng như lúc đóng.
+  const [draft] = useState(() => (draftKey ? loadExportDraft(draftKey, target) : null));
+  const [title, setTitle] = useState(() => draft?.title || defaultTitle);
+  const [columns, setColumns] = useState<ColumnDraft[]>(() => (draft?.columns.length ? withKeys(draft.columns) : initialColumns()));
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   // Tách dòng: bật + field list. Chỉ MỘT field — tách nhiều field cùng lúc là nhân chéo, báo cáo rối.
-  const [explodeOn, setExplodeOn] = useState(false);
-  const [explodePath, setExplodePath] = useState('');
+  const [explodeOn, setExplodeOn] = useState(() => draft?.explodeOn ?? false);
+  const [explodePath, setExplodePath] = useState(() => draft?.explodePath ?? '');
   const explode = allowExplode && explodeOn ? explodePath.trim() : '';
 
   // Nối cột: các phép nối + field của bên nối (để gợi ý "~alias.field" ở bảng cột).
-  const [joins, setJoins] = useState<JoinDraft[]>([]);
+  const [joins, setJoins] = useState<JoinDraft[]>(() => draft?.joins ?? []);
+
+  // Ghi bản nháp (trễ 400ms) mỗi khi đổi tiêu đề / cột / tách dòng / phép nối; đóng hộp giữa chừng thì ghi nốt.
+  const draftRef = useRef<Parameters<typeof saveExportDraft>[2] | null>(null);
+  useEffect(() => {
+    if (!draftKey) return;
+    // `key` của cột chỉ là khoá React — không lưu (nạp lại thì đánh số mới).
+    draftRef.current = { title, columns: columns.map(({ key: _k, ...c }) => c), explodeOn, explodePath, joins };
+    const t = setTimeout(() => { if (draftRef.current) saveExportDraft(draftKey, target, draftRef.current); draftRef.current = null; }, 400);
+    return () => clearTimeout(t);
+  }, [draftKey, target, title, columns, explodeOn, explodePath, joins]);
+  useEffect(() => () => {
+    if (draftKey && draftRef.current) saveExportDraft(draftKey, target, draftRef.current);
+  }, [draftKey, target]);
   /** Biến truy vấn đã khai + các tab query đang mở (`@tên`) — đọc một lần khi mở hộp thoại (hộp Biến không mở chồng lên được). */
   // Bỏ chính tab đang xuất: lấy cột từ chính nó là tự tham chiếu, chọn vào chỉ để nhận lỗi.
   const [vars] = useState(() => [...loadQueryVars(), ...tabQueryVars()].filter((v) => v.name !== selfVar));

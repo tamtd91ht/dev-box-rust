@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Xuất Excel nhớ cột đã khai theo từng tab query** (tab MongoDB · Elasticsearch). Đóng hộp xuất rồi mở lại trên
+  cùng tab thì thấy đúng tiêu đề, cột (field code, định dạng, hàm…), phép nối, tách dòng như lúc đóng — không phải
+  khai lại. Nhớ theo **tab + nguồn**: cùng tab mà đổi collection / index thì mở trống, quay lại bảng cũ có lại cột
+  cũ (tối đa 8 nguồn / tab). Lưu xuống máy (`lib/exportDrafts`, khoá `export.drafts`) nên mở lại app vẫn còn;
+  **đóng tab** thì xoá, nạp bộ tab thì dọn luôn bản nháp của tab không còn. "Cấu hình đã lưu theo tên" giữ nguyên.
+  Màn không có tab (Tìm nhanh, Console ES) vẫn mở hộp trống như cũ.
+
+_Đã kiểm:_ `check:export-drafts` (mới — nạp / tách theo tab + nguồn / đóng tab / dọn không xoá nhầm kết nối khác),
+`check:query-tabs`, `tsc`, `next build`. _Chưa kiểm:_ bấm thử trong app desktop.
+
 ### Fixed
 
 - **Hộp "𝑥 Biến truy vấn" (MongoDB · Elasticsearch · PostgreSQL) không còn che menu trái.** Lớp phủ chỉ phủ vùng

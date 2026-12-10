@@ -31,6 +31,7 @@ import {
 } from '@/lib/es';
 import { flattenEsMapping, type EsField } from '@/lib/esDsl';
 import ExportModal from './ExportModal';
+import { dropExportDrafts, exportDraftKey, pruneExportDrafts } from '@/lib/exportDrafts';
 import QueryEditor from './QueryEditor';
 import AggsResult from './AggsResult';
 import AggsExportModal from './AggsExportModal';
@@ -177,6 +178,7 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
     // đang xem thì nhảy sang tab kế bên phải, hết thì lấy tab cuối.
     const gone = tabs.findIndex((t) => t.id === id);
     if (gone < 0) return;
+    dropExportDrafts(exportDraftKey('es', connectionId, id)); // đóng tab = quên cột xuất đã khai của nó
     if (tabs.length === 1) {
       const fresh = newTab();
       setTabs([fresh]);
@@ -186,7 +188,13 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
     const next = tabs.filter((t) => t.id !== id);
     setTabs(next);
     if (activeId === id) setActiveId((next[gone] ?? next[next.length - 1]).id);
-  }, [tabs, activeId]);
+  }, [tabs, activeId, connectionId]);
+
+  // Dọn bản nháp xuất của tab đã không còn — chỉ lúc nạp bộ tab (mở app / đổi kết nối), không chạy theo mỗi lần sửa tab.
+  const tabsAtLoad = useRef(tabs);
+  useEffect(() => {
+    pruneExportDrafts('es', connectionId, tabsAtLoad.current.map((t) => t.id));
+  }, [connectionId]);
 
   /**
    * Khôi phục một phiên: mở index của nó ở tab đang đứng (nếu tab trống hoặc
@@ -808,6 +816,8 @@ function BrowserSession({
         <ExportModal
           connectionId={connectionId}
           selfVar={selfTab}
+          // Mỗi tab query nhớ cột xuất riêng (theo index) tới khi đóng tab.
+          draftKey={exportDraftKey('es', connectionId, tabId)}
           index={selected}
           // Truyền BODY nguyên bản chứ không phải query rời: tab này cho gõ cả
           // sort/_source/size kiểu Dev Tools, tách lấy mỗi `query` sẽ xuất ra
