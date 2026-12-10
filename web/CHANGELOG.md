@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Xuất Excel: thu gọn / mở rộng từng phép nối bảng.** Mỗi phép nối có thanh tiêu đề `▾ ~alias` — bấm để thu gọn
+  thành một dòng tóm tắt (nguồn · `khoá = khoá` · số điều kiện lọc · số cột đã đưa vào file, kèm trạng thái: ⚠ lỗi cấu
+  hình hoặc "18/20 dòng mẫu khớp"), bấm lần nữa để mở ra sửa. Có từ 2 phép nối thì thêm nút "Thu gọn tất cả" / "Mở
+  rộng tất cả". Khung thu gọn vẫn giữ nguyên (chỉ ẩn) nên mở lại không phải tải lại field; bấm 🔗 ở bảng cột tới một
+  phép nối đang thu gọn thì nó tự mở ra.
+  _Đã kiểm:_ `tsc`, `next build`. _Chưa kiểm:_ bấm thử trong app.
+
 ### Fixed
 
 - **Xuất Excel có nối bảng: điều kiện lọc true/false báo "thiếu giá trị" dù màn hình ghi rõ `true`.** Chọn field kiểu

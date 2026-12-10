@@ -10756,6 +10756,24 @@ select.input.api-m--get, select.input.api-m--post, select.input.api-m--put, sele
 .xrow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .export-join { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--glass-brd); border-radius: 10px; background: var(--glass-bg); }
 .export-join .xrow { align-items: flex-start; gap: 8px; }
+/* Thu gọn / mở rộng từng phép nối (components/export/JoinEditor.tsx). */
+.export-join-wrap { display: flex; flex-direction: column; gap: 4px; }
+.export-join-bar {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left; cursor: pointer;
+  padding: 5px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--text); font-size: 12.5px;
+}
+.export-join-bar:hover { background: var(--glass-bg); border-color: var(--glass-brd); }
+.export-join-wrap.shut .export-join-bar { background: var(--glass-bg); border-color: var(--glass-brd); }
+.export-join-caret { flex: none; width: 12px; color: var(--muted); }
+.export-join-bar > code { flex: none; }
+.export-join-sum { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.export-join-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.export-join-state.ok { color: var(--ok); }
+.export-join-state.warn { color: var(--warn); }
+.export-join-state.err { color: var(--err); }
+.export-join-act { flex: none; font-size: 11.5px; color: var(--faint); }
+.export-join-bar:hover .export-join-act { color: var(--accent); }
+.export-join-all { justify-content: flex-end; }
 .export-time { padding-left: 10px; }
 .xhint { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
 .xhint code, .export-join code { font-family: var(--mono); font-size: 11.5px; }

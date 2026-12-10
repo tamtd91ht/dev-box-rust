@@ -400,6 +400,19 @@ function JoinCheckLine({ check, sourceField, other }: { check: JoinCheck; source
   );
 }
 
+/** Dòng tóm tắt của một phép nối (thanh thu gọn): nguồn · khoá · số điều kiện · số cột đã đưa vào file + trạng thái. */
+function joinSummary(j: JoinDraft, all: JoinDraft[], columnPaths: string[], check?: JoinCheck): { text: string; state: string; tone: 'ok' | 'warn' | 'err' | '' } {
+  const src = j.varName ? `biến ${j.varName}` : j.object.trim() ? [j.db.trim(), j.object.trim()].filter(Boolean).join('.') : 'chưa chọn nguồn';
+  const key = j.sourceField.trim() && j.targetField.trim() ? `${j.sourceField.trim()} = ${j.targetField.trim()}` : '';
+  const nf = (j.filters ?? []).length;
+  const cols = columnPaths.filter((p) => p.startsWith(`~${j.alias}.`)).length;
+  const text = [src, key, nf ? `${nf} điều kiện lọc` : '', cols ? `${cols} cột` : 'chưa có cột'].filter(Boolean).join(' · ');
+  const problem = joinProblem(j, all);
+  if (problem) return { text, state: `⚠ ${problem}`, tone: 'err' };
+  if (!check || check.loading || !check.total) return { text, state: '', tone: '' };
+  return { text, state: `${check.matched}/${check.total} dòng mẫu khớp`, tone: check.matched === check.total ? 'ok' : 'warn' };
+}
+
 export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFields, onAddColumn, columnPaths, disabled, vars, queryText, checks, focusId, onFocused, onApplyLookup, fnUsedAliases, joinInfo }: {
   joins: JoinDraft[];
   setJoins: React.Dispatch<React.SetStateAction<JoinDraft[]>>;
@@ -433,6 +446,15 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
     setJoins((js) => [...js, newVarJoin(js, v, { sourceField: target ? u?.key || undefined : undefined, targetField: target })]);
   };
   const offers = used.filter((u) => !joins.some((j) => j.varName === u.name));
+
+  // Thu gọn từng phép nối (chỉ còn một dòng tóm tắt) để dễ chuyển sang phép nối khác. Khung vẫn giữ mounted (chỉ ẩn)
+  // nên mở lại không phải tải lại danh sách field. Mở từ nút 🔗 tới một phép nối đang thu gọn thì tự mở ra.
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const toggle = (id: string) => setCollapsed((cur) => { const n = new Set(cur); if (!n.delete(id)) n.add(id); return n; });
+  useEffect(() => {
+    if (focusId && collapsed.has(focusId)) setCollapsed((cur) => { const n = new Set(cur); n.delete(focusId); return n; });
+  }, [focusId, collapsed]);
+  const allCollapsed = joins.length > 0 && joins.every((j) => collapsed.has(j.id));
   return (
     <div className="mongo-field">
       <span className="export-join-title">Lấy thêm cột từ nơi khác — từ <b>biến</b> đã khai (𝑥 Biến), từ <b>tab query đang mở</b> (<code>@tên_tab</code>) hoặc từ bảng / index bất kỳ (ES · Mongo · PG)
@@ -449,9 +471,27 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
           </div>
         );
       })}
-      {joins.map((j) => (
+      {joins.length > 1 && (
+        <div className="xrow export-join-all">
+          <button className="ghost sm" disabled={allCollapsed} onClick={() => setCollapsed(new Set(joins.map((j) => j.id)))}>▸ Thu gọn tất cả</button>
+          <button className="ghost sm" disabled={collapsed.size === 0} onClick={() => setCollapsed(new Set())}>▾ Mở rộng tất cả</button>
+        </div>
+      )}
+      {joins.map((j) => {
+        const shut = collapsed.has(j.id);
+        const sum = joinSummary(j, joins, columnPaths, checks?.[j.id]);
+        return (
+        <div key={j.id} className={`export-join-wrap${shut ? ' shut' : ''}`}>
+          <button type="button" className="export-join-bar" aria-expanded={!shut} onClick={() => toggle(j.id)}
+            title={shut ? 'Mở rộng để sửa phép nối này' : 'Thu gọn phép nối này'}>
+            <span className="export-join-caret" aria-hidden>{shut ? '▸' : '▾'}</span>
+            <code>~{j.alias}</code>
+            <span className="export-join-sum">{sum.text}</span>
+            <span className={`export-join-state ${sum.tone}`}>{sum.state}</span>
+            <span className="export-join-act">{shut ? 'Mở rộng' : 'Thu gọn'}</span>
+          </button>
+          <div hidden={shut}>
         <JoinRow
-          key={j.id}
           j={j}
           all={joins}
           vars={vars}
@@ -468,7 +508,10 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
           patch={(p) => setJoins((js) => js.map((x) => (x.id === j.id ? { ...x, ...p } : x)))}
           remove={() => setJoins((js) => js.filter((x) => x.id !== j.id))}
         />
-      ))}
+          </div>
+        </div>
+        );
+      })}
       <div className="xrow">
         {vars.length > 0 && (
           <select className="input" style={{ flex: '0 0 auto', width: 'auto' }} value="" disabled={disabled}
