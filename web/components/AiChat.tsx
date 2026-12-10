@@ -165,14 +165,16 @@ async function prepare(f: File): Promise<Pending> {
     const d = await sheetFileDigest(f, AI_LIMITS.maxTextChars);
     return { id: uid(), kind: 'text', name, data: d.text, bytes: d.text.length, sheetNote: d.note };
   }
-  // Word: server đọc chữ (mammoth / word-extractor — lib/fileText.ts), giữ đoạn văn, bỏ ảnh / định dạng.
-  if (/\.docx?$/i.test(name)) {
+  // Word / PowerPoint: server đọc chữ (lib/fileText.ts) — Word giữ đoạn văn + bảng; PowerPoint chữ từng slide theo thứ
+  // tự trình chiếu + bảng + ghi chú người thuyết trình. Ảnh / định dạng bỏ.
+  if (/\.(docx?|pptx)$/i.test(name)) {
     if (f.size > AI_LIMITS.maxTotalBytes) throw new Error(`${name}: lớn hơn ${Math.round(AI_LIMITS.maxTotalBytes / 1048576)} MB`);
     const url = await readAs(f, 'dataURL');
-    const r = await call<{ text: string; chars: number; truncated: boolean }>('file.read', { name, data: url.slice(url.indexOf(',') + 1) }, 120_000);
+    const r = await call<{ text: string; chars: number; truncated: boolean; note: string }>('file.read', { name, data: url.slice(url.indexOf(',') + 1) }, 120_000);
     const text = (r.truncated ? `${r.text}\n\n[… tài liệu dài, phần sau bị cắt — chỉ có ${num(r.chars)} ký tự đầu]` : r.text).slice(0, AI_LIMITS.maxTextChars);
-    return { id: uid(), kind: 'text', name, data: text, bytes: text.length, sheetNote: `${num(r.chars)} ký tự${r.truncated ? ' · phần sau bị cắt' : ''}` };
+    return { id: uid(), kind: 'text', name, data: text, bytes: text.length, sheetNote: `${r.note ? `${r.note} · ` : ''}${num(r.chars)} ký tự${r.truncated ? ' · phần sau bị cắt' : ''}` };
   }
+  if (/\.ppt$/i.test(name)) throw new Error(`${name}: file .ppt (PowerPoint 97-2003) chưa đọc được — mở bằng PowerPoint rồi lưu lại thành .pptx.`);
   if (/\.xls$/i.test(name)) throw new Error(`${name}: file .xls (Excel 97-2003) chưa đọc được — mở bằng Excel rồi lưu lại thành .xlsx hoặc .csv.`);
   const text = (await readTextFile(f)).slice(0, AI_LIMITS.maxTextChars);
   return { id: uid(), kind: 'text', name, data: text, bytes: text.length };

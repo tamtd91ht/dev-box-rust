@@ -1,7 +1,8 @@
 // Server-only: đọc CHỮ từ một file người dùng import (menu 🤖 OpenAI — đính file vào prompt).
 //
 // Hỗ trợ: .txt .csv (giữ nguyên), .docx (mammoth → HTML → Markdown: giữ tiêu đề, danh sách, BẢNG),
-// .doc Word 97-2003 (word-extractor),
+// .doc Word 97-2003 (word-extractor), .pptx PowerPoint (JSZip — chữ từng slide theo thứ tự trình chiếu, bảng,
+// ghi chú người thuyết trình),
 // .pdf (unpdf — pdf.js gói sẵn cho Node), .xlsx (ExcelJS — mỗi sheet thành bảng TSV).
 // Chỉ lấy chữ: ảnh, định dạng, công thức bị bỏ; PDF scan (chỉ có ảnh) không có chữ
 // thì báo rõ. Không ghi gì xuống đĩa — đọc thẳng từ buffer.
@@ -10,8 +11,9 @@ import mammoth from 'mammoth';
 import ExcelJS from 'exceljs';
 import { loadXlsx } from './xlsxLoad';
 import WordExtractor from 'word-extractor';
+import JSZip from 'jszip';
 
-export const FILE_TEXT_EXTS = ['.txt', '.csv', '.doc', '.docx', '.pdf', '.xlsx'] as const;
+export const FILE_TEXT_EXTS = ['.txt', '.csv', '.doc', '.docx', '.pdf', '.xlsx', '.pptx'] as const;
 /** File vào tối đa (byte). */
 export const FILE_MAX_BYTES = 20 * 1024 * 1024;
 /** Chữ ra tối đa mỗi file (ký tự) — phần sau bị cắt và có ghi chú. */
@@ -145,6 +147,100 @@ async function docxText(buf: Buffer): Promise<string> {
   return md.trim() ? md : (await mammoth.extractRawText({ buffer: buf })).value;
 }
 
+// ── PowerPoint .pptx → Markdown ──────────────────────────────────────────────
+// .pptx là zip: ppt/presentation.xml (thứ tự slide: sldIdLst → r:id → ppt/_rels/presentation.xml.rels), mỗi slide
+// ppt/slides/slideN.xml (DrawingML: hình <p:sp> chứa đoạn <a:p> / chữ <a:t>; bảng trong <p:graphicFrame><a:tbl>),
+// ghi chú ở notesSlide do rels của slide trỏ tới. Đọc XML bằng regex: cấu trúc DrawingML cố định, chỉ cần chữ.
+// Ảnh, biểu đồ (ppt/charts), SmartArt bỏ.
+
+const xmlText = (frag: string) => decodeEntities(
+  [...frag.matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>|<a:br\b[^>]*\/>/g)].map((m) => m[1] ?? ' ').join(''),
+).replace(/\s+/g, ' ').trim();
+
+/** Các đoạn <a:p> của một hình: chữ + cấp thụt (lvl). */
+const paragraphs = (frag: string) => [...frag.matchAll(/<a:p\b[\s\S]*?<\/a:p>/g)].map((m) => ({
+  text: xmlText(m[0]),
+  lvl: Number(/<a:pPr\b[^>]*\blvl="(\d+)"/.exec(m[0])?.[1] ?? 0),
+})).filter((p) => p.text);
+
+/** Đường dẫn rels của một part (ppt/slides/slide1.xml → ppt/slides/_rels/slide1.xml.rels). */
+const relsOf = (part: string) => part.replace(/([^/]+)$/, '_rels/$1.rels');
+/** Target trong rels (tương đối với thư mục của part) → tên entry zip. */
+function resolvePart(part: string, target: string): string {
+  if (target.startsWith('/')) return target.slice(1);
+  const parts = part.split('/').slice(0, -1);
+  for (const seg of target.split('/')) {
+    if (seg === '..') parts.pop(); else if (seg !== '.') parts.push(seg);
+  }
+  return parts.join('/');
+}
+async function rels(zip: JSZip, part: string): Promise<{ id: string; type: string; target: string }[]> {
+  const xml = await zip.file(relsOf(part))?.async('string');
+  if (!xml) return [];
+  return [...xml.matchAll(/<Relationship\b[^>]*>/g)].map((m) => ({
+    id: /\bId="([^"]+)"/.exec(m[0])?.[1] ?? '',
+    type: /\bType="([^"]+)"/.exec(m[0])?.[1] ?? '',
+    target: resolvePart(part, decodeEntities(/\bTarget="([^"]+)"/.exec(m[0])?.[1] ?? '')),
+  }));
+}
+
+/** Một slide → Markdown. */
+function slideMarkdown(xml: string, n: number, notes: string): string {
+  let title = '';
+  const body: string[] = [];
+  // Hình (p:sp) và khung (p:graphicFrame — bảng) theo thứ tự trong file; hình trong nhóm (p:grpSp) khớp riêng từng cái.
+  for (const m of xml.matchAll(/<p:(sp|graphicFrame)\b[\s\S]*?<\/p:\1>/g)) {
+    const shape = m[0];
+    if (m[1] === 'graphicFrame') {
+      if (!shape.includes('<a:tbl')) continue;
+      const rows = [...shape.matchAll(/<a:tr\b[\s\S]*?<\/a:tr>/g)].map((r) =>
+        [...r[0].matchAll(/<a:tc\b[\s\S]*?<\/a:tc>/g)].map((c) => paragraphs(c[0]).map((p) => p.text).join(' ').replace(/\|/g, '\\|')));
+      if (rows.some((r) => r.some(Boolean))) body.push(mdTable(rows));
+      continue;
+    }
+    const ph = /<p:ph\b[^>]*\btype="([^"]+)"/.exec(shape)?.[1];
+    if (ph === 'sldNum' || ph === 'dt' || ph === 'ftr') continue; // số trang / ngày / chân trang
+    const ps = paragraphs(shape);
+    if (!ps.length) continue;
+    if (!title && (ph === 'title' || ph === 'ctrTitle')) { title = ps.map((p) => p.text).join(' '); continue; }
+    body.push(ps.map((p) => `${'  '.repeat(p.lvl)}- ${p.text}`).join('\n'));
+  }
+  const hidden = /<p:sld\b[^>]*\bshow="(0|false)"/.test(xml) ? ' (slide ẩn)' : '';
+  return [
+    `## Slide ${n}${title ? ` — ${title}` : ''}${hidden}`,
+    ...body,
+    notes ? `> Ghi chú người thuyết trình: ${notes}` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+/** .pptx → Markdown, slide theo thứ tự trình chiếu. Export để scripts/check-pptx-text.ts kiểm. */
+export async function pptxText(buf: Buffer): Promise<{ text: string; note: string }> {
+  const zip = await JSZip.loadAsync(buf);
+  const pres = await zip.file('ppt/presentation.xml')?.async('string');
+  if (!pres) throw new Error('không phải file PowerPoint .pptx (thiếu ppt/presentation.xml)');
+  const presRels = await rels(zip, 'ppt/presentation.xml');
+  const order = [...pres.matchAll(/<p:sldId\b[^>]*\br:id="([^"]+)"/g)]
+    .map((m) => presRels.find((r) => r.id === m[1])?.target)
+    .filter((t): t is string => !!t && !!zip.file(t));
+  const slides: string[] = [];
+  let withNotes = 0;
+  for (const [i, part] of order.entries()) {
+    const xml = await zip.file(part)!.async('string');
+    const notesPart = (await rels(zip, part)).find((r) => /\/notesSlide$/.test(r.type))?.target;
+    const notesXml = notesPart ? await zip.file(notesPart)?.async('string') : undefined;
+    // Ghi chú: chỉ hình placeholder "body" của notesSlide (bỏ ảnh thu nhỏ slide + số trang).
+    const notes = notesXml
+      ? [...notesXml.matchAll(/<p:sp\b[\s\S]*?<\/p:sp>/g)].map((m) => m[0])
+        .filter((s) => /<p:ph\b[^>]*\btype="body"/.test(s))
+        .map((s) => paragraphs(s).map((p) => p.text).join(' ')).join(' ').trim()
+      : '';
+    if (notes) withNotes++;
+    slides.push(slideMarkdown(xml, i + 1, notes));
+  }
+  if (!slides.length) throw new Error('file không có slide nào');
+  return { text: slides.join('\n\n'), note: `${slides.length} slide${withNotes ? ` · ${withNotes} slide có ghi chú` : ''}` };
+}
+
 /** Số trang của PDF (base64) — nhẹ, không rút chữ. Trợ lý AI dùng để quyết gửi nguyên file hay chỉ phần chữ. */
 export async function pdfPageCount(data: unknown): Promise<number> {
   if (typeof data !== 'string' || !data) throw new Error('Thiếu dữ liệu PDF.');
@@ -212,6 +308,8 @@ export async function fileToText(name: unknown, data: unknown): Promise<FileText
       text = (await new WordExtractor().extract(buf)).getBody();
     } else if (ext === '.pdf') {
       ({ text, note } = await pdfText(buf));
+    } else if (ext === '.pptx') {
+      ({ text, note } = await pptxText(buf));
     } else {
       ({ text, note } = await xlsxText(buf));
     }

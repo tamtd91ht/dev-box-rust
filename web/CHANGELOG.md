@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Trợ lý AI đọc được PowerPoint `.pptx` đính kèm.** Server đọc qua action `file.read` của `/api/ai` (`pptxText` trong
+  `lib/fileText.ts`, mở zip bằng JSZip): mỗi slide một mục `## Slide N — tiêu đề` theo **thứ tự trình chiếu** (lấy từ
+  `presentation.xml`, không theo tên file slide), đoạn chữ thành gạch đầu dòng giữ cấp thụt, bảng thành bảng
+  Markdown, hình trong nhóm đọc đủ, **ghi chú người thuyết trình** kèm từng slide, slide ẩn có đánh dấu; bỏ số trang /
+  ngày / chân trang, ảnh, biểu đồ, SmartArt. Rê chuột lên thẻ đính kèm thấy số slide / slide có ghi chú. `.ppt` cũ
+  báo lưu lại thành `.pptx`. System prompt dặn trợ lý ghi số slide khi nói về nội dung.
+  _Đã kiểm:_ `npm run check:pptx-text` (4 ca: .pptx dựng tay có thứ tự ngược, slide ẩn, bảng có `|`, nhóm hình, ghi
+  chú, ký tự `&` / `<`, file hỏng, zip không phải PowerPoint), `tsc`, `next build`. _Chưa kiểm:_ file .pptx thật do
+  PowerPoint / Google Slides xuất, hỏi trợ lý thật trong app desktop.
+
 - **Trợ lý AI: dự phòng cho PDF lớn — chỉ gửi phần chữ.** PDF vừa phải (≤ 10 MB và ≤ 100 trang) vẫn gửi NGUYÊN FILE
   cho Claude như trước (đọc được bố cục, ảnh, biểu đồ, trang scan). PDF lớn hơn (tới 20 MB) trước đây bị chặn ở giới
   hạn 12 MB đính kèm hoặc Claude từ chối vì quá ~100 trang; giờ server rút phần chữ (`unpdf`, chia theo `[Trang N]`)

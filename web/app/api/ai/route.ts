@@ -7,7 +7,7 @@
 //   POST { action:'poll', id, from }  → { ok, result: AiPoll }   (phần chữ mới + trạng thái)
 //   POST { action:'stop', id }        → { ok }
 //   POST { action:'file.read', name, data(base64) } → { ok, result: FileText }
-//        Word .docx / .doc, và PDF LỚN (dự phòng) → chữ (lib/fileText.ts). Ảnh / PDF vừa phải / bảng tính / file chữ
+//        Word .docx / .doc, PowerPoint .pptx, và PDF LỚN (dự phòng) → chữ (lib/fileText.ts). Ảnh / PDF vừa phải / bảng tính / file chữ
 //        client tự xử lý (components/AiChat.tsx).
 //   POST { action:'pdf.pages', data(base64) } → { ok, result: { pages } }   (PDF vừa → gửi nguyên file hay rút chữ)
 //
@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true });
       case 'file.read': {
         const name = typeof body?.name === 'string' ? body.name : '';
-        if (!/\.(docx?|pdf)$/i.test(name)) throw new Error('file.read chỉ nhận .docx / .doc / .pdf');
+        if (!/\.(docx?|pptx|pdf)$/i.test(name)) throw new Error('file.read chỉ nhận .docx / .doc / .pptx / .pdf');
         return NextResponse.json({ ok: true, result: await fileToText(name, body?.data) });
       }
       case 'pdf.pages':
