@@ -72,7 +72,7 @@ interface Msg {
   };
 }
 
-/** `sheetNote`: bảng tính / Word — số sheet / dòng / ký tự, phần bị cắt (hiện khi rê chuột lên thẻ đính kèm). */
+/** `sheetNote`: bảng tính / Word / PDF — số sheet / dòng / trang / ký tự, phần bị cắt (hiện khi rê chuột lên thẻ đính kèm). */
 type Pending = AiAttachment & { id: string; bytes: number; preview?: string; sheetNote?: string };
 
 const MSGS_KEY = 'ai.msgs';
@@ -158,10 +158,7 @@ async function prepare(f: File): Promise<Pending> {
     const url = await readAs(f, 'dataURL');
     return { id: uid(), kind: 'image', name, mediaType: f.type, data: url.slice(url.indexOf(',') + 1), bytes: f.size, preview: url };
   }
-  if (f.type === 'application/pdf' || /\.pdf$/i.test(name)) {
-    const url = await readAs(f, 'dataURL');
-    return { id: uid(), kind: 'pdf', name, data: url.slice(url.indexOf(',') + 1), bytes: f.size };
-  }
+  if (f.type === 'application/pdf' || /\.pdf$/i.test(name)) return preparePdf(f, name);
   if (f.type.startsWith('image/')) throw new Error(`${name}: chỉ nhận ảnh PNG / JPEG / GIF / WebP`);
   // Bảng tính: đọc ngay trong app (không gửi file gốc) → hồ sơ cột tính trên mọi dòng + dữ liệu CSV (lib/sheetDigest).
   if (isSheetFile(name)) {
@@ -179,6 +176,36 @@ async function prepare(f: File): Promise<Pending> {
   if (/\.xls$/i.test(name)) throw new Error(`${name}: file .xls (Excel 97-2003) chưa đọc được — mở bằng Excel rồi lưu lại thành .xlsx hoặc .csv.`);
   const text = (await readTextFile(f)).slice(0, AI_LIMITS.maxTextChars);
   return { id: uid(), kind: 'text', name, data: text, bytes: text.length };
+}
+
+const mb = (n: number) => `${(n / 1048576).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} MB`;
+
+/**
+ * PDF: vừa phải (≤ pdfNativeMaxBytes, ≤ pdfNativeMaxPages trang) → gửi NGUYÊN FILE (Claude đọc cả bố cục, ảnh, trang
+ * scan). Lớn hơn → DỰ PHÒNG: server rút phần chữ (unpdf) gửi thay, có ghi chú cho trợ lý; PDF scan lớn (không có lớp
+ * chữ) thì báo lỗi rõ. Không đếm được trang (PDF có mật khẩu, lỗi lạ) → gửi nguyên file như trước.
+ */
+async function preparePdf(f: File, name: string): Promise<Pending> {
+  if (f.size > AI_LIMITS.pdfMaxBytes) throw new Error(`${name}: lớn hơn ${mb(AI_LIMITS.pdfMaxBytes)} — tách nhỏ file rồi đính kèm từng phần.`);
+  const url = await readAs(f, 'dataURL');
+  const data = url.slice(url.indexOf(',') + 1);
+  let pages: number | null = null;
+  if (f.size <= AI_LIMITS.pdfNativeMaxBytes) {
+    try { pages = (await call<{ pages: number }>('pdf.pages', { data }, 60_000)).pages; } catch { pages = null; }
+    if (pages === null || pages <= AI_LIMITS.pdfNativeMaxPages) {
+      return { id: uid(), kind: 'pdf', name, data, bytes: f.size, sheetNote: pages ? `${num(pages)} trang · gửi nguyên file` : undefined };
+    }
+  }
+  const why = pages ? `${num(pages)} trang > ${AI_LIMITS.pdfNativeMaxPages}` : `${mb(f.size)} > ${mb(AI_LIMITS.pdfNativeMaxBytes)}`;
+  let r: { text: string; chars: number; truncated: boolean; note: string };
+  try {
+    r = await call('file.read', { name, data }, 180_000);
+  } catch (e) {
+    throw new Error(`${name}: PDF lớn (${why}) nên phải rút chữ, nhưng ${(e as Error).message.replace(`${name}: `, '')} — tách nhỏ file (≤ ${AI_LIMITS.pdfNativeMaxPages} trang, ≤ ${mb(AI_LIMITS.pdfNativeMaxBytes)}) để gửi nguyên file.`);
+  }
+  const head = `[PDF lớn (${why}) — app chỉ gửi PHẦN CHỮ rút từ file (${r.note}); hình ảnh, biểu đồ và trang scan không có trong nội dung dưới đây]`;
+  const text = `${head}\n\n${r.text}${r.truncated ? `\n\n[… tài liệu dài, phần sau bị cắt — chỉ có ${num(r.chars)} ký tự đầu]` : ''}`.slice(0, AI_LIMITS.maxTextChars);
+  return { id: uid(), kind: 'text', name, data: text, bytes: text.length, sheetNote: `${r.note} · chỉ phần chữ (${why})${r.truncated ? ' · phần sau bị cắt' : ''}` };
 }
 
 /** Nhãn loại file trên thẻ đính kèm: PDF, MD, JSON, LOG… */

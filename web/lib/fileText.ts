@@ -145,6 +145,16 @@ async function docxText(buf: Buffer): Promise<string> {
   return md.trim() ? md : (await mammoth.extractRawText({ buffer: buf })).value;
 }
 
+/** Số trang của PDF (base64) — nhẹ, không rút chữ. Trợ lý AI dùng để quyết gửi nguyên file hay chỉ phần chữ. */
+export async function pdfPageCount(data: unknown): Promise<number> {
+  if (typeof data !== 'string' || !data) throw new Error('Thiếu dữ liệu PDF.');
+  const buf = Buffer.from(data, 'base64');
+  if (buf.length > FILE_MAX_BYTES) throw new Error(`PDF lớn hơn ${FILE_MAX_BYTES / 1024 / 1024} MB.`);
+  const { getDocumentProxy } = await import('unpdf');
+  const pdf = await getDocumentProxy(new Uint8Array(buf));
+  return pdf.numPages;
+}
+
 async function pdfText(buf: Buffer): Promise<{ text: string; note: string }> {
   // unpdf là ESM: nạp động để route vẫn chạy được khi Next đóng gói server dạng CJS.
   const { extractText, getDocumentProxy } = await import('unpdf');

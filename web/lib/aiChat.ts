@@ -91,6 +91,14 @@ export const AI_LIMITS = {
   maxTextChars: 400_000,
   /** Dán đoạn chữ dài hơn mức này → thành một file đính kèm thay vì đổ vào ô nhập. */
   pasteAsFileChars: 4000,
+  /**
+   * PDF gửi NGUYÊN FILE cho Claude (đọc được bố cục, ảnh, trang scan) khi không quá chừng này byte / trang (Claude
+   * nhận PDF tới ~100 trang). Lớn hơn → dự phòng: server rút phần CHỮ (unpdf) gửi thay — mất ảnh / trang scan.
+   */
+  pdfNativeMaxBytes: 10 * 1024 * 1024,
+  pdfNativeMaxPages: 100,
+  /** PDF lớn nhất nhận (đường rút chữ — FILE_MAX_BYTES của lib/fileText). */
+  pdfMaxBytes: 20 * 1024 * 1024,
 };
 
 /** Alias model của Claude Code CLI — luôn trỏ bản mới nhất của dòng đó. */

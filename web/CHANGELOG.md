@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Trợ lý AI: dự phòng cho PDF lớn — chỉ gửi phần chữ.** PDF vừa phải (≤ 10 MB và ≤ 100 trang) vẫn gửi NGUYÊN FILE
+  cho Claude như trước (đọc được bố cục, ảnh, biểu đồ, trang scan). PDF lớn hơn (tới 20 MB) trước đây bị chặn ở giới
+  hạn 12 MB đính kèm hoặc Claude từ chối vì quá ~100 trang; giờ server rút phần chữ (`unpdf`, chia theo `[Trang N]`)
+  gửi thay, đầu nội dung có dòng ghi chú "[PDF lớn …] chỉ phần chữ" để trợ lý nói rõ khi câu hỏi cần ảnh / biểu đồ.
+  Đếm trang bằng action mới `pdf.pages` của `/api/ai` (`pdfPageCount`, không rút chữ — 150 trang ~7 ms); không đếm
+  được (PDF có mật khẩu…) thì gửi nguyên file như trước. PDF scan lớn (không có lớp chữ) báo lỗi rõ, gợi ý tách nhỏ.
+  Ngưỡng ở `AI_LIMITS` (`lib/aiChat.ts`). Thẻ đính kèm hiện số trang + cách gửi khi rê chuột.
+  _Đã kiểm:_ `npm run check:pdf-fallback` (8 ca, PDF dựng tay 3 / 150 trang, bản không lớp chữ, file hỏng), `tsc`,
+  `next build`. _Chưa kiểm:_ PDF thật lớn (nhiều font / tiếng Việt), hỏi trợ lý thật trong app desktop.
+
 - **Trợ lý AI đọc được Word `.docx` / `.doc` đính kèm, giữ nguyên bảng.** Trước đây file Word bị từ chối "không phải
   file chữ". Giờ client gửi file lên action mới `file.read` của `/api/ai` (chỉ nhận `.docx` / `.doc`), server đọc
   bằng `lib/fileText.ts` rồi đưa chữ vào câu hỏi; rê chuột lên thẻ đính kèm thấy số ký tự / phần bị cắt (tài liệu quá

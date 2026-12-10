@@ -47,6 +47,7 @@
     "check:export-drafts": "tsx scripts/check-export-drafts.ts",
     "check:sheet-digest": "tsx scripts/check-sheet-digest.ts",
     "check:docx-text": "tsx scripts/check-docx-text.ts",
+    "check:pdf-fallback": "tsx scripts/check-pdf-fallback.ts",
     "check:api": "tsx scripts/check-api-vars.ts",
     "check:focus": "tsx scripts/check-work-focus.ts",
     "check:univer": "tsx scripts/check-sheet-univer.ts",
