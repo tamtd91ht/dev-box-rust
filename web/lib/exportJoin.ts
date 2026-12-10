@@ -77,6 +77,19 @@ export interface JoinFilter {
 
 export const filterNeedsValue = (op: JoinOp) => op !== 'exists' && op !== 'missing';
 
+/** Kiểu true/false với một giá trị: ô nhập là <select> true / false (không có ô trống). */
+export const isBoolSelect = (f: Pick<JoinFilter, 'type' | 'op'>) => f.type === 'boolean' && f.op !== 'in' && f.op !== 'nin';
+
+/**
+ * Giá trị THẬT của điều kiện — đúng như ô nhập đang hiện. Với ô chọn true / false, giá trị chưa đặt (vd. chọn field
+ * từ gợi ý → kiểu tự thành boolean nhưng value vẫn '') thì ô hiện "true" → coi là 'true'. Trước đây ô hiện "true" mà
+ * kiểm tra lại đọc '' → báo "thiếu giá trị" dù màn hình ghi rõ true.
+ */
+export function filterValue(f: JoinFilter): string {
+  if (isBoolSelect(f)) return f.value.trim().toLowerCase() === 'false' ? 'false' : 'true';
+  return f.value;
+}
+
 /** Kiểu giá trị gợi ý từ kiểu field (mapping ES / BSON / kiểu cột PG). */
 export function valTypeOfField(fieldType: string | undefined): JoinValType {
   const t = (fieldType ?? '').toLowerCase();
@@ -230,7 +243,7 @@ export function joinProblem(j: JoinDraft, all: JoinDraft[]): string | null {
   if ((j.sort ?? []).some((s) => !s.field.trim())) return 'sắp xếp: thiếu field';
   for (const f of j.filters ?? []) {
     if (!f.field.trim()) return 'điều kiện lọc: thiếu field';
-    if (filterNeedsValue(f.op) && !f.value.trim()) return `điều kiện lọc "${f.field}": thiếu giá trị`;
+    if (filterNeedsValue(f.op) && !filterValue(f).trim()) return `điều kiện lọc "${f.field}": thiếu giá trị`;
     try { filterValues(f); } catch (e) { return `điều kiện lọc "${f.field}": ${(e as Error).message}`; }
   }
   return null;
@@ -261,7 +274,7 @@ function filterValues(f: JoinFilter): (string | number | boolean)[] {
     if (!list.length) throw new Error('danh sách rỗng');
     return list;
   }
-  return [convertVal(f.value, f.type)];
+  return [convertVal(filterValue(f), f.type)];
 }
 
 /**

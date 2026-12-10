@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Xuất Excel có nối bảng: điều kiện lọc true/false báo "thiếu giá trị" dù màn hình ghi rõ `true`.** Chọn field kiểu
+  boolean từ gợi ý (vd. `is_owner`) thì kiểu tự đổi thành true/false nhưng giá trị vẫn để trống; ô chọn lại HIỆN
+  "true" (không có lựa chọn trống), còn bước kiểm tra đọc giá trị trống → "điều kiện lọc "is_owner": thiếu giá trị".
+  Chọn tay "false" (như `is_deleted = false`) thì có giá trị nên không lỗi. Giờ giá trị dùng khi kiểm tra / chạy luôn
+  đúng như ô đang hiện (`filterValue` trong `lib/exportJoin.ts`), và chọn field boolean từ gợi ý đặt sẵn `true`. Cấu
+  hình đã lưu (bản nhớ theo tab, cấu hình theo tên) cũng chạy được, không phải khai lại.
+  _Đã kiểm:_ `check-es-query-vars` (thêm ca lọc true/false), `tsc`, `next build`. _Chưa kiểm:_ xuất thật trong app.
+
 - **Liên kết Google / "🔗 Liên kết lại" không xong được trên bản v2.** Sau bước đồng ý, Google chuyển về
   `http://localhost:3000/api/google/callback` (mặc định cũ, cổng của v1) — v2 chạy ở cổng gateway **3210** nên trang
   đó không mở được và tài khoản không bao giờ được cập nhật. Giờ địa chỉ tự theo cổng gateway (`DEVBOX_PORT`, mặc

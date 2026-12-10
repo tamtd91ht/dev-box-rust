@@ -10,7 +10,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  JOIN_KEY_TYPES, JOIN_OPS, JOIN_VAL_TYPES, filterNeedsValue, joinProblem, newJoin, newVarJoin, valTypeOfField,
+  JOIN_KEY_TYPES, JOIN_OPS, JOIN_VAL_TYPES, filterNeedsValue, filterValue, isBoolSelect, joinProblem, newJoin, newVarJoin, valTypeOfField,
   type JoinCheck, type JoinDraft, type JoinFilter, type JoinKeyType, type JoinSort, type JoinKind, type JoinOp, type JoinValType,
 } from '@/lib/exportJoin';
 import SuggestInput, { type SuggestOption } from '../SuggestInput';
@@ -255,15 +255,19 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
             <div style={{ flex: '1 1 160px', minWidth: 0 }}>
               <SuggestInput className="input mono" value={f.field} options={targetFields} showWhenEmpty disabled={disabled || !id}
                 placeholder="field (vd. is_deleted)" onChange={(v) => setFilter(i, { field: v })}
-                onPick={(v) => setFilter(i, { field: v, type: valTypeOfField(hintOf(v)) })} />
+                onPick={(v) => {
+                  // Field kiểu true/false: đặt luôn giá trị 'true' (đúng như ô chọn sẽ hiện) thay vì để trống.
+                  const type = valTypeOfField(hintOf(v));
+                  setFilter(i, { field: v, type, ...(type === 'boolean' && f.value !== 'true' && f.value !== 'false' ? { value: 'true' } : {}) });
+                }} />
             </div>
             <select className="input" style={{ flex: '0 0 190px' }} value={f.op} disabled={disabled}
               onChange={(e) => setFilter(i, { op: e.target.value as JoinOp })}>
               {JOIN_OPS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
             {filterNeedsValue(f.op) && (
-              f.type === 'boolean' && f.op !== 'in' && f.op !== 'nin' ? (
-                <select className="input" style={{ flex: '1 1 120px' }} value={f.value === 'false' ? 'false' : 'true'} disabled={disabled}
+              isBoolSelect(f) ? (
+                <select className="input" style={{ flex: '1 1 120px' }} value={filterValue(f)} disabled={disabled}
                   onChange={(e) => setFilter(i, { value: e.target.value })}>
                   <option value="true">true</option>
                   <option value="false">false</option>

@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { aggPathOptions, collectAggValues, refMistake, varUsers, describeStats, fetchVarRows, findRefs, maskRefs, parsePipes, pipeFnsFor, prettyResolved, resolveVars, varSuggestAt, varUsages, type QueryVar } from '../lib/esQueryVars';
-import { enrichRows, joinProblem, newVarJoin } from '../lib/exportJoin';
+import { enrichRows, filterValue, joinProblem, newVarJoin } from '../lib/exportJoin';
 
 let n = 0;
 const ok = (name: string, fn: () => void | Promise<void>) => Promise.resolve(fn()).then(() => { n++; console.log('  ✓', name); });
@@ -259,6 +259,14 @@ async function main() {
     assert.equal(j.alias, 'y');
     assert.equal(joinProblem(j, [j]), null);
     assert.match(String(joinProblem({ ...j, sourceField: '' }, [j])), /field của dữ liệu đang xuất/);
+    // Lọc kiểu true/false: ô chọn hiện "true" khi value chưa đặt (chọn field từ gợi ý) → không được báo "thiếu giá trị".
+    const bf = (value: string, op: 'eq' | 'ne' | 'in' = 'eq') => ({ field: 'is_owner', op, value, type: 'boolean' as const });
+    assert.equal(joinProblem({ ...j, filters: [{ ...bf('false'), field: 'is_deleted' }, bf('')] }, [j]), null);
+    assert.equal(filterValue(bf('')), 'true');
+    assert.equal(filterValue(bf(' FALSE ')), 'false');
+    assert.equal(filterValue(bf('', 'in')), '');
+    assert.match(String(joinProblem({ ...j, filters: [bf('', 'in')] }, [j])), /thiếu giá trị/);
+    assert.match(String(joinProblem({ ...j, filters: [{ field: 'name', op: 'eq', value: ' ', type: 'text' }] }, [j])), /thiếu giá trị/);
 
     let rows = X();
     calls.length = 0;
