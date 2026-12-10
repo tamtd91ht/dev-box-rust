@@ -201,6 +201,35 @@ export function remapCaret(oldText: string, caret: number, newText: string): num
   return newText.length;
 }
 
+/**
+ * Gõ `{` ngay sau khi `{` trước đó vừa bung khung (`{\n  "|": ""\n}`) → người ta đang gõ placeholder biến
+ * `{{q1}}`, không phải object lồng: thu cả khung về `{{|}}`. Ô query có biến truy vấn (Mongo) cần ca này, không
+ * thì không cách nào gõ `{{` được khi `{` luôn bung khung.
+ */
+export function placeholderBrace(text: string, from: number, to: number): EditResult | null {
+  if (from !== to) return null;
+  const before = /\{\n[ \t]*"$/.exec(text.slice(0, from));
+  const after = /^": ""\n[ \t]*\}/.exec(text.slice(from));
+  if (!before || !after) return null;
+  const start = from - before[0].length;
+  return { text: text.slice(0, start) + '{{}}' + text.slice(from + after[0].length), caret: start + 2 };
+}
+
+/**
+ * Một cửa cho phím gõ trong ô JSON dạng textarea: `{` `[` `"` `}` `]` Backspace. Trả null = để trình duyệt gõ
+ * như thường. Enter KHÔNG ở đây — mỗi ô có luật Enter riêng (`enter` ở trên, `smartEnter` của lib/mongo).
+ */
+export function typeKey(key: string, text: string, from: number, to: number): EditResult | null {
+  switch (key) {
+    case '{': return placeholderBrace(text, from, to) ?? openBrace(text, from, to);
+    case '[': return openBracket(text, from, to);
+    case '"': return quote(text, from, to);
+    case '}': case ']': return closeBracket(text, from, to, key);
+    case 'Backspace': return backspace(text, from, to);
+    default: return null;
+  }
+}
+
 /** Text có "ra dáng" JSON không — để khỏi đi format cái form-urlencoded. */
 export function looksLikeJson(text: string): boolean {
   const s = text.trim();

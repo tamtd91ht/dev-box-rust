@@ -52,6 +52,7 @@ import ExportModal from './ExportModal';
 import IndexBuildPanel from './IndexBuildPanel';
 import JsonView, { countHits } from './JsonView';
 import QuerySuggest from './QuerySuggest';
+import { typeKey } from '@/lib/jsonEdit';
 import QueryVarsModal from '../es/QueryVarsModal';
 import { loadQueryVars, saveQueryVars, resolveVars, hasRefs, maskRefs, describeStats, prettyResolved, type QueryVar } from '@/lib/esQueryVars';
 import { useTabRefs, listTabRefs, tabQueryVars, tabAliasOf, tabVarNames } from '@/lib/tabVars';
@@ -619,6 +620,27 @@ function BrowserViewInner({
     return true;
   }, [filter, pipeline]);
 
+  /**
+   * Trợ lý gõ JSON (lib/jsonEdit `typeKey`) cho ô Filter / Pipeline: `{` bung sẵn khung `{ "": "" }` đã format,
+   * `{` lần nữa ngay sau đó → `{{|}}` (placeholder biến); `"` `[` tự đóng, gõ dấu đóng thì nhảy qua, Backspace giữa
+   * cặp xoá cả hai. Trả về true nếu đã xử lý — lúc đó chặn phím mặc định. Cùng luật với ô filter của biến Mongo
+   * trong hộp "𝑥 Biến".
+   */
+  const handleTypeKey = useCallback((box: 'filter' | 'pipeline', e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing) return false;
+    const el = e.currentTarget;
+    const r = typeKey(e.key, box === 'filter' ? filter : pipeline, el.selectionStart, el.selectionEnd);
+    if (!r) return false;
+    (box === 'filter' ? setFilter : setPipeline)(r.text);
+    setJsonError(null);
+    setCaret(r.caret);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(r.caret, r.caret);
+    });
+    return true;
+  }, [filter, pipeline]);
+
   /** Select a collection → reset the query panel and auto-run the first page. */
   const selectColl = useCallback((db: string, coll: string) => {
     patch({
@@ -906,6 +928,7 @@ function BrowserViewInner({
                             // Enter, handler này VẪN chạy tiếp — không chặn lại thì
                             // cùng một phím Enter vừa chèn field vừa format chồng lên.
                             else if (e.key === 'Enter' && !e.shiftKey && !e.defaultPrevented && handleEnter('filter')) e.preventDefault();
+                            else if (e.key !== 'Enter' && handleTypeKey('filter', e)) e.preventDefault();
                           }}
                           placeholder='{"tenantId": "t_123", "status": "ACTIVE"}'
                         />
@@ -1001,6 +1024,7 @@ function BrowserViewInner({
                             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void runAggregate();
                             else if (e.key === 'F' && e.shiftKey && (e.ctrlKey || e.metaKey)) { e.preventDefault(); formatQuery(); }
                             else if (e.key === 'Enter' && !e.shiftKey && !e.defaultPrevented && handleEnter('pipeline')) e.preventDefault();
+                            else if (e.key !== 'Enter' && handleTypeKey('pipeline', e)) e.preventDefault();
                           }}
                           placeholder='[{"$match": {"tenantId": "t_123"}}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]'
                         />

@@ -15,7 +15,7 @@
 import { formatText } from '../lib/format';
 import {
   backspace, closeBracket, enclosing, enter, isInsideString, lineIndent,
-  looksLikeJson, openBrace, openBracket, quote, remapCaret, type EditResult,
+  looksLikeJson, openBrace, openBracket, quote, remapCaret, typeKey, type EditResult,
 } from '../lib/jsonEdit';
 
 let failures = 0;
@@ -171,6 +171,20 @@ expect('Backspace chỗ không phải cặp → để mặc định', '{ "ab|c" 
   const mapped = remapCaret(before, at, after);
   check(after.slice(0, mapped).endsWith('chao'), 'remapCaret: chuỗi có khoảng trắng bên trong không làm lệch');
 }
+
+// ── 7b. typeKey + `{{` của biến truy vấn (ô filter Mongo trong hộp "𝑥 Biến") ──
+
+expect('typeKey { ở ô trống → khung chuẩn', '|',
+  (t, p) => typeKey('{', t, p, p), '{\n  "|": ""\n}');
+expect('gõ { lần hai ngay sau khung vừa bung → thu về {{|}}', '{\n  "|": ""\n}',
+  (t, p) => typeKey('{', t, p, p), '{{|}}');
+expect('{{ ở giá trị lồng → {{|}} đứng đúng chỗ, phần ngoài không đổi', '{\n  "a": {\n    "|": ""\n  }\n}',
+  (t, p) => typeKey('{', t, p, p), '{\n  "a": {{|}}\n}');
+expect('gõ } trong {{q1|}} → nhảy qua', '{"a": {{q1|}}}',
+  (t, p) => typeKey('}', t, p, p), '{"a": {{q1}|}}');
+expect('gõ { trong chuỗi "{{q1}}" → gõ như thường', '{"a": "{|"}',
+  (t, p) => typeKey('{', t, p, p), null);
+expect('typeKey phím khác → null', '{|}', (t, p) => typeKey('a', t, p, p), null);
 
 // ── 8. Mấy hàm phụ ──────────────────────────────────────────────────────────
 

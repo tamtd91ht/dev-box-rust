@@ -15,14 +15,18 @@
 
 import { useMemo, useRef, useState } from 'react';
 import HelpTip from '../HelpTip';
+import PaneOverlay from '../PaneOverlay';
 import { tabQueryVars } from '@/lib/tabVars';
 import {
-  newQueryVar, queryVarProblem, resolveVars, aggPathOptions, varUsers, DEFAULT_MAX, HARD_MAX,
+  newQueryVar, queryVarProblem, resolveVars, aggPathOptions, varUsers, maskRefs, DEFAULT_MAX, HARD_MAX,
   type QueryVar, type QueryVarKind, type Prim,
 } from '@/lib/esQueryVars';
 import { useAsync, useJoinConnections } from '../export/JoinEditor';
 import SuggestInput, { type SuggestOption } from '../SuggestInput';
-import { listMongoDatabases, listMongoCollections, sampleMongoFields, type FieldInfo } from '@/lib/mongo';
+import {
+  listMongoDatabases, listMongoCollections, sampleMongoFields, smartEnter, formatJsonInput, minifyJsonInput, type FieldInfo,
+} from '@/lib/mongo';
+import { typeKey } from '@/lib/jsonEdit';
 import { listEsIndices, esMapping } from '@/lib/es';
 import { listPgDatabases, listPgTables, listPgColumns, type PgTableInfo, type PgColumnInfo } from '@/lib/pg';
 import { flattenEsMapping, type EsField } from '@/lib/esDsl';
@@ -59,6 +63,10 @@ function fromTable(sql: string, tables: PgTableInfo[]): PgTableInfo | null {
  * Ô query của biến — cùng trình soạn và gợi ý như tab Dữ liệu của từng nguồn:
  * ES → QueryEditor (DSL + field theo mapping) · Mongo → textarea + FieldSuggest · PG → SqlEditor (bảng + cột).
  * Cả ba gợi ý tên biến khi gõ `{{` và hàm xử lý ngay sau `|` (`{{q1.tenant_id | oid}}`).
+ * Ô Mongo còn có trợ lý gõ JSON (lib/jsonEdit `typeKey`): gõ `{` bung sẵn khung `{ "": "" }` đã format, con trỏ
+ * trong nháy của key để gợi ý field bật lên ngay; gõ `{` lần nữa ngay sau đó → `{{|}}` (placeholder biến);
+ * `"` `[` tự đóng, gõ dấu đóng thì nhảy qua, Backspace giữa cặp xoá cả hai; Enter đóng ngoặc + format như ô
+ * Filter của tab MongoDB (smartEnter); nút Format / Minify + Ctrl+Shift+F.
  */
 function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pgCols, otherVars }: {
   v: QueryVar;
@@ -73,6 +81,7 @@ function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pg
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const [caret, setCaret] = useState(0);
   const [focused, setFocused] = useState(false);
+  const [fmtErr, setFmtErr] = useState<string | null>(null);
   // Khoá theo NỘI DUNG chứ không theo mảng: `otherVars` là mảng mới mỗi lần gõ, memo theo nó thì vô nghĩa.
   const varKey = otherVars.map((x) => `${x.name}|${x.field}|${x.object}|${x.kind}`).join(',');
   const varNames = useMemo(
@@ -105,25 +114,61 @@ function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pg
   }
   const pick = (r: JsonSuggestPick) => {
     const next = v.query.slice(0, r.from) + r.text + v.query.slice(r.to);
-    onChange(next);
-    const at = r.from + (r.caretOffset ?? r.text.length);
+    apply(next, r.from + (r.caretOffset ?? r.text.length), r.selectLen ?? 0);
+  };
+  /** Ghi text mới rồi đặt lại con trỏ (sau khi React vẽ lại ô). */
+  function apply(text: string, at: number, selLen = 0) {
+    onChange(text);
     setCaret(at);
+    setFmtErr(null);
     requestAnimationFrame(() => {
       taRef.current?.focus();
-      taRef.current?.setSelectionRange(at, at + (r.selectLen ?? 0));
+      taRef.current?.setSelectionRange(at, at + selLen);
     });
+  }
+  /** Format / Minify — placeholder `{{q1}}` trần không phải JSON: đổi tạm thành chuỗi rồi trả lại đúng chỗ. */
+  const format = (collapse = false) => {
+    const { masked, restore } = maskRefs(v.query);
+    const r = (collapse ? minifyJsonInput : formatJsonInput)(masked);
+    if (r.error) { setFmtErr(`Filter chưa phải JSON hợp lệ: ${r.error}`); return; }
+    onChange(restore(r.text));
+    setFmtErr(null);
+  };
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    const mod = e.ctrlKey || e.metaKey;
+    if (e.key === 'Enter' && mod) { e.preventDefault(); onRun(); return; }
+    if (mod && e.shiftKey && (e.key === 'F' || e.key === 'f')) { e.preventDefault(); format(); return; }
+    // Bảng gợi ý đang mở thì nó bắt Enter/Tab ở capture phase và preventDefault — đừng xử lý chồng lên.
+    if (e.defaultPrevented || mod || e.altKey || e.nativeEvent.isComposing) return;
+    const from = el.selectionStart;
+    const to = el.selectionEnd;
+    const r = e.key === 'Enter'
+      ? (!e.shiftKey && from === to ? smartEnter(v.query, from) : null)
+      : typeKey(e.key, v.query, from, to);
+    if (!r) return;
+    e.preventDefault();
+    apply(r.text, r.caret);
   };
   const track = (e: React.SyntheticEvent<HTMLTextAreaElement>) => setCaret(e.currentTarget.selectionStart);
   return (
     <div style={{ position: 'relative' }}>
-      <textarea ref={taRef} className="input mono" rows={4} value={v.query} spellCheck={false}
+      <div className="status-line" style={{ gap: 6, marginBottom: 4 }}>
+        <span className="xhint" style={{ flex: 1 }}>
+          gõ <code>{'{'}</code> là có khung · <code>{'{{'}</code> chọn biến · Enter đóng ngoặc + format · Ctrl+Enter thử
+        </span>
+        <button type="button" className="chip-btn" title="Format JSON (Ctrl+Shift+F)" onClick={() => format()}>⤸ Format</button>
+        <button type="button" className="chip-btn" title="Gộp về một dòng" onClick={() => format(true)}>⤹ Minify</button>
+      </div>
+      <textarea ref={taRef} className="input mono" rows={6} value={v.query} spellCheck={false}
         placeholder={QUERY_PLACEHOLDER.mongo}
-        onChange={(e) => { onChange(e.target.value); track(e); }}
+        onChange={(e) => { onChange(e.target.value); track(e); setFmtErr(null); }}
         onSelect={track} onClick={track}
         onFocus={(e) => { setFocused(true); track(e); }}
         onBlur={() => setFocused(false)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onRun(); } }} />
+        onKeyDown={onKeyDown} />
       {focused && <QuerySuggest fields={mongoFields} vars={varNames} value={v.query} caret={caret} onPick={pick} textareaRef={taRef} />}
+      {fmtErr && <span className="xerr">⚠ {fmtErr}</span>}
     </div>
   );
 }
@@ -511,8 +556,9 @@ export default function QueryVarsModal({ vars, onSave, onInsert, insertBlocked, 
   });
 
   return (
-    <div className="modal-backdrop" onClick={() => guard(onClose)}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ width: 'min(860px, 96vw)', maxHeight: '90vh', overflow: 'auto' }}>
+    // Phủ vùng màn đang xem chứ không phủ cả cửa sổ: menu trái vẫn dùng được, quay lại vẫn còn biến đang khai dở.
+    <PaneOverlay onBackdropClick={() => guard(onClose)}>
+      <div className="modal" style={{ width: 'min(860px, 96%)', maxHeight: '100%', overflow: 'auto' }}>
         <div className="status-line" style={{ marginBottom: 10 }}>
           <h3 style={{ margin: 0 }}>𝑥 Biến truy vấn</h3>
           <VarGuide />
@@ -585,6 +631,6 @@ export default function QueryVarsModal({ vars, onSave, onInsert, insertBlocked, 
           <button className="ghost sm" onClick={() => guard(onClose)}>Đóng</button>
         </div>
       </div>
-    </div>
+    </PaneOverlay>
   );
 }

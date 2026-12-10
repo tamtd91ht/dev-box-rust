@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Hộp "𝑥 Biến truy vấn" (MongoDB · Elasticsearch · PostgreSQL) không còn che menu trái.** Lớp phủ chỉ phủ vùng
+  của màn đang xem (`components/PaneOverlay`, cùng cách với hộp Xuất Excel): sang menu khác rồi quay lại thì hộp
+  và biến đang khai dở vẫn còn nguyên.
+- **Ô Filter / Pipeline của tab MongoDB và ô filter của biến MongoDB có trợ lý gõ JSON.** Gõ `{` bung sẵn khung `{ "": "" }` đã format (con trỏ trong
+  nháy key, gợi ý field bật ngay); gõ `{` thêm lần nữa → `{{|}}` để chọn biến; `"` `[` tự đóng, gõ dấu đóng thì
+  nhảy qua, Backspace giữa cặp xoá cả hai (luật chung ở `lib/jsonEdit` `typeKey`). Ô filter của biến có thêm Enter
+  đóng ngoặc + format như ô Filter chính và nút Format / Minify (Ctrl+Shift+F). Ô biến ES vốn là Monaco nên đã tự
+  đóng ngoặc.
+
+_Đã kiểm:_ `check:json-edit` (thêm ca `{{` / `typeKey`), `tsc`, `next build`. _Chưa kiểm:_ bấm thử trong app
+desktop (chuyển menu khi hộp đang mở, gõ trong ô Filter / Pipeline / filter biến Mongo).
+
 - **Hộp xuất Excel mất nút Xuất khi có nối bảng / tab.** Lớp phủ bám nhầm vào khung con của màn (vd. bảng dữ liệu
   Mongo) nên đáy hộp bị cắt; giờ lớp phủ đặt thẳng vào vùng của màn, và hàng Huỷ / Xuất .xlsx ghim ở đáy hộp — cột
   / phép nối dài đến đâu vẫn thấy nút.
