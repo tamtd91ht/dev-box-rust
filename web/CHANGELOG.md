@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Trợ lý AI đọc được Word `.docx` / `.doc` đính kèm, giữ nguyên bảng.** Trước đây file Word bị từ chối "không phải
+  file chữ". Giờ client gửi file lên action mới `file.read` của `/api/ai` (chỉ nhận `.docx` / `.doc`), server đọc
+  bằng `lib/fileText.ts` rồi đưa chữ vào câu hỏi; rê chuột lên thẻ đính kèm thấy số ký tự / phần bị cắt (tài liệu quá
+  200.000 ký tự bị cắt, có ghi chú cho trợ lý). `.docx` giờ đọc qua HTML của mammoth → Markdown (`htmlToMarkdown`):
+  giữ **bảng thành bảng Markdown** (trước đây `extractRawText` trải bảng thành từng đoạn rời, mất quan hệ hàng–cột),
+  tiêu đề thành `#`, danh sách thành `-` / `1.`, bỏ ảnh; HTML lạ ra rỗng thì quay về chữ thô. Đổi này có tác dụng
+  cả ở menu 🤖 OpenAI / Claude (dùng chung `fileToText`).
+  _Đã kiểm:_ `npm run check:docx-text` (10 ca: .docx thật có bảng tiếng Việt + ô nhiều đoạn + ký tự `|` / `&` / `<`,
+  danh sách lồng, bảng lồng, file hỏng), `tsc`, `next build`. _Chưa kiểm:_ file Word thật có tiêu đề / danh sách
+  (cần styles.xml / numbering.xml — chỉ kiểm qua HTML), `.doc` cũ (đường word-extractor không đổi), hỏi trợ lý thật
+  trong app desktop.
+
 - **Trợ lý AI đọc và phân tích được bảng tính `.xlsx` / `.xlsm` / `.csv` / `.tsv` đính kèm.** Trước đây bảng ✨ đọc
   mọi file như file chữ nên `.xlsx` (zip) bị từ chối "không phải file chữ", CSV xuất từ Excel tiếng Việt cũ thì lỗi
   font. Giờ file được đọc ngay trong app (`lib/sheetDigest.ts`, dùng `readWorkbook` của Giọng nói — file gốc không gửi

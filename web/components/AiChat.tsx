@@ -72,7 +72,7 @@ interface Msg {
   };
 }
 
-/** `sheetNote`: bảng tính — số sheet / dòng, phần bị cắt (hiện khi rê chuột lên thẻ đính kèm). */
+/** `sheetNote`: bảng tính / Word — số sheet / dòng / ký tự, phần bị cắt (hiện khi rê chuột lên thẻ đính kèm). */
 type Pending = AiAttachment & { id: string; bytes: number; preview?: string; sheetNote?: string };
 
 const MSGS_KEY = 'ai.msgs';
@@ -167,6 +167,14 @@ async function prepare(f: File): Promise<Pending> {
   if (isSheetFile(name)) {
     const d = await sheetFileDigest(f, AI_LIMITS.maxTextChars);
     return { id: uid(), kind: 'text', name, data: d.text, bytes: d.text.length, sheetNote: d.note };
+  }
+  // Word: server đọc chữ (mammoth / word-extractor — lib/fileText.ts), giữ đoạn văn, bỏ ảnh / định dạng.
+  if (/\.docx?$/i.test(name)) {
+    if (f.size > AI_LIMITS.maxTotalBytes) throw new Error(`${name}: lớn hơn ${Math.round(AI_LIMITS.maxTotalBytes / 1048576)} MB`);
+    const url = await readAs(f, 'dataURL');
+    const r = await call<{ text: string; chars: number; truncated: boolean }>('file.read', { name, data: url.slice(url.indexOf(',') + 1) }, 120_000);
+    const text = (r.truncated ? `${r.text}\n\n[… tài liệu dài, phần sau bị cắt — chỉ có ${num(r.chars)} ký tự đầu]` : r.text).slice(0, AI_LIMITS.maxTextChars);
+    return { id: uid(), kind: 'text', name, data: text, bytes: text.length, sheetNote: `${num(r.chars)} ký tự${r.truncated ? ' · phần sau bị cắt' : ''}` };
   }
   if (/\.xls$/i.test(name)) throw new Error(`${name}: file .xls (Excel 97-2003) chưa đọc được — mở bằng Excel rồi lưu lại thành .xlsx hoặc .csv.`);
   const text = (await readTextFile(f)).slice(0, AI_LIMITS.maxTextChars);

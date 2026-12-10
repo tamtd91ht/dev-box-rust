@@ -6,6 +6,9 @@
 //        <hanh_dong>; RENDERER thực hiện (lib/aiScreen.ts) rồi hỏi tiếp kèm steps.
 //   POST { action:'poll', id, from }  → { ok, result: AiPoll }   (phần chữ mới + trạng thái)
 //   POST { action:'stop', id }        → { ok }
+//   POST { action:'file.read', name, data(base64) } → { ok, result: FileText }
+//        Word .docx / .doc đính kèm → chữ (lib/fileText.ts). Chỉ nhận hai đuôi này: ảnh / PDF / bảng tính / file chữ
+//        client tự đọc (components/AiChat.tsx).
 //
 // Kho tri thức riêng (lib/aiKnowledge.ts) — tài liệu bật được chèn vào prompt:
 //   POST { action:'kb.list' }                    → { ok, result: KbMeta[] }
@@ -39,6 +42,7 @@ import { kbGet, kbList, kbRemove, kbSave, kbToggle } from '@/lib/aiKnowledge';
 import { buildExport } from '@/lib/aiExport';
 import { skillGet, skillImport, skillList, skillRemove, skillSave, skillToggle } from '@/lib/aiSkills';
 import { xlsxLinks } from '@/lib/aiLinks';
+import { fileToText } from '@/lib/fileText';
 
 export const runtime = 'nodejs';
 
@@ -58,6 +62,11 @@ export async function POST(req: NextRequest) {
       case 'stop':
         stop(body?.id);
         return NextResponse.json({ ok: true });
+      case 'file.read': {
+        const name = typeof body?.name === 'string' ? body.name : '';
+        if (!/\.docx?$/i.test(name)) throw new Error('file.read chỉ nhận .docx / .doc');
+        return NextResponse.json({ ok: true, result: await fileToText(name, body?.data) });
+      }
       case 'kb.list':
         return NextResponse.json({ ok: true, result: await kbList() });
       case 'kb.get':

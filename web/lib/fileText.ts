@@ -1,6 +1,7 @@
 // Server-only: đọc CHỮ từ một file người dùng import (menu 🤖 OpenAI — đính file vào prompt).
 //
-// Hỗ trợ: .txt .csv (giữ nguyên), .docx (mammoth), .doc Word 97-2003 (word-extractor),
+// Hỗ trợ: .txt .csv (giữ nguyên), .docx (mammoth → HTML → Markdown: giữ tiêu đề, danh sách, BẢNG),
+// .doc Word 97-2003 (word-extractor),
 // .pdf (unpdf — pdf.js gói sẵn cho Node), .xlsx (ExcelJS — mỗi sheet thành bảng TSV).
 // Chỉ lấy chữ: ảnh, định dạng, công thức bị bỏ; PDF scan (chỉ có ảnh) không có chữ
 // thì báo rõ. Không ghi gì xuống đĩa — đọc thẳng từ buffer.
@@ -38,6 +39,110 @@ function decodeText(buf: Buffer): string {
   } catch {
     try { return new TextDecoder('windows-1258').decode(bom); } catch { return bom.toString('latin1'); }
   }
+}
+
+// ── Word .docx → Markdown ──────────────────────────────────────────────────
+// extractRawText của mammoth trải bảng thành từng đoạn rời (mất quan hệ hàng–cột) — với biên bản / báo cáo có bảng
+// thì model không đọc được. Nên lấy HTML của mammoth (chỉ có p, h1–h6, ul/ol/li, table/tr/td/th, strong/em/a, br, img
+// — HTML đơn giản, đúng chuẩn) rồi đổi sang Markdown bằng bộ đọc thẻ nhỏ dưới đây. Ảnh bỏ.
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const decodeEntities = (t: string) => t.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e: string) => {
+  if (e[0] === '#') {
+    const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+  }
+  return ENTITIES[e.toLowerCase()] ?? m;
+});
+
+interface MdTable { rows: string[][]; row: string[] | null; cell: string | null }
+
+/** Bảng → Markdown (dòng đầu làm tiêu đề, dòng ngắn được đệm ô trống). */
+function mdTable(rows: string[][]): string {
+  const width = Math.max(...rows.map((r) => r.length), 1);
+  const line = (r: string[]) => `| ${Array.from({ length: width }, (_, i) => r[i] ?? '').join(' | ')} |`;
+  return [line(rows[0] ?? []), `|${' --- |'.repeat(width)}`, ...rows.slice(1).map(line)].join('\n');
+}
+
+/** HTML của mammoth → Markdown. Export để scripts/check-docx-text.ts kiểm. */
+export function htmlToMarkdown(html: string): string {
+  const out: string[] = [];
+  let buf = '';
+  let prefix = '';
+  const tables: MdTable[] = [];
+  const lists: { kind: 'ul' | 'ol'; n: number }[] = [];
+  const inCell = () => tables.length > 0 && tables[tables.length - 1].cell !== null;
+  const flush = () => {
+    const t = buf.replace(/[ \t\r\n]+/g, ' ').trim();
+    if (t) out.push(prefix + t);
+    buf = '';
+    prefix = '';
+  };
+  const text = (t: string) => {
+    if (inCell()) tables[tables.length - 1].cell += t;
+    else buf += t;
+  };
+  const re = /<(\/?)([a-z0-9]+)[^>]*?(\/?)>|([^<]+)/gi;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    if (m[4] !== undefined) { text(decodeEntities(m[4])); continue; }
+    const close = m[1] === '/';
+    const tag = m[2].toLowerCase();
+    if (/^(p|h[1-6]|li)$/.test(tag)) {
+      if (inCell()) { text(' '); continue; }
+      // <li><p>…</p></li>: giữ dấu đầu dòng của li cho đoạn bên trong.
+      if (tag === 'p' && !close && prefix && !buf.trim()) continue;
+      flush();
+      if (!close) {
+        if (tag[0] === 'h') prefix = `${'#'.repeat(Number(tag[1]))} `;
+        else if (tag === 'li') {
+          const l = lists[lists.length - 1];
+          const indent = '  '.repeat(Math.max(0, lists.length - 1));
+          prefix = `${indent}${l?.kind === 'ol' ? `${++l.n}.` : '-'} `;
+        }
+      }
+    } else if (tag === 'ul' || tag === 'ol') {
+      if (close) lists.pop(); else { if (!inCell()) flush(); lists.push({ kind: tag, n: 0 }); }
+    } else if (tag === 'br') {
+      text(' ');
+    } else if (tag === 'table') {
+      if (!close) {
+        if (!inCell()) flush();
+        tables.push({ rows: [], row: null, cell: null });
+      } else {
+        const t = tables.pop();
+        if (!t) continue;
+        const rows = t.rows.filter((r) => r.some(Boolean));
+        if (!rows.length) continue;
+        // Bảng lồng trong ô → trải thành chữ trong ô cha; bảng ngoài cùng → bảng Markdown.
+        if (inCell()) text(` ${rows.map((r) => r.filter(Boolean).join(' / ')).join(' ; ')} `);
+        else out.push(mdTable(rows));
+      }
+    } else if (tag === 'tr') {
+      const t = tables[tables.length - 1];
+      if (!t) continue;
+      if (close) { if (t.row) t.rows.push(t.row); t.row = null; } else t.row = [];
+    } else if (tag === 'td' || tag === 'th') {
+      const t = tables[tables.length - 1];
+      if (!t) continue;
+      if (close) {
+        if (t.cell !== null) (t.row ??= []).push(t.cell.replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|'));
+        t.cell = null;
+      } else t.cell = '';
+    }
+    // Thẻ khác (strong, em, a, img, span…): bỏ thẻ, giữ chữ.
+  }
+  flush();
+  return out.join('\n\n');
+}
+
+async function docxText(buf: Buffer): Promise<string> {
+  const html = (await mammoth.convertToHtml({ buffer: buf }, {
+    // Ảnh nhúng: không đưa base64 vào HTML (bỏ hẳn — chỉ lấy chữ).
+    convertImage: mammoth.images.imgElement(async () => ({ src: '' })),
+  })).value;
+  const md = htmlToMarkdown(html);
+  // Phòng HTML lạ ra rỗng: quay về chữ thô như trước.
+  return md.trim() ? md : (await mammoth.extractRawText({ buffer: buf })).value;
 }
 
 async function pdfText(buf: Buffer): Promise<{ text: string; note: string }> {
@@ -92,7 +197,7 @@ export async function fileToText(name: unknown, data: unknown): Promise<FileText
     if (ext === '.txt' || ext === '.csv') {
       text = decodeText(buf);
     } else if (ext === '.docx') {
-      text = (await mammoth.extractRawText({ buffer: buf })).value;
+      text = await docxText(buf);
     } else if (ext === '.doc') {
       text = (await new WordExtractor().extract(buf)).getBody();
     } else if (ext === '.pdf') {
