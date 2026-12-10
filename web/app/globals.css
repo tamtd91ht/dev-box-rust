@@ -13107,7 +13107,10 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .tvb-src { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tvb-q { grid-column: 2 / 4; font-family: var(--mono); font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tvb-pick { display: flex; align-items: center; gap: 6px; padding: 0 8px 8px 36px; flex-wrap: wrap; }
-.tvb-field { position: relative; flex: 1 1 160px; min-width: 0; display: flex; }
+/* Ô nhập tên field có bảng gợi ý (components/FieldPickInput) */
+.field-pick { position: relative; display: flex; min-width: 0; }
+.field-pick > input { flex: 1 1 auto; min-width: 0; }
+.tvb-pick .field-pick { flex: 1 1 160px; }
 .tvb-pick input { flex: 1 1 160px; min-width: 0; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--glass-brd); background: var(--glass); color: var(--text); font-family: var(--mono); font-size: 12px; }
 .tvb-preview { flex-basis: 100%; color: var(--muted); }
 

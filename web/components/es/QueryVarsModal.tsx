@@ -32,6 +32,7 @@ import { listPgDatabases, listPgTables, listPgColumns, type PgTableInfo, type Pg
 import { flattenEsMapping, type EsField } from '@/lib/esDsl';
 import QueryEditor from './QueryEditor';
 import QuerySuggest from '../mongo/QuerySuggest';
+import FieldPickInput from '../FieldPickInput';
 import SqlEditor from '../pg/SqlEditor';
 import type { JsonSuggestPick } from '../JsonSuggest';
 
@@ -329,11 +330,11 @@ function VarRow({ v, all, patch, onInsert, insertBlocked, insertInto }: {
   // ES: field của kết quả aggs (suy từ phần aggs của body) đứng TRƯỚC field của hit — body đã khai aggs thì
   // thường là để lấy giá trị từ đó.
   const aggOptions = useMemo(() => (v.kind === 'es' ? aggPathOptions(v.query) : []), [v.kind, v.query]);
-  const fieldOptions = useMemo<SuggestOption[]>(() => (isPg
-    ? pgCols.map((c) => ({ value: c.name, hint: c.dataType }))
+  const fieldOptions = useMemo<FieldInfo[]>(() => (isPg
+    ? pgCols.map((c) => ({ path: c.name, type: c.dataType, seen: 0 }))
     : [
-      ...aggOptions.map((a) => ({ value: a.path, hint: a.hint })),
-      ...(isMongo ? mongoFields : isEs ? esFields : []).map((f) => ({ value: f.path, hint: f.type })),
+      ...aggOptions.map((a) => ({ path: a.path, type: a.hint, seen: 0 })),
+      ...(isMongo ? mongoFields : isEs ? esFields : []).map((f) => ({ path: f.path, type: f.type, seen: 0 })),
     ]),
   [isPg, isMongo, isEs, pgCols, mongoFields, esFields, aggOptions]);
   const problem = queryVarProblem(v, all);
@@ -410,7 +411,7 @@ function VarRow({ v, all, patch, onInsert, insertBlocked, insertInto }: {
       <div className="xrow">
         <div className="mongo-field" style={{ flex: '1 1 200px' }}>
           <span>Field mặc định (dùng khi viết <code>{`{{${v.name}}}`}</code>)</span>
-          <SuggestInput className="input mono" value={v.field} options={fieldOptions} showWhenEmpty
+          <FieldPickInput className="input mono" value={v.field} fields={fieldOptions}
             placeholder={v.kind === 'pg' ? 'tên cột, vd. tenant_id' : v.kind === 'es' ? 'vd. tenantId · hoặc aggs.ten_agg.key' : 'vd. tenantId'}
             onChange={(x) => patch({ field: x })} />
         </div>

@@ -3,12 +3,10 @@
 // Nút "@ Tab" trên thanh tab của MongoDB · PostgreSQL · Elasticsearch: danh sách các tab query đang mở (mọi kết nối,
 // mọi loại) dùng được làm biến — `{{@orders.customerId}}` (xem lib/tabVars). Chọn một tab → gõ field cần lấy
 // (có gợi ý theo collection / bảng / index của tab đó) → "⤵ Chèn" đưa placeholder vào ô query đang soạn.
-// Gợi ý field dùng bảng chọn chung JsonSuggest (như ô Filter Mongo): ↑↓ chọn · Tab/Enter chèn; chọn xong thì
-// bảng ẩn đi để Enter lần nữa là "⤵ Chèn".
+// Ô "Lấy field" là FieldPickInput (bảng gợi ý như ô Filter Mongo); chọn xong bảng ẩn để Enter lần nữa là "⤵ Chèn".
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import JsonSuggest from './JsonSuggest';
-import { buildKeyMatches, tokenAt, type Token } from '@/lib/mongoSuggest';
+import { useEffect, useMemo, useState } from 'react';
+import FieldPickInput from './FieldPickInput';
 import type { FieldInfo } from '@/lib/mongo';
 import { AnchoredPop } from './HelpTip';
 import HelpTip from './HelpTip';
@@ -43,48 +41,6 @@ function useSourceFields(ref: TabRef | null): FieldInfo[] {
     return () => { alive = false; };
   }, [ref]);
   return fields;
-}
-
-/**
- * Ô "Lấy field": gõ là lọc field của tab nguồn, ô trống thì hiện cả danh sách. Chọn gợi ý chỉ điền TÊN field
- * (buildKeyMatches ở chế độ tên trần). Enter khi bảng đang ẩn (vừa chọn xong / không khớp gì) = "⤵ Chèn".
- */
-function FieldPickInput({ value, onChange, fields, onEnter }: {
-  value: string;
-  onChange: (v: string) => void;
-  fields: FieldInfo[];
-  onEnter: () => void;
-}) {
-  const ref = useRef<HTMLInputElement>(null);
-  const [caret, setCaret] = useState(0);
-  const [focused, setFocused] = useState(false);
-  // Vừa chọn gợi ý → ẩn bảng tới khi gõ tiếp, để Enter kế tiếp là Chèn chứ không chọn lại đúng mục đó.
-  const [justPicked, setJustPicked] = useState(false);
-  const token: Token | null = !focused || justPicked ? null
-    : tokenAt(value, caret) ?? (value.trim() === '' ? { word: '', from: 0, to: value.length, quoted: false } : null);
-  const matches = buildKeyMatches(fields, value, token, '');
-  const track = (e: React.SyntheticEvent<HTMLInputElement>) => setCaret(e.currentTarget.selectionStart ?? 0);
-  return (
-    <span className="tvb-field">
-      <input ref={ref} autoFocus value={value} placeholder="vd. customerId" spellCheck={false}
-        onChange={(e) => { onChange(e.target.value); track(e); setJustPicked(false); }}
-        onSelect={track} onClick={track}
-        onFocus={(e) => { setFocused(true); track(e); }}
-        onBlur={() => setFocused(false)}
-        onKeyDown={(e) => {
-          // Bảng gợi ý đang mở thì nó bắt Enter / Tab ở capture phase (preventDefault) — đừng Chèn chồng lên.
-          if (e.key === 'Enter' && !e.defaultPrevented) { e.preventDefault(); onEnter(); }
-        }} />
-      <JsonSuggest matches={matches} token={token} onPick={(r) => {
-        const next = value.slice(0, r.from) + r.text + value.slice(r.to);
-        const at = r.from + r.text.length;
-        onChange(next);
-        setJustPicked(true);
-        setCaret(at);
-        requestAnimationFrame(() => { ref.current?.focus(); ref.current?.setSelectionRange(at, at); });
-      }} />
-    </span>
-  );
 }
 
 export default function TabVarsButton({ refs, self, insertBlocked, onInsert, hostLabel }: {
@@ -170,7 +126,7 @@ export default function TabVarsButton({ refs, self, insertBlocked, onInsert, hos
                   {on && (
                     <div className="tvb-pick">
                       <span className="xhint">Lấy field</span>
-                      <FieldPickInput value={field} onChange={setField} fields={fields} onEnter={insert} />
+                      <FieldPickInput autoFocus value={field} onChange={setField} fields={fields} onEnter={insert} placeholder="vd. customerId" />
                       <button className="primary sm" disabled={!field.trim() || !!insertBlocked} onClick={insert}
                         title={insertBlocked ?? `Chèn {{${r.name}.${field || 'field'}}} vào ${hostLabel}`}>⤵ Chèn</button>
                       <code className="tvb-preview">{`{{${r.name}.${field.trim() || 'field'}}}`}</code>

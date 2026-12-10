@@ -26,11 +26,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Ô "Lấy field" trong khung @ Tab dùng bảng gợi ý như ô Filter** thay cho `datalist` của trình duyệt: ô trống
   là thấy cả danh sách field của tab nguồn (kèm kiểu: Mongo / ES / PG), gõ để lọc, ↑↓ chọn · Tab/Enter điền tên
-  field; chọn xong bảng ẩn đi để Enter lần nữa là "⤵ Chèn".
+  field; chọn xong bảng ẩn đi để Enter lần nữa là "⤵ Chèn". Ô **"Field mặc định"** của hộp "𝑥 Biến" dùng
+  chung bảng gợi ý này (`components/FieldPickInput`): field của collection / index / cột PG, cùng các đường dẫn
+  `aggs.…` suy từ body ES.
 
 _Đã kiểm:_ `check:json-edit` (thêm ca `{{` / `typeKey` / `typeKeyInline`), `check-mongo-query` (thêm ca
 Projection / Sort), `tsc`, `next build`. _Chưa kiểm:_ bấm thử trong app
-desktop (chuyển menu khi hộp đang mở, gõ trong ô Filter / Pipeline / Projection / Sort / filter biến Mongo, ô "Lấy field" của @ Tab).
+desktop (chuyển menu khi hộp đang mở, gõ trong ô Filter / Pipeline / Projection / Sort / filter biến Mongo, ô "Lấy field" của @ Tab, ô "Field mặc định" của biến).
 
 - **Hộp xuất Excel mất nút Xuất khi có nối bảng / tab.** Lớp phủ bám nhầm vào khung con của màn (vd. bảng dữ liệu
   Mongo) nên đáy hộp bị cắt; giờ lớp phủ đặt thẳng vào vùng của màn, và hàng Huỷ / Xuất .xlsx ghim ở đáy hộp — cột
