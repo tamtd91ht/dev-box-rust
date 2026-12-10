@@ -8,6 +8,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Xuất Excel: cột "Σ Thống kê từ nguồn khác" (đếm / tổng / trung bình / nhỏ nhất / lớn nhất / đếm giá trị khác
+  nhau).** Mỗi dòng của file nhận một CON SỐ tính trên nguồn khác: đang xuất danh sách tenant (Mongo) thì thêm được cột
+  "Số cuộc gọi tháng này", "Cuộc gọi lỗi", "Tổng phút gọi", "Lần gọi gần nhất" (ES `calls`), "Số agent đang hoạt
+  động" (Mongo `users`)… Database tự đếm / cộng theo từng khoá, không kéo dòng về: ES `size: 0` + aggs `terms` theo
+  khoá, Mongo `aggregate` `$group`, PG `COUNT(*) FILTER (WHERE …) … GROUP BY` — 200 khoá một lần hỏi, mọi chỉ số của
+  một nguồn tính chung một lần (`lib/exportStats.ts`, thiết kế ở `docs/EXPORT-STATS-HANDOFF.md`).
+  - Nút **"Σ Thống kê từ nguồn khác"** ở cả hàng nút dưới bảng cột và khung "Lấy thêm cột từ nơi khác". Thẻ cấu hình:
+    chọn nguồn (bảng / index / collection bất kỳ, biến đã khai, hoặc tab query đang mở — đếm trên đúng tập tab đó lọc),
+    cặp khoá, điều kiện chung, rồi các chỉ số. Mỗi chỉ số đọc như một câu: phép tính · field · "chỉ tính khi…" (điều
+    kiện riêng) → cột `~alias.$tên`. **"＋ Thêm chỉ số cùng nguồn"** không phải khai lại kết nối / bảng / khoá.
+  - Chỉ số **là cột bình thường** trong bảng cột (đổi tên, kéo thứ tự, định dạng) có huy hiệu **Σ** bấm để mở lại thẻ.
+    Thêm chỉ số là có cột ngay; đổi phép tính / field / điều kiện / thời gian thì tên + tiêu đề cột tự theo (trừ tiêu đề
+    đã sửa tay); bỏ chỉ số / bỏ nguồn thì bỏ cột của nó. Hàm của cột dùng `~alias.$count`.
+  - **Khoảng thời gian bấm nhanh**: Tất cả · Hôm nay · 7 ngày · 30 ngày · Tháng này · Tháng trước · Tuỳ chọn — tính ra
+    ngày cụ thể LÚC XUẤT theo giờ máy (cấu hình đã lưu dùng lại tháng sau vẫn đúng "Tháng này"); field thời gian lưu
+    dạng ngày / epoch ms / epoch s.
+  - **Xem trước giá trị thật** của 5 dòng đầu ngay trong thẻ ("VIHAT → 1,250"), kèm dòng thử khớp: không dòng nào có
+    dữ liệu thì nhắc kiểm kiểu khoá (ObjectId ↔ chuỗi).
+  - **Tách theo giá trị**: "Số cuộc gọi theo trạng thái" → bấm "Tạo cột theo giá trị" để app hỏi nguồn các giá trị
+    đang có (tối đa 50, nhiều dòng nhất trước) và tạo mỗi giá trị một cột (`~alias.$tên.failed`).
+  - Không có dòng khớp: đếm ra **0**, chỉ số khác để trống. Dòng có nhiều khoá (field list): đếm / tổng cộng dồn,
+    nhỏ / lớn nhất lấy nhỏ / lớn nhất, trung bình tính lại = tổng ÷ số giá trị; đếm giá trị khác nhau cộng dồn theo khoá
+    (≈). ES "đếm giá trị khác nhau" là gần đúng (`cardinality`). Biến Mongo dạng pipeline chỉ tính trên ≤ 500 dòng
+    pipeline trả về (tính phía máy) — UI ghi rõ tại chỗ. ES: field khoá kiểu text tự thử lại với `.keyword`.
+  - Định dạng cột mới **"Số nguyên (1,234)"** và **"Số 2 chữ số lẻ (1,234.56)"** (đếm / trung bình mặc định dùng hai
+    định dạng này; ô vẫn là số thật, cộng / lọc được trong Excel).
+  - Cấu hình cũ (đã lưu theo tên + bản nhớ theo tab) không có `mode` → chạy y như phép nối thường.
+  _Đã kiểm:_ `npm run check:export-stats` (15 ca, giả lập backend: truy vấn gửi đi của ES / Mongo / PG, biến ES / PG /
+  pipeline Mongo, tách giá trị, khoá list, thời gian, thử lại `.keyword`), các script xuất cũ (`check:es-vars`,
+  `check:export-drafts`, `check:export-map`, `check:es-export`), `tsc`, `next build`. _Chưa kiểm:_ bấm thử trong app và
+  chạy trên database thật (cú pháp `$cond` / `$regexMatch` của Mongo cần ≥ 4.2; `COUNT … FILTER` của PG cần ≥ 9.4).
+  Field thời gian Mongo lưu dạng CHUỖI ISO thì chọn "Ngày" sẽ không khớp (so với kiểu Date) — chưa hỗ trợ.
+
 - **Xuất Excel: thu gọn / mở rộng từng phép nối bảng.** Mỗi phép nối có thanh tiêu đề `▾ ~alias` — bấm để thu gọn
   thành một dòng tóm tắt (nguồn · `khoá = khoá` · số điều kiện lọc · số cột đã đưa vào file, kèm trạng thái: ⚠ lỗi cấu
   hình hoặc "18/20 dòng mẫu khớp"), bấm lần nữa để mở ra sửa. Có từ 2 phép nối thì thêm nút "Thu gọn tất cả" / "Mở

@@ -13208,6 +13208,19 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .export-lookup-modes label.on { border-color: rgba(56, 189, 248, .8); background: rgba(56, 189, 248, .1); }
 .export-lookup-modes small { grid-column: 2; opacity: .7; font-size: 11px; }
 .export-jcheck { font-size: 12px; opacity: .9; }
+/* Σ Thống kê từ nguồn khác (components/export/StatsEditor) */
+.export-join.stats { border-color: rgba(167, 139, 250, .55); box-shadow: 0 0 0 1px rgba(167, 139, 250, .22) inset; }
+.export-stats { display: flex; flex-direction: column; gap: 8px; }
+.export-metric { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 8px; background: rgba(167, 139, 250, .07); border: 1px solid rgba(167, 139, 250, .2); }
+.export-metric-n { flex: 0 0 auto; font-size: 12px; color: #a78bfa; }
+.export-metric-name { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; font-size: 12px; }
+.export-metric-name .input { height: 28px; padding: 2px 6px; }
+.export-metric-more { gap: 6px; align-items: center; }
+.export-metric-more .ghost.sm { padding: 2px 8px; font-size: 12px; }
+.export-metric-cond { display: flex; flex-direction: column; gap: 6px; padding-left: 26px; }
+.export-metric-cond.xrow { flex-direction: row; flex-wrap: wrap; }
+.export-stats-preview { display: flex; flex-direction: column; gap: 4px; overflow-x: auto; }
+.export-statbtn { flex: 0 0 auto; color: #a78bfa; font-weight: 700; }
 .export-jcheck.ok { color: #34d399; }
 .export-jcheck.warn { color: #fbbf24; }
 .export-jcheck.bad { color: #f87171; }

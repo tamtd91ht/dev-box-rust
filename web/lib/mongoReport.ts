@@ -8,12 +8,14 @@
 // everything else is text. A column's `format: 'auto'` applies the detection
 // per value; explicit formats force the interpretation.
 
-export type ColumnFormat = 'auto' | 'text' | 'number' | 'date' | 'datetime' | 'custom';
+export type ColumnFormat = 'auto' | 'text' | 'number' | 'int' | 'dec2' | 'date' | 'datetime' | 'custom';
 
 export const COLUMN_FORMATS: { value: ColumnFormat; label: string }[] = [
   { value: 'auto', label: 'Auto' },
   { value: 'text', label: 'Text' },
   { value: 'number', label: 'Số' },
+  { value: 'int', label: 'Số nguyên (1,234)' },
+  { value: 'dec2', label: 'Số 2 chữ số lẻ (1,234.56)' },
   { value: 'date', label: 'Ngày (dd/MM/yyyy)' },
   { value: 'datetime', label: 'Ngày giờ (HH:mm:ss dd/MM/yyyy)' },
   { value: 'custom', label: 'Thời gian theo pattern…' },
@@ -470,6 +472,14 @@ export function typeCell(raw: unknown, format: ColumnFormat, sep?: string, time?
       const n = typeof raw === 'number' ? raw : Number(raw);
       return Number.isFinite(n)
         ? { value: n, align: 'right' }
+        : { value: asText(raw), align: 'left' };
+    }
+    // Có phân cách nghìn (định dạng của Excel — giá trị trong ô vẫn là số, cộng / lọc được).
+    case 'int':
+    case 'dec2': {
+      const n = typeof raw === 'number' ? raw : Number(raw);
+      return Number.isFinite(n)
+        ? { value: eff === 'int' ? Math.round(n) : n, numFmt: eff === 'int' ? '#,##0' : '#,##0.00', align: 'right' }
         : { value: asText(raw), align: 'left' };
     }
     case 'custom': {

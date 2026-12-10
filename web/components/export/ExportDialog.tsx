@@ -23,7 +23,10 @@ import ColumnMapper, { FnOverlayContext, effectivePath, normalizeColumns, fieldE
 import ConfirmExportModal from './ConfirmExportModal';
 import SuggestInput, { type SuggestOption } from '../SuggestInput';
 import JoinEditor from './JoinEditor';
-import { enrichRows, isJoinPath, joinProblem, lookupAlias, newJoin, splitJoinPath, type JoinCheck, type JoinDraft, type JoinKind } from '@/lib/exportJoin';
+import { enrichRows, isJoinPath, isStatsJoin, joinProblem, lookupAlias, newJoin, splitJoinPath, type JoinCheck, type JoinDraft, type JoinKind } from '@/lib/exportJoin';
+import { autoMetricHeader, metricFormat, metricPath, newMetric } from '@/lib/exportStats';
+import type { StatColumnOps } from './StatsEditor';
+import type { ColumnFormat } from '@/lib/mongoReport';
 import { collectByPath } from '@/lib/mongoReport';
 import { fnAliases } from '@/lib/cellFnCore';
 import type { JoinRefInfo } from '@/lib/exportRefs';
@@ -94,6 +97,8 @@ export default function ExportDialog(props: ExportDialogProps) {
 
   // Nối cột: các phép nối + field của bên nối (để gợi ý "~alias.field" ở bảng cột).
   const [joins, setJoins] = useState<JoinDraft[]>(() => draft?.joins ?? []);
+  /** Phép nối vừa mở từ nút 🔗 / huy hiệu Σ — khung nối cuộn tới và mở sẵn. */
+  const [focusJoin, setFocusJoin] = useState<string | null>(null);
 
   // Ghi bản nháp (trễ 400ms) mỗi khi đổi tiêu đề / cột / tách dòng / phép nối; đóng hộp giữa chừng thì ghi nốt.
   const draftRef = useRef<Parameters<typeof saveExportDraft>[2] | null>(null);
@@ -132,6 +137,50 @@ export default function ExportDialog(props: ExportDialogProps) {
       return [...cs, { key: Math.max(0, ...cs.map((c) => c.key)) + 1, header, path, format: 'auto' }];
     });
   }, []);
+
+  // ── Σ Thống kê từ nguồn khác: mỗi chỉ số là một cột `~alias.$tên` ─────────
+  const statOps = useMemo<StatColumnOps>(() => ({
+    add: (path: string, header: string, format: ColumnFormat) => setColumns((cs) => {
+      if (cs.some((c) => c.path.trim() === path)) return cs;
+      const blank = cs.findIndex((c) => !effectivePath(c));
+      if (blank >= 0) return cs.map((c, i) => (i === blank ? { ...c, path, header: c.header || header, format } : c));
+      return [...cs, { key: Math.max(0, ...cs.map((c) => c.key)) + 1, header, path, format }];
+    }),
+    remove: (pred: (path: string) => boolean) => setColumns((cs) => {
+      const left = cs.filter((c) => !pred(c.path.trim()));
+      return left.length ? left : initialColumns();
+    }),
+    rename: (oldPath: string, newPath: string, oldHeader: string, newHeader: string) => setColumns((cs) => cs.map((c) => {
+      const p = c.path.trim();
+      if (p === oldPath) return { ...c, path: newPath, header: !c.header || c.header === oldHeader ? newHeader : c.header };
+      if (p.startsWith(`${oldPath}.`)) {
+        const suf = p.slice(oldPath.length + 1);
+        return { ...c, path: `${newPath}.${suf}`, header: c.header === `${oldHeader} – ${suf}` ? `${newHeader} – ${suf}` : c.header };
+      }
+      return c;
+    })),
+    renamePrefix: (oldPrefix: string, newPrefix: string) => setColumns((cs) => cs.map((c) => (c.path.trim().startsWith(oldPrefix) ? { ...c, path: newPrefix + c.path.trim().slice(oldPrefix.length) } : c))),
+  }), []);
+  /** Thêm cột thống kê: một phép nối `stats` mới (kết nối mặc định = kết nối đang xuất) + chỉ số "đếm" + cột của nó. */
+  const addStats = useCallback(() => {
+    const kind = joinDefaults?.kind ?? 'mongo';
+    let alias = 'stats';
+    for (let n = 2; joins.some((x) => x.alias === alias); n++) alias = `stats${n}`;
+    const m = newMetric([], 'count');
+    const j: JoinDraft = {
+      ...newJoin(joins), alias, mode: 'stats',
+      connectionId: joinDefaults?.connectionId ?? '', kind, db: kind === 'es' ? '' : joinDefaults?.db ?? '',
+      object: '', sourceField: '', targetField: '', metrics: [m], timePreset: 'all', timeKind: 'date',
+    };
+    setJoins((js) => [...js, j]);
+    setFocusJoin(j.id);
+    statOps.add(metricPath(alias, m), autoMetricHeader(m, j), metricFormat(m.op));
+  }, [joins, joinDefaults, statOps]);
+  const statAliases = useMemo(() => joins.filter(isStatsJoin).map((j) => j.alias), [joins]);
+  const openStats = useCallback((alias: string) => {
+    const j = joins.find((x) => x.alias === alias);
+    if (j) setFocusJoin(j.id);
+  }, [joins]);
 
   // Field / phép nối mà HÀM của các cột nhắc tới (`row.fileName`, `q1.callId`) — phải tải về dù không cột nào khai.
   const aliases = useMemo(() => joins.map((j) => j.alias), [joins]);
@@ -205,7 +254,9 @@ export default function ExportDialog(props: ExportDialogProps) {
   // Gợi ý field code: field của dữ liệu đang xuất + "~alias.field" của từng phép nối đã chọn bảng.
   const allSuggestions = useMemo<Array<string | SuggestOption>>(() => [
     ...fieldSuggestions,
-    ...(allowJoin ? joins.flatMap((j) => (joinFields[j.id] ?? []).map((f) => ({ value: `~${j.alias}.${f.value}`, hint: f.hint ? `${j.alias} · ${f.hint}` : j.alias }))) : []),
+    ...(allowJoin ? joins.flatMap((j) => (isStatsJoin(j)
+      ? (j.metrics ?? []).map((m) => ({ value: metricPath(j.alias, m), hint: `Σ ${autoMetricHeader(m, j)}` }))
+      : (joinFields[j.id] ?? []).map((f) => ({ value: `~${j.alias}.${f.value}`, hint: f.hint ? `${j.alias} · ${f.hint}` : j.alias })))) : []),
   ], [fieldSuggestions, allowJoin, joins, joinFields]);
 
   // Phép nối nhìn từ phía người viết field code / hàm — để gợi ý cách viết đúng (lib/exportRefs).
@@ -219,8 +270,6 @@ export default function ExportDialog(props: ExportDialogProps) {
   const varNames = useMemo(() => vars.map((v) => v.name), [vars]);
 
   // ── 🔗 Tra sang bảng khác ─────────────────────────────────────────────────
-  /** Phép nối vừa mở từ nút 🔗 — khung nối cuộn tới và mở sẵn. */
-  const [focusJoin, setFocusJoin] = useState<string | null>(null);
   const startLookup = useCallback((key: number) => {
     const c = columns.find((x) => x.key === key);
     if (!c || !c.path.trim()) return;
@@ -281,7 +330,12 @@ export default function ExportDialog(props: ExportDialogProps) {
   // không phải đợi xuất xong mới thấy cột trống.
   const [joinChecks, setJoinChecks] = useState<Record<string, JoinCheck>>({});
   const checkable = useMemo(() => joins.filter((j) => !joinProblem(j, joins)), [joins]);
-  const checkKey = useMemo(() => JSON.stringify(checkable.map(({ lookupFor: _l, ...j }) => j)), [checkable]);
+  // Cột đầu có dữ liệu của file — làm nhãn dòng trong bảng xem trước của chỉ số thống kê ("VIHAT → 1.250").
+  const labelPath = useMemo(
+    () => validColumns.map((c) => c.path.trim()).find((p) => p !== NO_COLUMN_PATH && p !== COMPUTED_PATH && !isJoinPath(p)) ?? '',
+    [validColumns],
+  );
+  const checkKey = useMemo(() => JSON.stringify({ j: checkable.map(({ lookupFor: _l, ...j }) => j), l: checkable.some(isStatsJoin) ? labelPath : '' }), [checkable, labelPath]);
   useEffect(() => {
     if (!allowJoin || !checkable.length) { setJoinChecks({}); return; }
     let alive = true;
@@ -289,7 +343,7 @@ export default function ExportDialog(props: ExportDialogProps) {
     const t = setTimeout(async () => {
       let base: Record<string, unknown>[] = [];
       try {
-        const tops = [...new Set(checkable.map((j) => j.sourceField.trim().split('.')[0]))];
+        const tops = [...new Set([...checkable.map((j) => j.sourceField.trim().split('.')[0]), ...(labelPath ? [labelPath.split('.')[0]] : [])])];
         base = (await fetchRowsRef.current({ paths: tops, max: 20, onProgress: () => {} })).rows.slice(0, 20);
       } catch (e) {
         if (alive) setJoinChecks(Object.fromEntries(checkable.map((j) => [j.id, { loading: false, total: 0, matched: 0, noKey: 0, unmatched: [], error: (e as Error).message }])));
@@ -299,6 +353,30 @@ export default function ExportDialog(props: ExportDialogProps) {
         const rows = base.map((r) => ({ ...r }));
         let res: JoinCheck;
         try {
+          if (isStatsJoin(j)) {
+            const st = (await enrichRows(rows, [j], {}, { vars }))[0];
+            const isBlank = (x: unknown) => x === null || x === undefined || x === '' || (Array.isArray(x) && x.length === 0);
+            const show = (x: unknown) => { const s = x === undefined || x === null ? '' : typeof x === 'string' ? x : JSON.stringify(x); return s.length > 40 ? `${s.slice(0, 40)}…` : s; };
+            const keyOf = (r: Record<string, unknown>) => collectByPath(r, j.sourceField.trim());
+            const hits = st?.hits ?? [];
+            res = {
+              loading: false,
+              total: rows.length,
+              matched: hits.filter(Boolean).length,
+              noKey: rows.filter((r) => isBlank(keyOf(r))).length,
+              unmatched: [...new Set(rows.filter((r, i) => !hits[i] && !isBlank(keyOf(r))).map((r) => show(keyOf(r))))].slice(0, 3),
+              stats: rows.slice(0, 5).map((r) => {
+                const o = (r[`~${j.alias}`] ?? {}) as Record<string, unknown>;
+                return {
+                  label: show(collectByPath(r, labelPath || j.sourceField.trim())),
+                  values: Object.fromEntries(Object.entries(o).map(([k, v]) => [k.replace(/^\$/, ''), v])),
+                };
+              }),
+            };
+            if (!alive) return;
+            setJoinChecks((m) => ({ ...m, [j.id]: res }));
+            continue;
+          }
           await enrichRows(rows, [j], { [j.alias]: null }, { vars });
           const key = `~${j.alias}`;
           const isBlank = (x: unknown) => x === null || x === undefined || x === '' || (Array.isArray(x) && x.length === 0);
@@ -368,7 +446,7 @@ export default function ExportDialog(props: ExportDialogProps) {
       let joinNote = '';
       if (usedJoins.length) {
         const stats = await enrichRows(fetched.rows, usedJoins, need, { onProgress: setProgress, vars });
-        joinNote = stats.map((s) => `nối ${s.alias}: ${s.matched.toLocaleString('en-US')}/${fetched.rows.length.toLocaleString('en-US')} dòng khớp${s.truncated ? ' (có khoá khớp quá nhiều, đã cắt)' : ''}`).join(' · ');
+        joinNote = stats.map((s) => `${s.hits ? 'thống kê' : 'nối'} ${s.alias}: ${s.matched.toLocaleString('en-US')}/${fetched.rows.length.toLocaleString('en-US')} dòng ${s.hits ? 'có dữ liệu' : 'khớp'}${s.truncated ? ' (có khoá khớp quá nhiều, đã cắt)' : ''}`).join(' · ');
       }
 
       // Tách dòng sau khi tải xong: trần MAX_EXPORT_ROWS áp cho số dòng RA (sau tách), không phải số bản ghi.
@@ -510,13 +588,17 @@ export default function ExportDialog(props: ExportDialogProps) {
               onLookup={allowJoin ? startLookup : undefined}
               joinInfo={joinInfo}
               varNames={varNames}
+              onAddStats={allowJoin ? addStats : undefined}
+              statAliases={statAliases}
+              onOpenStats={openStats}
             />
           </div>
 
           {allowJoin && (
             <JoinEditor joins={joins} setJoins={setJoins} srcSuggestions={fieldSuggestions} onTargetFields={onTargetFields} onAddColumn={addJoinColumn}
               columnPaths={validColumns.map((c) => c.path.trim())} disabled={busy} vars={vars} queryText={queryText}
-              checks={joinChecks} joinInfo={joinInfo} fnUsedAliases={Object.keys(fnUse.joins)} focusId={focusJoin} onFocused={() => setFocusJoin(null)} onApplyLookup={applyLookup} />
+              checks={joinChecks} joinInfo={joinInfo} fnUsedAliases={Object.keys(fnUse.joins)} focusId={focusJoin} onFocused={() => setFocusJoin(null)} onApplyLookup={applyLookup}
+              statOps={statOps} onAddStats={addStats} />
           )}
           {joinError && <span className="xerr">{joinError}</span>}
 

@@ -26,6 +26,7 @@ import { queryPg } from '@/lib/pg';
 import { parseRows } from '@/components/export/exportRun';
 import { collectByPath } from './mongoReport';
 import { fetchVarRows, loadQueryVars, type QueryVar } from './esQueryVars';
+import { enrichStats, statsProblem, type JoinMetric, type TimeKind, type TimePreset } from './exportStats';
 
 /** Trang tải mỗi lượt — Mongo find trần 200/lần (FIND_LIMIT_MAX), ES scroll và PG dùng cùng cỡ cho đơn giản. */
 const PAGE = 200;
@@ -129,7 +130,26 @@ export interface JoinDraft {
    * khung nối hiện bước "lấy field nào, thay / thêm / ghép". Áp dụng xong thì xoá, phép nối thành phép nối thường.
    */
   lookupFor?: string;
+  /**
+   * `rows` (mặc định — cấu hình cũ không có trường này): kéo các dòng khớp về, cột lấy field của chúng.
+   * `stats`: cột "Σ Thống kê từ nguồn khác" — database đếm / cộng / tìm min-max các dòng khớp, mỗi dòng của file
+   * nhận một con số (lib/exportStats). Cột đọc `~alias.$tên_chỉ_số`.
+   */
+  mode?: 'rows' | 'stats';
+  /** Các chỉ số tính trên cùng nguồn + khoá (chế độ `stats`). */
+  metrics?: JoinMetric[];
+  /** Field thời gian của nguồn để lọc theo khoảng (chế độ `stats`); trống = không lọc thời gian. */
+  timeField?: string;
+  /** Khoảng thời gian — tính ra ngày cụ thể LÚC XUẤT (lưu "Tháng này", không lưu ngày cố định). */
+  timePreset?: TimePreset;
+  /** Khoảng tuỳ chọn: ngày `yyyy-MM-dd` (giờ máy), cả hai đầu tính trọn ngày; trống một đầu = không chặn đầu đó. */
+  timeFrom?: string;
+  timeTo?: string;
+  /** Field thời gian lưu dạng gì: ngày (date / ISO) · epoch mili giây · epoch giây. */
+  timeKind?: TimeKind;
 }
+
+export const isStatsJoin = (j: Pick<JoinDraft, 'mode'>) => j.mode === 'stats';
 
 /** Kết quả thử một phép nối trên vài dòng đầu (hiện ngay trong khung nối). */
 export interface JoinCheck {
@@ -143,6 +163,8 @@ export interface JoinCheck {
   /** Một cặp khớp làm ví dụ: khoá → vài field của bản ghi tìm được. */
   example?: { key: string; doc: string };
   error?: string;
+  /** Chế độ `stats`: giá trị thật của các chỉ số trên vài dòng đầu — `label` là giá trị cột đầu của dòng, `values` theo tên chỉ số. */
+  stats?: { label: string; values: Record<string, unknown> }[];
 }
 
 export interface JoinSort {
@@ -178,7 +200,7 @@ function sortDocs(docs: Record<string, unknown>[], keys: JoinSort[]): Record<str
 /** Số khoá khác nhau gửi sang B mỗi lần. */
 export const BATCH_KEYS = 200;
 /** Số lô chạy song song. */
-const CONCURRENCY = 3;
+export const CONCURRENCY = 3;
 /** Trần số document B kéo về cho MỘT lô — chặn khoá quá "rộng" (một khoá khớp cả triệu dòng). */
 const MAX_DOCS_PER_BATCH = 20_000;
 
@@ -240,11 +262,18 @@ export function joinProblem(j: JoinDraft, all: JoinDraft[]): string | null {
   }
   if (!j.sourceField.trim()) return j.varName ? 'chưa chọn field của dữ liệu đang xuất để so với biến' : 'chưa khai field khoá ở bên xuất';
   if (!j.targetField.trim()) return j.varName ? 'chưa chọn field của biến để so' : 'chưa khai field khoá ở bên nối';
-  if ((j.sort ?? []).some((s) => !s.field.trim())) return 'sắp xếp: thiếu field';
-  for (const f of j.filters ?? []) {
-    if (!f.field.trim()) return 'điều kiện lọc: thiếu field';
-    if (filterNeedsValue(f.op) && !filterValue(f).trim()) return `điều kiện lọc "${f.field}": thiếu giá trị`;
-    try { filterValues(f); } catch (e) { return `điều kiện lọc "${f.field}": ${(e as Error).message}`; }
+  if (!isStatsJoin(j) && (j.sort ?? []).some((s) => !s.field.trim())) return 'sắp xếp: thiếu field';
+  const bad = filtersProblem(j.filters ?? [], 'điều kiện lọc');
+  if (bad) return bad;
+  return isStatsJoin(j) ? statsProblem(j) : null;
+}
+
+/** Lỗi của một danh sách điều kiện lọc (null = hợp lệ). `label` đứng đầu câu báo lỗi. */
+export function filtersProblem(filters: JoinFilter[], label: string): string | null {
+  for (const f of filters) {
+    if (!f.field.trim()) return `${label}: thiếu field`;
+    if (filterNeedsValue(f.op) && !filterValue(f).trim()) return `${label} "${f.field}": thiếu giá trị`;
+    try { filterValues(f); } catch (e) { return `${label} "${f.field}": ${(e as Error).message}`; }
   }
   return null;
 }
@@ -267,7 +296,7 @@ function convertVal(raw: string, type: JoinValType): string | number | boolean {
 }
 
 /** Giá trị đã đổi kiểu của điều kiện: danh sách cho in/nin, một giá trị cho các toán tử còn lại, [] khi không cần giá trị. */
-function filterValues(f: JoinFilter): (string | number | boolean)[] {
+export function filterValues(f: JoinFilter): (string | number | boolean)[] {
   if (!filterNeedsValue(f.op)) return [];
   if (f.op === 'in' || f.op === 'nin') {
     const list = f.value.split(',').map((s) => s.trim()).filter(Boolean).map((s) => convertVal(s, f.type));
@@ -281,7 +310,7 @@ function filterValues(f: JoinFilter): (string | number | boolean)[] {
  * Điều kiện lọc áp PHÍA CLIENT lên một dòng đã tải về (nối từ biến — không đẩy được xuống nguồn).
  * Cùng nghĩa với mongoCond / esCond / pgCond: field là list thì khớp khi CÓ phần tử thoả; phủ định giữ cả dòng thiếu field.
  */
-function matchFilter(doc: unknown, f: JoinFilter): boolean {
+export function matchFilter(doc: unknown, f: JoinFilter): boolean {
   const raw = collectByPath(doc, sourcePath(f.field));
   const list = (raw === undefined || raw === null ? [] : Array.isArray(raw) ? raw.flat(Infinity) : [raw]).filter((x) => x !== null && x !== undefined);
   const vals = filterValues(f);
@@ -306,11 +335,11 @@ function matchFilter(doc: unknown, f: JoinFilter): boolean {
   }
 }
 
-const escRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, (c) => `\\${c}`);
+export const escRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, (c) => `\\${c}`);
 const escWildcard = (s: string) => s.replace(/[\\*?]/g, (c) => `\\${c}`);
 
 /** Mongo: `{field: …}` cho một điều kiện. `$ne`/`$nin`/`null` khớp cả document thiếu field — đúng nghĩa phủ định. */
-function mongoCond(f: JoinFilter): Record<string, unknown> {
+export function mongoCond(f: JoinFilter): Record<string, unknown> {
   const k = f.field.trim();
   const v = filterValues(f);
   switch (f.op) {
@@ -329,7 +358,7 @@ function mongoCond(f: JoinFilter): Record<string, unknown> {
 }
 
 /** ES: điều kiện vào mảng `filter` hoặc `must_not` của bool. */
-function esCond(f: JoinFilter): { must: boolean; q: unknown } {
+export function esCond(f: JoinFilter): { must: boolean; q: unknown } {
   const k = f.field.trim();
   const v = filterValues(f);
   switch (f.op) {
@@ -349,17 +378,17 @@ function esCond(f: JoinFilter): { must: boolean; q: unknown } {
 
 // ── Khoá ───────────────────────────────────────────────────────────────────────
 
-const HEX24 = /^[0-9a-f]{24}$/i;
+export const HEX24 = /^[0-9a-f]{24}$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Dạng so khớp của một giá trị: chuỗi, bỏ khoảng trắng; ObjectId/UUID không phân biệt hoa thường. */
-function norm(v: unknown): string {
+export function norm(v: unknown): string {
   const s = (typeof v === 'string' ? v : String(v)).trim();
   return HEX24.test(s) || UUID.test(s) ? s.toLowerCase() : s;
 }
 
 /** Các khoá (đã chuẩn hoá) của một document theo `path`; list → nhiều khoá. */
-function keysOf(doc: unknown, path: string, out: Map<string, boolean>): string[] {
+export function keysOf(doc: unknown, path: string, out: Map<string, boolean>): string[] {
   const raw = collectByPath(doc, path);
   if (raw === undefined || raw === null) return [];
   const list = Array.isArray(raw) ? raw : [raw];
@@ -375,13 +404,14 @@ function keysOf(doc: unknown, path: string, out: Map<string, boolean>): string[]
 }
 
 /** `name.keyword` → `name`: so khớp phía client đọc _source, không có field con `.keyword`. */
-const sourcePath = (p: string) => p.trim().replace(/\.keyword$/i, '');
+export const sourcePath = (p: string) => p.trim().replace(/\.keyword$/i, '');
 
 // ── Truy vấn B theo lô ─────────────────────────────────────────────────────────
 
 interface BatchResult { docs: Record<string, unknown>[]; truncated: boolean }
 
-async function fetchMongo(j: JoinDraft, keys: string[], numeric: Set<string>, fields: string[] | null): Promise<BatchResult> {
+/** Các giá trị đưa vào `$in` cho một lô khoá — theo kiểu khoá (tự nhận = hỏi mọi dạng có thể). */
+export function mongoKeyValues(j: Pick<JoinDraft, 'keyType'>, keys: string[], numeric: Set<string>): unknown[] {
   const values: unknown[] = [];
   for (const k of keys) {
     if (j.keyType === 'number') { const n = Number(k); if (Number.isFinite(n)) values.push(n); }
@@ -394,6 +424,11 @@ async function fetchMongo(j: JoinDraft, keys: string[], numeric: Set<string>, fi
       if (numeric.has(k) || /^-?\d+(\.\d+)?$/.test(k)) { const n = Number(k); if (Number.isFinite(n)) values.push(n); }
     }
   }
+  return values;
+}
+
+async function fetchMongo(j: JoinDraft, keys: string[], numeric: Set<string>, fields: string[] | null): Promise<BatchResult> {
+  const values = mongoKeyValues(j, keys, numeric);
   const keyCond = { [sourcePath(j.targetField)]: { $in: values } };
   const extra = (j.filters ?? []).map(mongoCond);
   const filter = JSON.stringify(extra.length ? { $and: [keyCond, ...extra] } : keyCond);
@@ -432,12 +467,12 @@ async function fetchEs(j: JoinDraft, keys: string[], fields: string[] | null): P
   }
 }
 
-const pgIdent = (s: string) => `"${s.replace(/"/g, '""')}"`;
-const pgLit = (v: string | number | boolean) =>
+export const pgIdent = (s: string) => `"${s.replace(/"/g, '""')}"`;
+export const pgLit = (v: string | number | boolean) =>
   typeof v === 'number' ? String(v) : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : `'${v.replace(/'/g, "''")}'`;
 
 /** Một điều kiện lọc → mệnh đề SQL. ≠ / ∉ giữ cả dòng NULL (đúng nghĩa phủ định). So khớp bằng ::text cho cột khác kiểu text/number. */
-function pgCond(f: JoinFilter): string {
+export function pgCond(f: JoinFilter): string {
   const col = pgIdent(f.field.trim());
   const v = filterValues(f);
   switch (f.op) {
@@ -455,20 +490,29 @@ function pgCond(f: JoinFilter): string {
   }
 }
 
-async function fetchPg(j: JoinDraft, keys: string[], numeric: Set<string>): Promise<BatchResult> {
+/** "schema.table" → `"schema"."table"`; thiếu schema → public. */
+export function pgTable(object: string): string {
+  const dot = object.indexOf('.');
+  const schema = dot > 0 ? object.slice(0, dot) : 'public';
+  const table = dot > 0 ? object.slice(dot + 1) : object.trim();
+  return `${pgIdent(schema)}.${pgIdent(table)}`;
+}
+
+/** Danh sách khoá cho `IN (…)` của PG + có so như số hay không (khoá text so bằng `::text`). */
+export function pgKeyList(j: Pick<JoinDraft, 'keyType'>, keys: string[], numeric: Set<string>): { asNumber: boolean; list: string[] } {
   const asNumber = j.keyType === 'number' || (j.keyType === 'auto' && keys.every((k) => numeric.has(k)));
-  const keyList = asNumber ? keys.map(Number).filter(Number.isFinite).map(String) : keys.map((k) => pgLit(k));
+  return { asNumber, list: asNumber ? keys.map(Number).filter(Number.isFinite).map(String) : keys.map((k) => pgLit(k)) };
+}
+
+async function fetchPg(j: JoinDraft, keys: string[], numeric: Set<string>): Promise<BatchResult> {
+  const { asNumber, list: keyList } = pgKeyList(j, keys, numeric);
   if (!keyList.length) return { docs: [], truncated: false };
-  // object dạng "schema.table"; thiếu schema → public.
-  const dot = j.object.indexOf('.');
-  const schema = dot > 0 ? j.object.slice(0, dot) : 'public';
-  const table = dot > 0 ? j.object.slice(dot + 1) : j.object.trim();
   // ::text ở cột khoá khi khoá là text: cột uuid / varchar đều so khớp được bằng chuỗi.
   const keyCol = pgIdent(j.targetField.trim());
   const where = [`${asNumber ? keyCol : `${keyCol}::text`} IN (${keyList.join(', ')})`, ...(j.filters ?? []).map(pgCond)].join(' AND ');
   const docs: Record<string, unknown>[] = [];
   for (let offset = 0; ; offset += PAGE) {
-    const r = await queryPg(j.connectionId, j.db, `SELECT * FROM ${pgIdent(schema)}.${pgIdent(table)} WHERE ${where} ORDER BY 1 LIMIT ${PAGE} OFFSET ${offset}`);
+    const r = await queryPg(j.connectionId, j.db, `SELECT * FROM ${pgTable(j.object)} WHERE ${where} ORDER BY 1 LIMIT ${PAGE} OFFSET ${offset}`);
     docs.push(...parseRows(r.rows));
     if (r.rows.length < PAGE) return { docs, truncated: false };
     if (docs.length >= MAX_DOCS_PER_BATCH) return { docs, truncated: true };
@@ -476,7 +520,7 @@ async function fetchPg(j: JoinDraft, keys: string[], numeric: Set<string>): Prom
 }
 
 /** Chạy `tasks` với tối đa `n` việc cùng lúc, giữ thứ tự kết quả. */
-async function pool<T>(tasks: (() => Promise<T>)[], n: number, onDone: () => void, cancelled: () => boolean): Promise<T[]> {
+export async function pool<T>(tasks: (() => Promise<T>)[], n: number, onDone: () => void, cancelled: () => boolean): Promise<T[]> {
   const out: T[] = new Array(tasks.length);
   let next = 0;
   const worker = async () => {
@@ -498,6 +542,8 @@ export interface JoinStat {
   matched: number;
   /** Có lô bị cắt (một khoá khớp quá nhiều document). */
   truncated: boolean;
+  /** Chế độ `stats`: dòng thứ i có khoá nào tìm thấy dữ liệu không (dòng không khớp vẫn nhận 0 nên không nhìn ô mà biết được). */
+  hits?: boolean[];
 }
 
 /**
@@ -512,6 +558,7 @@ export async function enrichRows(
 ): Promise<JoinStat[]> {
   const stats: JoinStat[] = [];
   for (const j of joins) {
+    if (isStatsJoin(j)) { stats.push(await enrichStats(rows, j, opts)); continue; }
     const label = j.varName ? `Lấy cột từ biến ${j.varName}` : `Nối cột ${j.alias}`;
     // Khoá của từng dòng A + tập khoá khác nhau.
     const numeric = new Map<string, boolean>();

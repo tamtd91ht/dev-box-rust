@@ -45,6 +45,7 @@
     "check:es-export": "tsx scripts/check-es-export.ts",
     "check:query-tabs": "tsx scripts/check-query-tabs.ts",
     "check:export-drafts": "tsx scripts/check-export-drafts.ts",
+    "check:export-stats": "tsx scripts/check-export-stats.ts",
     "check:sheet-digest": "tsx scripts/check-sheet-digest.ts",
     "check:docx-text": "tsx scripts/check-docx-text.ts",
     "check:pdf-fallback": "tsx scripts/check-pdf-fallback.ts",

@@ -841,16 +841,14 @@ export async function resolveVars(
 // ── Dòng của biến (cho "lấy thêm cột từ biến" khi xuất Excel) ─────────────────
 
 /**
- * Chạy query nguồn của biến `name` và trả NGUYÊN các dòng (không chỉ giá trị một field) — để màn xuất Excel lấy thêm
- * cột từ đúng tập dữ liệu mà biến đã lọc. Biến dùng biến khác thì các biến đó được chạy và thay trước.
- * `fields` = field cấp 1 cần kéo về (null = lấy hết; biến PG / pipeline Mongo luôn về đủ cột của query).
+ * Biến `name` + query của nó ĐÃ THAY các biến nó dùng (body ES / filter hoặc pipeline Mongo / SQL) — chưa chạy.
+ * Cột "Σ Thống kê" dùng để ghép thêm điều kiện khoá rồi để database tự đếm, không kéo dòng về.
  */
-export async function fetchVarRows(
+export async function resolveVarQuery(
   name: string,
   vars: QueryVar[],
-  fields: string[] | null,
   opts: { onProgress?: (msg: string) => void } = {},
-): Promise<Record<string, unknown>[]> {
+): Promise<{ v: QueryVar; query: string }> {
   const v = vars.find((x) => x.name === name);
   if (!v) {
     throw new Error(isTabVarName(name)
@@ -861,6 +859,21 @@ export async function fetchVarRows(
   if (problem) throw new Error(`${varWho(name).toLowerCase()}: ${problem}`);
   const q = quoteOf(v.kind);
   const query = (await resolveVars(v.query, vars, { quote: q, target: v.kind, onProgress: opts.onProgress, self: v.name })).text;
+  return { v, query };
+}
+
+/**
+ * Chạy query nguồn của biến `name` và trả NGUYÊN các dòng (không chỉ giá trị một field) — để màn xuất Excel lấy thêm
+ * cột từ đúng tập dữ liệu mà biến đã lọc. Biến dùng biến khác thì các biến đó được chạy và thay trước.
+ * `fields` = field cấp 1 cần kéo về (null = lấy hết; biến PG / pipeline Mongo luôn về đủ cột của query).
+ */
+export async function fetchVarRows(
+  name: string,
+  vars: QueryVar[],
+  fields: string[] | null,
+  opts: { onProgress?: (msg: string) => void } = {},
+): Promise<Record<string, unknown>[]> {
+  const { v, query } = await resolveVarQuery(name, vars, opts);
   const rows: Record<string, unknown>[] = [];
   const sink: RowSink = {
     add: (doc) => {

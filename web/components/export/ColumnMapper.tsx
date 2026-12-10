@@ -156,12 +156,17 @@ export interface ColumnMapperProps {
   /** Phép nối đang khai + tên biến / tab đang có — để bắt cách viết tham chiếu sai và gợi ý cách đúng. */
   joinInfo?: JoinRefInfo[];
   varNames?: string[];
+  /** Nút "Σ Thống kê từ nguồn khác" (không truyền = không hiện). */
+  onAddStats?: () => void;
+  /** Tên ngắn của các phép nối thống kê — cột `~alias.$…` của chúng có huy hiệu Σ mở lại thẻ cấu hình. */
+  statAliases?: string[];
+  onOpenStats?: (alias: string) => void;
 }
 
 export interface SampleState { rows: Record<string, unknown>[] | null; loading: boolean; error: string | null }
 
 export default function ColumnMapper(props: ColumnMapperProps) {
-  const { columns, setColumns, fieldSuggestions, placeholder, disabled, aliases = [], sample, onWantSample, onLookup, joinInfo = [], varNames = [] } = props;
+  const { columns, setColumns, fieldSuggestions, placeholder, disabled, aliases = [], sample, onWantSample, onLookup, joinInfo = [], varNames = [], onAddStats, statAliases = [], onOpenStats } = props;
   /** Cột đang mở bảng đổi giá trị — mỗi lúc chỉ một, modal không đủ chỗ cho nhiều. */
   const [openMap, setOpenMap] = useState<number | null>(null);
   /** Cột đang mở khung "Bổ sung dữ liệu cho ô". */
@@ -189,6 +194,8 @@ export default function ColumnMapper(props: ColumnMapperProps) {
         {columns.map((c) => {
           const mapped = hasValueMap(c.map);
           const nRules = c.map?.rules.filter((r) => r.when.trim() !== '' || r.to !== '').length ?? 0;
+          const statAlias = /^~([A-Za-z0-9_]+)\.\$/.exec(c.path.trim())?.[1];
+          const isStat = !!statAlias && statAliases.includes(statAlias);
           return (
             <div key={c.key} className="export-col">
               <div className="xrow">
@@ -202,11 +209,18 @@ export default function ColumnMapper(props: ColumnMapperProps) {
                     <b>ƒ</b> {c.fill?.fn?.trim() ? <code>{c.fill.fn.trim().replace(/\s+/g, ' ').slice(0, 60)}</code> : <i>cột tính toán — bấm để viết hàm</i>}
                   </button>
                 ) : (
-                <div style={{ flex: "1.2 1 180px", minWidth: 0 }}>
+                <div style={{ flex: "1.2 1 180px", minWidth: 0, display: 'flex', gap: 4 }}>
+                  {isStat && (
+                    <button type="button" className="chip-btn export-statbtn" disabled={disabled}
+                      title={`Cột thống kê (Σ) từ phép nối ~${statAlias} — bấm để mở thẻ cấu hình (phép tính, điều kiện, thời gian)`}
+                      onClick={() => onOpenStats?.(statAlias!)}>Σ</button>
+                  )}
+                  <div style={{ flex: 1, minWidth: 0 }}>
                   <SuggestInput className="input mono" value={c.path} options={fieldSuggestions} placeholder={placeholder} disabled={disabled} showWhenEmpty
                     // Tên cột tự điền theo field; chỉ coi là "người dùng đã sửa tay" khi khác tên suy ra từ field hiện tại —
                     // nếu không, chữ đầu gõ dở ("c" → "C") sẽ khoá tên cột và chọn gợi ý xong không điền lại được.
                     onChange={(v) => patch(c.key, { path: v, header: !c.header || c.header === prettyHeader(c.path) ? prettyHeader(v) : c.header })} />
+                  </div>
                 </div>
                 )}
                 <select className="input" style={{ flex: '0 0 130px' }} value={c.format} disabled={disabled}
@@ -321,6 +335,12 @@ export default function ColumnMapper(props: ColumnMapperProps) {
           title={'Cột không gắn field: giá trị tính bằng hàm từ NHIỀU field của dòng / của biến đang nối.\nVd. first(row.recordingFileName, row.fileName && "https://cdn/rec/" + row.fileName)'}>
           ƒ Thêm cột tính toán
         </button>
+        {onAddStats && (
+          <button className="ghost sm" onClick={onAddStats} disabled={disabled}
+            title={'Cột là KẾT QUẢ ĐẾM / TỔNG HỢP trên nguồn khác cho từng dòng của file.\nVd. tenant này có bao nhiêu cuộc gọi tháng này, tổng phút gọi, lần gọi gần nhất.'}>
+            Σ Thống kê từ nguồn khác
+          </button>
+        )}
         <HelpTip title="Cột tính toán — cột = f(field A, field B…)" width={540}>
           <p>Dùng khi giá trị của cột phải <b>ghép / chọn từ nhiều field</b>. Vd. file ghi âm lúc nằm ở <code>recordingFileName</code>,
             lúc phải dựng từ <code>fileName</code>:</p>
@@ -590,7 +610,7 @@ function FillEditorBody({ value, column, allColumns, aliases, fieldSuggestions, 
       } else res = inputs.map((v) => ({ value: v }));
       const usedOf = (row: Record<string, unknown>, n: number) => usedRefs.map((p) => {
         if (p.startsWith('[')) { const x = colVals[p.slice(1, -1)]?.[n]; return fnErrorOf(x) !== null ? `⚠ ${fnErrorOf(x)}` : showValue(x === undefined ? null : x); }
-        const x = p.startsWith('~') ? (() => { const [a, ...f] = p.slice(1).split('.'); const rec = (row[`~${a}`] as unknown[] | undefined)?.[0]; return rec ? collectByPath(rec, f.join('.')) : null; })() : collectByPath(row, p);
+        const x = p.startsWith('~') ? (() => { const [a, ...f] = p.slice(1).split('.'); const jx = row[`~${a}`]; const rec = Array.isArray(jx) ? jx[0] : jx; return rec ? collectByPath(rec, f.join('.')) : null; })() : collectByPath(row, p);
         return showValue(x === undefined ? null : x);
       });
       if (!alive) return;

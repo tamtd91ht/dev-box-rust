@@ -10,9 +10,12 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  JOIN_KEY_TYPES, JOIN_OPS, JOIN_VAL_TYPES, filterNeedsValue, filterValue, isBoolSelect, joinProblem, newJoin, newVarJoin, valTypeOfField,
-  type JoinCheck, type JoinDraft, type JoinFilter, type JoinKeyType, type JoinSort, type JoinKind, type JoinOp, type JoinValType,
+  JOIN_KEY_TYPES, isStatsJoin, joinProblem, newJoin, newVarJoin,
+  type JoinCheck, type JoinDraft, type JoinKeyType, type JoinSort, type JoinKind,
 } from '@/lib/exportJoin';
+import { sourceShort, timeLabel } from '@/lib/exportStats';
+import FilterList, { emptyFilter } from './FilterList';
+import StatsEditor, { syncStatColumns, type StatColumnOps } from './StatsEditor';
 import SuggestInput, { type SuggestOption } from '../SuggestInput';
 import RefSyntaxHelp from './RefSyntaxHelp';
 import type { JoinRefInfo } from '@/lib/exportRefs';
@@ -64,7 +67,7 @@ function varSource(v: QueryVar): string {
 
 export type LookupMode = 'replace' | 'beside' | 'combine';
 
-function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetFields, onAddColumn, columnPaths, disabled, check, focus, onFocused, onApplyLookup, usedByFn }: {
+function JoinRow({ j: saved, all, vars, patch: rawPatch, remove, srcSuggestions, onTargetFields, onAddColumn, columnPaths, disabled, check, focus, onFocused, onApplyLookup, usedByFn, statOps }: {
   j: JoinDraft;
   all: JoinDraft[];
   vars: QueryVar[];
@@ -84,6 +87,8 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
   focus?: boolean;
   onFocused?: () => void;
   onApplyLookup?: (j: JoinDraft, field: string, mode: LookupMode, keepRaw: boolean) => void;
+  /** Thao tác lên bảng cột cho phép nối "Σ Thống kê" (mỗi chỉ số là một cột). */
+  statOps?: StatColumnOps;
 }) {
   const [pick, setPick] = useState('');
   const [lkField, setLkField] = useState('');
@@ -134,6 +139,25 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
 
   useEffect(() => { onTargetFields(j.id, targetFields); }, [j.id, targetFields, onTargetFields]);
 
+  const stats = isStatsJoin(saved);
+  /**
+   * Sửa phép nối. Phép nối thống kê: chọn nguồn lần đầu thì tên ngắn tự theo nguồn (`stats` → `calls`), và bảng cột
+   * đi theo mọi thay đổi (tên ngắn, tên / tiêu đề chỉ số) — xem syncStatColumns.
+   */
+  const patch = (p: Partial<JoinDraft>) => {
+    if (!stats || !statOps) { rawPatch(p); return; }
+    let next: JoinDraft = { ...j, ...p };
+    if (p.alias === undefined && /^stats\d*$/.test(saved.alias) && (next.varName || next.object.trim()) && (next.varName !== j.varName || next.object !== j.object)) {
+      const base = sourceShort(next).replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') || 'stats';
+      let alias = /^\d/.test(base) ? `s${base}` : base;
+      for (let n = 2; all.some((x) => x.id !== j.id && x.alias === alias); n++) alias = `${base}${n}`;
+      next = { ...next, alias };
+      p = { ...p, alias };
+    }
+    syncStatColumns(j, next, statOps, (f) => targetFields.find((t) => t.value === f.trim())?.hint);
+    rawPatch(p);
+  };
+
   const problem = isVar && !srcVar
     ? `biến "${saved.varName}" không còn trong danh sách biến — khai lại ở "𝑥 Biến" hoặc bỏ phép nối này`
     : joinProblem(j, all);
@@ -142,8 +166,6 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
   const filters = j.filters ?? [];
   const sorts = j.sort ?? [];
   const setSort = (i: number, p: Partial<JoinSort>) => patch({ sort: sorts.map((s, k) => (k === i ? { ...s, ...p } : s)) });
-  const setFilter = (i: number, p: Partial<JoinFilter>) => patch({ filters: filters.map((f, k) => (k === i ? { ...f, ...p } : f)) });
-  const hintOf = (field: string) => targetFields.find((t) => t.value === field)?.hint;
   const add = (field: string) => {
     const f = field.trim();
     if (!f) return;
@@ -155,18 +177,20 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
   const lookupReady = lookup && !problem && !!lkField.trim();
 
   return (
-    <div className={`export-join${lookup ? ' lookup' : ''}`} ref={boxRef}>
-      {lookup && (
-        <div className="export-lookup-head">
+    <div className={`export-join${lookup ? ' lookup' : ''}${stats ? ' stats' : ''}`} ref={boxRef}>
+      {(lookup || stats) && (
+        <div className={`export-lookup-head${stats ? ' stats' : ''}`}>
           <div className="xrow" style={{ alignItems: 'center' }}>
-            <b style={{ flex: 1 }}>🔗 Tra cột <code>{saved.lookupFor}</code> sang nơi khác</b>
-            <span>Tra trong</span>
+            {stats
+              ? <b style={{ flex: 1 }}>Σ Thống kê từ nguồn khác <span className="xhint">— mỗi dòng của file nhận một con số: đếm / tổng / trung bình / nhỏ nhất / lớn nhất</span></b>
+              : <b style={{ flex: 1 }}>🔗 Tra cột <code>{saved.lookupFor}</code> sang nơi khác</b>}
+            <span>{stats ? 'Tính trên' : 'Tra trong'}</span>
             <select className="input" style={{ flex: '0 1 340px' }} value={saved.varName ?? ''} disabled={disabled}
               title="Tab query đang mở / biến đã khai: dùng đúng các dòng query đó trả về. Hoặc chọn một bảng / collection bất kỳ."
               onChange={(e) => {
                 const v = vars.find((x) => x.name === e.target.value);
-                if (!v) { patch({ varName: undefined, targetField: j.kind === 'pg' ? 'id' : '_id' }); return; }
-                patch({ varName: v.name, connectionId: v.connectionId, kind: v.kind, db: v.db, object: v.object, targetField: '_id' });
+                if (!v) { patch({ varName: undefined, targetField: stats ? '' : j.kind === 'pg' ? 'id' : '_id' }); return; }
+                patch({ varName: v.name, connectionId: v.connectionId, kind: v.kind, db: v.db, object: v.object, targetField: stats ? '' : '_id' });
               }}>
               <option value="">Bảng / collection / index bất kỳ…</option>
               {vars.some((v) => v.name.startsWith('@')) && (
@@ -182,7 +206,9 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
             </select>
             <button className="chip-btn" title="Bỏ" disabled={disabled} onClick={remove}>✕</button>
           </div>
-          <span>{isVar
+          <span>{stats
+            ? <>① chọn nguồn (bảng / index / collection, biến hoặc tab đang mở) → ② cặp khoá: field của dòng trong file = field bên nguồn (vd. <code>_id</code> = <code>tenant_id</code>) → ③ chỉ số cần tính. Mỗi chỉ số là một cột trong bảng cột ở trên (huy hiệu <b>Σ</b>).</>
+            : isVar
             ? <>① khoá bên {saved.varName} so với <code>{saved.lookupFor}</code> (thường là <code>_id</code>; ObjectId ↔ chuỗi tự khớp) → ② chọn field muốn lấy và cách đưa vào file. Không cần viết hàm.</>
             : <>① chọn bảng / collection chứa thông tin → ② khoá bên đó (thường là <code>{j.kind === 'pg' ? 'id' : '_id'}</code>, ObjectId tự nhận) → ③ chọn field muốn lấy và cách đưa vào file. Không cần viết hàm.</>}</span>
         </div>
@@ -194,7 +220,7 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
             <b>𝑥 Lấy cột từ biến <code>{saved.varName}</code></b>
             {srcVar && <> — {varSource(srcVar)}. Dùng đúng các dòng mà query của biến trả về, không phải khai lại kết nối hay điều kiện.</>}
           </span>
-          {!lookup && <button className="chip-btn" title="Bỏ phép nối" disabled={disabled} onClick={remove} style={{ height: 32 }}>✕</button>}
+          {!lookup && !stats && <button className="chip-btn" title="Bỏ phép nối" disabled={disabled} onClick={remove} style={{ height: 32 }}>✕</button>}
         </div>
       )}
       {!isVar && <div className="xrow">
@@ -223,22 +249,22 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
             options={j.kind === 'es' ? esItems.map((i) => ({ value: i.name, hint: i.kind })) : j.kind === 'mongo' ? colls : pgTables}
             onChange={(v) => patch({ object: v })} />
         </div>
-        {!lookup && <button className="chip-btn" title="Bỏ phép nối" disabled={disabled} onClick={remove} style={{ alignSelf: 'flex-end', height: 32 }}>✕</button>}
+        {!lookup && !stats && <button className="chip-btn" title="Bỏ phép nối" disabled={disabled} onClick={remove} style={{ alignSelf: 'flex-end', height: 32 }}>✕</button>}
       </div>}
       <div className="xrow">
         <div className="mongo-field" style={{ flex: '1 1 200px' }}>
-          <span>{isVar ? 'Field của dữ liệu đang xuất' : 'Khoá ở dữ liệu đang xuất (X)'}</span>
+          <span>{stats ? 'Khoá ở dòng của file' : isVar ? 'Field của dữ liệu đang xuất' : 'Khoá ở dữ liệu đang xuất (X)'}</span>
           <SuggestInput className="input mono" value={j.sourceField} options={srcSuggestions} showWhenEmpty disabled={disabled}
             placeholder="vd. tenant_id" onChange={(v) => patch({ sourceField: v })} />
         </div>
         <span className="xhint" style={{ alignSelf: 'flex-end', paddingBottom: 8 }}>=</span>
         <div className="mongo-field" style={{ flex: '1 1 200px' }}>
-          <span>{isVar ? `Field của biến ${saved.varName}` : 'Khoá ở bên nối (Y)'}</span>
+          <span>{stats ? `Khoá ở ${isVar ? `biến ${saved.varName}` : 'nguồn thống kê'} (vd. tenant_id)` : isVar ? `Field của biến ${saved.varName}` : 'Khoá ở bên nối (Y)'}</span>
           <SuggestInput className="input mono" value={j.targetField} options={targetFields} showWhenEmpty disabled={disabled || !id}
             placeholder={j.kind === 'es' ? 'vd. tenant_id (keyword)' : 'vd. _id'} onChange={(v) => patch({ targetField: v })} />
         </div>
         {/* Nối từ biến so khoá dạng chuỗi phía client (ObjectId ↔ chuỗi hex tự khớp) — không có gì để chọn. */}
-        {!isVar && <div className="mongo-field" style={{ flex: '0 0 150px' }}>
+        {(!isVar || stats) && <div className="mongo-field" style={{ flex: '0 0 150px' }}>
           <span>Kiểu khoá</span>
           <select className="input" value={j.keyType} disabled={disabled}
             title={'Tự nhận: Mongo hỏi cả dạng text, ObjectId và số; ES gửi dạng text; PG chọn số/UUID/text theo giá trị.\nChọn tay khi dữ liệu hai bên lệch kiểu.'}
@@ -249,55 +275,16 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
       </div>
       {/* Lọc bớt dữ liệu bên nối (AND giữa các điều kiện) + giới hạn số dòng nối cho mỗi dòng của file. */}
       <div className="mongo-field">
-        <span>{isVar ? 'Điều kiện thêm trên dữ liệu của biến' : 'Lọc bớt dữ liệu bên nối'} (tuỳ chọn, các điều kiện gộp bằng AND — vd. <code>is_deleted</code> ≠ <code>true</code>)</span>
-        {filters.map((f, i) => (
-          <div className="xrow" key={i}>
-            <div style={{ flex: '1 1 160px', minWidth: 0 }}>
-              <SuggestInput className="input mono" value={f.field} options={targetFields} showWhenEmpty disabled={disabled || !id}
-                placeholder="field (vd. is_deleted)" onChange={(v) => setFilter(i, { field: v })}
-                onPick={(v) => {
-                  // Field kiểu true/false: đặt luôn giá trị 'true' (đúng như ô chọn sẽ hiện) thay vì để trống.
-                  const type = valTypeOfField(hintOf(v));
-                  setFilter(i, { field: v, type, ...(type === 'boolean' && f.value !== 'true' && f.value !== 'false' ? { value: 'true' } : {}) });
-                }} />
-            </div>
-            <select className="input" style={{ flex: '0 0 190px' }} value={f.op} disabled={disabled}
-              onChange={(e) => setFilter(i, { op: e.target.value as JoinOp })}>
-              {JOIN_OPS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-            {filterNeedsValue(f.op) && (
-              isBoolSelect(f) ? (
-                <select className="input" style={{ flex: '1 1 120px' }} value={filterValue(f)} disabled={disabled}
-                  onChange={(e) => setFilter(i, { value: e.target.value })}>
-                  <option value="true">true</option>
-                  <option value="false">false</option>
-                </select>
-              ) : (
-                <input className="input mono" style={{ flex: '1 1 120px' }} value={f.value} disabled={disabled}
-                  placeholder={f.op === 'in' || f.op === 'nin' ? 'giá trị 1, giá trị 2, …' : 'giá trị'}
-                  onChange={(e) => setFilter(i, { value: e.target.value })} />
-              )
-            )}
-            {filterNeedsValue(f.op) && (
-              <select className="input" style={{ flex: '0 0 90px' }} value={f.type} disabled={disabled}
-                onChange={(e) => {
-                  const type = e.target.value as JoinValType;
-                  setFilter(i, { type, ...(type === 'boolean' && f.value !== 'true' && f.value !== 'false' ? { value: 'true' } : {}) });
-                }}>
-                {JOIN_VAL_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-              </select>
-            )}
-            <button className="chip-btn" title="Bỏ điều kiện" disabled={disabled} onClick={() => patch({ filters: filters.filter((_, k) => k !== i) })}>✕</button>
-          </div>
-        ))}
+        <span>{stats ? 'Điều kiện chung cho mọi chỉ số' : isVar ? 'Điều kiện thêm trên dữ liệu của biến' : 'Lọc bớt dữ liệu bên nối'} (tuỳ chọn, các điều kiện gộp bằng AND — vd. <code>is_deleted</code> ≠ <code>true</code>)</span>
+        <FilterList filters={filters} fields={targetFields} disabled={disabled} fieldDisabled={!id} onChange={(f) => patch({ filters: f })} />
         <div className="xrow">
-          <button className="ghost sm" disabled={disabled || !id} onClick={() => patch({ filters: [...filters, { field: '', op: 'eq', value: '', type: 'text' }] })}>+ Thêm điều kiện lọc</button>
-          <div className="mongo-field" style={{ flex: '0 0 220px', flexDirection: 'row', alignItems: 'center', gap: 6 }}
+          <button className="ghost sm" disabled={disabled || !id} onClick={() => patch({ filters: [...filters, emptyFilter()] })}>+ Thêm điều kiện lọc</button>
+          {!stats && <div className="mongo-field" style={{ flex: '0 0 220px', flexDirection: 'row', alignItems: 'center', gap: 6 }}
             title={'Một dòng của file khớp nhiều dòng bên nối thì chỉ nối tối đa N dòng đầu. Trống / 0 = không giới hạn.'}>
             <span>Tối đa dòng nối / dòng</span>
             <input className="input" type="number" min={0} style={{ width: 80 }} value={j.maxPerRow ?? ''} disabled={disabled}
               placeholder="∞" onChange={(e) => patch({ maxPerRow: Math.max(0, Math.floor(Number(e.target.value) || 0)) || undefined })} />
-          </div>
+          </div>}
         </div>
         {sorts.map((s, i) => (
           <div className="xrow" key={`s${i}`}>
@@ -314,15 +301,20 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
             <button className="chip-btn" title="Bỏ khoá sắp xếp" disabled={disabled} onClick={() => patch({ sort: sorts.filter((_, k) => k !== i) })}>✕</button>
           </div>
         ))}
-        <div className="xrow">
+        {!stats && <div className="xrow">
           <button className="ghost sm" disabled={disabled || !id} onClick={() => patch({ sort: [...sorts, { field: '', dir: 'desc' }] })}>+ Thêm sắp xếp</button>
           {sorts.length > 0 && <span className="xhint">Các dòng nối trong một ô được nối theo thứ tự này; cùng "Tối đa dòng nối" = lấy N dòng đầu theo sắp xếp.</span>}
-        </div>
+        </div>}
         {filters.some((f) => f.op === 'ne' || f.op === 'nin' || f.op === 'missing') && (
           <span className="xhint">Phủ định (≠, ∉, không có giá trị) vẫn lấy cả bản ghi chưa có field đó. Trên PostgreSQL, ≠ và ∉ được lọc sau khi tải về nên chậm hơn nếu bảng bên nối rất lớn.</span>
         )}
       </div>
-      {!problem && check && <JoinCheckLine check={check} sourceField={j.sourceField} other={isVar ? `biến ${saved.varName}` : j.object} />}
+      {stats && statOps && (
+        <StatsEditor j={j} patch={patch} fields={targetFields} disabled={disabled} vars={vars} srcVar={srcVar} check={problem ? undefined : check}
+          columnPaths={columnPaths} ops={statOps} sourceReady={isVar ? !!srcVar : !!id && !!j.object.trim()} />
+      )}
+      {!problem && check && <JoinCheckLine check={check} sourceField={j.sourceField} other={isVar ? `biến ${saved.varName}` : j.object} stats={stats} />}
+      {stats && problem && <span className="xerr">⚠ {problem}</span>}
       {lookup && (
         <div className="export-lookup-apply">
           <div className="xrow">
@@ -358,7 +350,7 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
       )}
       {/* Bước lấy cột: chọn field của bên nối → tự thêm vào bảng cột ở trên (field code "~alias.field"). Đang ở bước
           🔗 tra thì ẩn — khung tra đã có chỗ chọn field, hai ô giống nhau chỉ gây rối. */}
-      {!lookup && <>
+      {!lookup && !stats && <>
       <div className="xrow">
         <div className="mongo-field" style={{ flex: '1 1 260px' }}>
           <span>{isVar ? `Cột lấy từ biến ${saved.varName}` : 'Cột lấy từ bên nối'} đưa vào file (chọn field → thêm vào bảng cột ở trên)</span>
@@ -383,7 +375,7 @@ function JoinRow({ j: saved, all, vars, patch, remove, srcSuggestions, onTargetF
 }
 
 /** "✓ 18/20 dòng mẫu tìm thấy …" — kết quả thử phép nối trên vài dòng đầu. */
-function JoinCheckLine({ check, sourceField, other }: { check: JoinCheck; sourceField: string; other: string }) {
+function JoinCheckLine({ check, sourceField, other, stats }: { check: JoinCheck; sourceField: string; other: string; stats?: boolean }) {
   if (check.loading && !check.total) return <span className="export-jcheck">⏳ Đang thử khớp trên vài dòng đầu…</span>;
   if (check.error) return <span className="export-jcheck bad">⚠ Thử khớp lỗi: {check.error}</span>;
   if (!check.total) return <span className="export-jcheck">Query không ra dòng nào để thử khớp.</span>;
@@ -391,17 +383,29 @@ function JoinCheckLine({ check, sourceField, other }: { check: JoinCheck; source
   const cls = check.matched === 0 && withKey > 0 ? 'bad' : check.matched < withKey ? 'warn' : 'ok';
   return (
     <span className={`export-jcheck ${cls}${check.loading ? ' stale' : ''}`}>
-      {cls === 'ok' ? '✓' : '⚠'} Thử trên {check.total} dòng đầu: <b>{check.matched}/{withKey}</b> dòng tìm thấy bên {other || 'nối'}
+      {cls === 'ok' ? '✓' : '⚠'} Thử trên {check.total} dòng đầu: <b>{check.matched}/{withKey}</b> dòng {stats ? 'có dữ liệu ở' : 'tìm thấy bên'} {other || 'nối'}
       {check.noKey > 0 && <> · {check.noKey} dòng không có <code>{sourceField}</code></>}
       {check.example && <> · vd. <code>{check.example.key}</code> → {check.example.doc || '(bản ghi rỗng)'}</>}
       {check.unmatched.length > 0 && <> · không thấy: {check.unmatched.map((k) => <code key={k} style={{ marginRight: 4 }}>{k}</code>)}</>}
-      {cls === 'bad' && <> — kiểm lại field khoá hai bên hoặc chọn “Kiểu khoá” khác (vd. ObjectId).</>}
+      {cls === 'bad' && <> — {stats ? 'mọi chỉ số sẽ ra 0 / trống. ' : ''}Kiểm lại field khoá hai bên hoặc chọn “Kiểu khoá” khác (vd. ObjectId ↔ chuỗi).</>}
+      {stats && cls === 'warn' && <> — dòng không có dữ liệu sẽ ra 0 (đếm) hoặc trống; nếu không đúng thì kiểm lại kiểu khoá.</>}
     </span>
   );
 }
 
 /** Dòng tóm tắt của một phép nối (thanh thu gọn): nguồn · khoá · số điều kiện · số cột đã đưa vào file + trạng thái. */
 function joinSummary(j: JoinDraft, all: JoinDraft[], columnPaths: string[], check?: JoinCheck): { text: string; state: string; tone: 'ok' | 'warn' | 'err' | '' } {
+  if (isStatsJoin(j)) {
+    const src = j.varName ? `${j.varName.startsWith('@') ? 'tab' : 'biến'} ${j.varName}` : j.object.trim() ? [j.db.trim(), j.object.trim()].filter(Boolean).join('.') : 'chưa chọn nguồn';
+    const key = j.sourceField.trim() && j.targetField.trim() ? `${j.sourceField.trim()} = ${j.targetField.trim()}` : '';
+    const nm = (j.metrics ?? []).length;
+    const time = j.timeField?.trim() && j.timePreset && j.timePreset !== 'all' ? timeLabel(j) : '';
+    const text = ['Σ', src, key, `${nm} chỉ số`, time].filter(Boolean).join(' · ');
+    const problem = joinProblem(j, all);
+    if (problem) return { text, state: `⚠ ${problem}`, tone: 'err' };
+    if (!check || check.loading || !check.total) return { text, state: '', tone: '' };
+    return { text, state: `${check.matched}/${check.total} dòng mẫu có dữ liệu`, tone: check.matched > 0 ? 'ok' : 'warn' };
+  }
   const src = j.varName ? `biến ${j.varName}` : j.object.trim() ? [j.db.trim(), j.object.trim()].filter(Boolean).join('.') : 'chưa chọn nguồn';
   const key = j.sourceField.trim() && j.targetField.trim() ? `${j.sourceField.trim()} = ${j.targetField.trim()}` : '';
   const nf = (j.filters ?? []).length;
@@ -413,7 +417,7 @@ function joinSummary(j: JoinDraft, all: JoinDraft[], columnPaths: string[], chec
   return { text, state: `${check.matched}/${check.total} dòng mẫu khớp`, tone: check.matched === check.total ? 'ok' : 'warn' };
 }
 
-export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFields, onAddColumn, columnPaths, disabled, vars, queryText, checks, focusId, onFocused, onApplyLookup, fnUsedAliases, joinInfo }: {
+export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFields, onAddColumn, columnPaths, disabled, vars, queryText, checks, focusId, onFocused, onApplyLookup, fnUsedAliases, joinInfo, statOps, onAddStats }: {
   joins: JoinDraft[];
   setJoins: React.Dispatch<React.SetStateAction<JoinDraft[]>>;
   srcSuggestions: Array<string | SuggestOption>;
@@ -434,6 +438,9 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
   /** Alias phép nối mà hàm của các cột đang dùng. */
   fnUsedAliases?: string[];
   joinInfo?: JoinRefInfo[];
+  statOps?: StatColumnOps;
+  /** Thêm cột "Σ Thống kê từ nguồn khác" (tạo phép nối thống kê + cột đầu tiên). */
+  onAddStats?: () => void;
 }) {
   // Biến mà query đang xuất dùng tới — đề nghị sẵn, kèm cặp field hai bên đoán được.
   const used = useMemo(() => (queryText ? varUsages(queryText, vars) : []), [queryText, vars]);
@@ -457,7 +464,7 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
   const allCollapsed = joins.length > 0 && joins.every((j) => collapsed.has(j.id));
   return (
     <div className="mongo-field">
-      <span className="export-join-title">Lấy thêm cột từ nơi khác — từ <b>biến</b> đã khai (𝑥 Biến), từ <b>tab query đang mở</b> (<code>@tên_tab</code>) hoặc từ bảng / index bất kỳ (ES · Mongo · PG)
+      <span className="export-join-title">Lấy thêm cột từ nơi khác (giá trị của dòng khớp, hoặc <b>Σ</b> số đếm / tổng hợp) — từ <b>biến</b> đã khai (𝑥 Biến), từ <b>tab query đang mở</b> (<code>@tên_tab</code>) hoặc từ bảng / index bất kỳ (ES · Mongo · PG)
         {' '}<RefSyntaxHelp joins={joinInfo} /></span>
       {offers.map((u) => {
         const v = vars.find((x) => x.name === u.name)!;
@@ -505,8 +512,13 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
           focus={focusId === j.id}
           onFocused={onFocused}
           onApplyLookup={onApplyLookup}
+          statOps={statOps}
           patch={(p) => setJoins((js) => js.map((x) => (x.id === j.id ? { ...x, ...p } : x)))}
-          remove={() => setJoins((js) => js.filter((x) => x.id !== j.id))}
+          remove={() => {
+            // Bỏ phép nối thống kê thì bỏ luôn các cột chỉ số của nó — để lại thì cột trỏ vào phép nối không còn.
+            if (isStatsJoin(j)) statOps?.remove((p) => p.startsWith(`~${j.alias}.$`));
+            setJoins((js) => js.filter((x) => x.id !== j.id));
+          }}
         />
           </div>
         </div>
@@ -522,6 +534,10 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
           </select>
         )}
         <button className="ghost sm" disabled={disabled} onClick={() => setJoins((js) => [...js, newJoin(js)])}>+ Nối bảng / index khác</button>
+        {onAddStats && (
+          <button className="ghost sm" disabled={disabled} onClick={onAddStats}
+            title={'Cột là KẾT QUẢ ĐẾM / TỔNG HỢP trên nguồn khác cho từng dòng — vd. tenant này có bao nhiêu cuộc gọi, tổng phút gọi, lần gọi gần nhất.\nDatabase tự tính, không kéo dòng về.'}>Σ Thống kê từ nguồn khác</button>
+        )}
       </div>
     </div>
   );

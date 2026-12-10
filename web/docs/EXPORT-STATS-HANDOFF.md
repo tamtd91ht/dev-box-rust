@@ -1,8 +1,11 @@
 # Xuất Excel: cột "Σ Thống kê từ nguồn khác" (đếm / tổng hợp), bàn giao
 
-Trạng thái: **đã đề xuất thiết kế, CHƯA code dòng nào** (2026-12-10). File này đủ để agent khác làm tiếp ở máy khác.
-Đọc hết rồi mới sửa. Người dùng muốn **hiểu đúng ý trước khi làm**: phần nào chưa rõ thì hỏi lại (AskUserQuestion),
-đừng đoán.
+Trạng thái: **ĐÃ LÀM cả 3 đợt** (2026-12-10). Người dùng đã chốt mục 6: làm cả 3 đợt; khoá dạng list thì **tính lại**
+(trung bình = tổng ÷ số giá trị gộp, đếm giá trị khác nhau cộng dồn ≈); nút đặt **cả hai chỗ** (bảng cột + khung "Lấy
+thêm cột từ nơi khác"). Code: `lib/exportStats.ts` (truy vấn + gắn vào dòng), `components/export/StatsEditor.tsx`
+(thẻ cấu hình), `components/export/FilterList.tsx` (ô điều kiện dùng chung), nối dây ở `JoinEditor.tsx` /
+`ExportDialog.tsx` / `ColumnMapper.tsx`; kiểm bằng `npm run check:export-stats`. **Chưa bấm thử trong app thật, chưa
+chạy trên database thật** — xem entry trong `CHANGELOG.md`. Phần dưới là thiết kế gốc, giữ để đối chiếu.
 
 ## 0. Ngữ cảnh cuộc trò chuyện (để agent mới không phải hỏi lại)
 
