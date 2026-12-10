@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Σ Aggregations của tab Elasticsearch chọn được cách xem.** Bộ chọn `▦ Bảng` (mặc định, như cũ) /
+  `{ } JSON response`: xem nguyên JSON aggregations ES trả về trong khung Monaco chỉ-đọc (tô màu, gấp/mở, Ctrl+F)
+  kèm nút **⧉ Copy**. Lựa chọn được nhớ (localStorage `es.aggsView`) cho mọi tab và lần mở app sau. Kết quả aggs bị
+  server cắt bớt thì báo ngay trên khung (bản copy cũng thiếu).
+  _Đã kiểm:_ `tsc`, `next build`. _Chưa kiểm:_ bấm thử trong app desktop.
+
 - **Xuất Excel nhớ cột đã khai theo từng tab query** (tab MongoDB · Elasticsearch). Đóng hộp xuất rồi mở lại trên
   cùng tab thì thấy đúng tiêu đề, cột (field code, định dạng, hàm…), phép nối, tách dòng như lúc đóng — không phải
   khai lại. Nhớ theo **tab + nguồn**: cùng tab mà đổi collection / index thì mở trống, quay lại bảng cũ có lại cột

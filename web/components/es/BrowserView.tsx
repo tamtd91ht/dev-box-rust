@@ -101,6 +101,14 @@ function loadTabs(connectionId: string): { tabs: Tab[]; activeId: string } | nul
   } catch { return null; }
 }
 
+/** Cách xem aggregations (xem `aggsView` trong BrowserSession). */
+type AggsView = 'table' | 'json';
+const AGGS_VIEW_KEY = 'es.aggsView';
+/** JSON aggregations, pretty-print nếu parse được — bị server cắt bớt thì để nguyên chuỗi thô. */
+function prettyAggs(json: string): string {
+  try { return JSON.stringify(JSON.parse(json), null, 2); } catch { return json; }
+}
+
 const toStored = (tabs: Tab[]) => tabs.map((t) => ({ id: t.id, title: tabTitle(t), pinnedTitle: !!t.title, state: { index: t.index, body: t.body } }));
 
 export default function BrowserView({ connectionId, initialIndex }: BrowserViewProps) {
@@ -413,6 +421,16 @@ function BrowserSession({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  // Cách xem aggregations: bảng đọc nhanh (mặc định, như cũ) hay nguyên JSON response của ES (+ nút copy).
+  // Nhớ chung mọi tab / lần mở app — đây là thói quen đọc của người dùng, không phải trạng thái của một query.
+  const [aggsView, setAggsViewState] = useState<AggsView>(() => (readLocal(AGGS_VIEW_KEY) === 'json' ? 'json' : 'table'));
+  const setAggsView = useCallback((v: AggsView) => { setAggsViewState(v); writeLocal(AGGS_VIEW_KEY, v); }, []);
+  const [aggsCopied, setAggsCopied] = useState(false);
+  // Chỉ pretty-print khi đang xem JSON — aggs lớn mà parse lại mỗi lần render là giật.
+  const aggsPretty = useMemo(
+    () => (aggsView === 'json' && result?.aggs ? prettyAggs(result.aggs.json) : ''),
+    [aggsView, result?.aggs],
+  );
   /** Hộp thoại xuất aggs đang mở — `only` = bấm ⬇ trên một card (chỉ chọn sẵn agg đó). */
   const [aggsExport, setAggsExport] = useState<{ only?: string } | null>(null);
   const rx = useResultExpand();
@@ -727,13 +745,38 @@ function BrowserSession({
                         <>
                           <div className="status-line" style={{ gap: 8 }}>
                             <strong style={{ fontSize: 12.5 }}>Σ Aggregations</strong>
+                            <div className="mongo-subnav es-aggs-view" role="tablist" aria-label="Cách xem aggregations">
+                              <button role="tab" aria-selected={aggsView === 'table'} className={aggsView === 'table' ? 'on' : ''}
+                                title="Bảng đọc nhanh: key · doc_count · metric con" onClick={() => setAggsView('table')}>▦ Bảng</button>
+                              <button role="tab" aria-selected={aggsView === 'json'} className={aggsView === 'json' ? 'on' : ''}
+                                title="Nguyên JSON aggregations ES trả về — Ctrl+F để tìm, có nút Copy" onClick={() => setAggsView('json')}>{'{ }'} JSON response</button>
+                            </div>
                             <span style={{ flex: 1 }} />
+                            {aggsView === 'json' && (
+                              <button className="chip-btn" title="Copy JSON aggregations vào clipboard"
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(aggsPretty).then(() => {
+                                    setAggsCopied(true);
+                                    setTimeout(() => setAggsCopied(false), 1500);
+                                  });
+                                }}>{aggsCopied ? '✓ Đã copy' : '⧉ Copy'}</button>
+                            )}
                             <button className="chip-btn" disabled={busy}
                               title="Xuất aggregations ra .xlsx — chọn agg, cột, kiểu trình bày trong hộp thoại"
                               onClick={() => setAggsExport({})}>⬇ Export aggs</button>
                           </div>
-                          <AggsResult json={result.aggs.json} truncated={result.aggs.truncated}
-                            onExport={(name) => setAggsExport({ only: name })} />
+                          {aggsView === 'json' ? (
+                            <>
+                              {result.aggs.truncated && (
+                                <span className="badge" style={{ color: 'var(--err)' }}>kết quả aggs quá dài — đã bị cắt bớt (bản copy cũng thiếu)</span>
+                              )}
+                              <JsonViewer value={aggsPretty} path={`es-aggs:/${paneKey}.json`}
+                                maxHeight={Math.round(window.innerHeight * 0.6)} />
+                            </>
+                          ) : (
+                            <AggsResult json={result.aggs.json} truncated={result.aggs.truncated}
+                              onExport={(name) => setAggsExport({ only: name })} />
+                          )}
                         </>
                       )}
                       {result.docs.length === 0 && (

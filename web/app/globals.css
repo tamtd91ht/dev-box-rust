@@ -2511,6 +2511,8 @@ pre.kafka-drawer-body {
 .mongo-workspace-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
 
 .mongo-subnav { display: flex; gap: 4px; flex-wrap: wrap; }
+/* Bộ chọn "▦ Bảng / { } JSON response" của Σ Aggregations (tab ES) — nhỏ hơn subnav thường. */
+.es-aggs-view button { padding: 2px 9px; font-size: 12px; }
 .mongo-subnav button {
   background: transparent; border: 1px solid transparent; color: var(--muted);
   padding: 5px 12px; border-radius: 8px; font-size: 13px; cursor: pointer;
