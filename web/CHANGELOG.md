@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Giọng nói › STT: thêm 9 mẫu nhà cung cấp nhận dạng giọng nói.** Ở ⚙ Nhà cung cấp (STT), trước chỉ có mẫu "kiểu
+  OpenAI".
+  - Dịch vụ: **Groq** (Whisper large-v3 turbo, có gói miễn phí), **Google Gemini** (chép lời bằng `gemini-2.5-flash`,
+    lời nhắc sửa được ở biến `prompt`), **Google Cloud Speech-to-Text v1** (vi-VN, ≤ 1 phút), **Azure Speech** REST âm
+    thanh ngắn (vi-VN, ≤ 60 giây), **FPT.AI**, **Deepgram Nova-2**, **ElevenLabs Scribe**.
+  - Mã nguồn mở tự dựng: **speaches** (faster-whisper-server, cổng 8000) và **whisper.cpp server** (cổng 8080).
+  - Hãng bắt buộc mã ngôn ngữ (Google, Azure, Deepgram) dùng biến riêng `lang` (mặc định tiếng Việt), vì `{{language}}`
+    để trống khi chọn "Tự nhận diện". Âm thanh gửi nguyên file một lần, không cắt, nên giới hạn độ dài của từng hãng
+    ghi ở nhãn mẫu.
+  _Đã kiểm:_ `npm run check:speech-tts` (mỗi mẫu STT có gửi âm thanh; giả lập phản hồi từng hãng → `callStt` đọc ra
+  đúng chữ, nối nhiều đoạn của Google / Gemini; URL không sót biến), `tsc`. _Chưa kiểm:_ gọi thật (chưa có khoá, chưa
+  dựng máy chủ). Cấu hình theo tài liệu của hãng, có thể phải chỉnh tên model / trường.
+
 - **Giọng nói › TTS: thêm mẫu nhà cung cấp Google Gemini TTS + ba máy chủ TTS mã nguồn mở tự dựng.**
   - **Google Gemini TTS** (`gemini-2.5-flash-preview-tts`, khoá AI Studio, có gói miễn phí, đọc được tiếng Việt, 30
     giọng: Kore, Puck…). Gemini trả PCM 16-bit 24 kHz thô (`audio/L16`) nên server bọc thêm header WAV (`pcmRate` ở

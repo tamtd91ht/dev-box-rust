@@ -1,5 +1,5 @@
 // Kiểm TTS: model đọc chạy trên máy (LOCAL_TTS_ENGINES ↔ scripts/tts-worker.cjs), lựa chọn nhà cung cấp đọc
-// (ttsChoice), bộ lọc {{x|xml}}, các mẫu nhà cung cấp TTS và PCM thô → WAV (Gemini).
+// (ttsChoice), bộ lọc {{x|xml}}, các mẫu nhà cung cấp TTS / STT và PCM thô → WAV (Gemini).
 // Chạy: npm run check:speech-tts            (không mạng, không model)
 //       npm run check:speech-tts -- --run   (tải model thật ~67 MB vào data/models/ nếu chưa có, đọc thử một câu)
 
@@ -9,7 +9,7 @@ import path from 'node:path';
 import { LOCAL_TTS_ENGINES, localTtsOf } from '../lib/speech';
 import { DEFAULT_PROVIDER, PROVIDER_PRESETS, fillJson, fillString, normalizeProvider } from '../lib/speechProviders';
 import { ttsChoice } from '../lib/useSpeechProviders';
-import { callTts, pcmRate } from '../lib/speechProviderServer';
+import { callStt, callTts, pcmRate } from '../lib/speechProviderServer';
 
 let fail = 0;
 const ok = (name: string, cond: boolean, extra = '') => {
@@ -74,6 +74,49 @@ for (const p of PROVIDER_PRESETS) {
     JSON.stringify(out));
 }
 
+// ── Mẫu STT: có gửi âm thanh; phản hồi giả lập đọc ra đúng chữ ──
+for (const p of PROVIDER_PRESETS) {
+  const n = p.make();
+  if (n.kind !== 'stt') continue;
+  const b = n.body;
+  const sends = b.type === 'binary' || (b.type === 'form' && b.fields.some((f) => /\{\{\s*audio\s*\}\}/.test(f.value)))
+    || (b.type === 'json' && b.template.includes('{{audio_base64}}'));
+  ok(`mẫu ${p.id} gửi âm thanh`, sends);
+}
+const STT_FAKE: Record<string, unknown> = {
+  'groq-stt': { text: 'xin chào' },
+  'gemini-stt': { candidates: [{ content: { parts: [{ text: 'xin' }, { text: 'chào' }] } }] },
+  'google-cloud-stt': { results: [{ alternatives: [{ transcript: 'xin' }] }, { alternatives: [{ transcript: 'chào' }] }] },
+  'azure-stt': { RecognitionStatus: 'Success', DisplayText: 'xin chào' },
+  'fpt-stt': { status: 0, hypotheses: [{ utterance: 'xin chào' }] },
+  'deepgram-stt': { results: { channels: [{ alternatives: [{ transcript: 'xin chào' }] }] } },
+  'elevenlabs-stt': { text: 'xin chào' },
+  'speaches-stt': { text: 'xin chào' },
+  'whisper-cpp-stt': { text: ' xin chào\n' },
+};
+async function checkStt(): Promise<void> {
+  const realFetch = globalThis.fetch;
+  try {
+    for (const [id, reply] of Object.entries(STT_FAKE)) {
+      const preset = PROVIDER_PRESETS.find((p) => p.id === id);
+      if (!preset) { ok(`mẫu ${id} tồn tại`, false); continue; }
+      const n = normalizeProvider(preset.make());
+      let sent: { url: string; body: unknown } | null = null;
+      globalThis.fetch = (async (url: string, init: RequestInit) => {
+        sent = { url: String(url), body: init.body };
+        return new Response(JSON.stringify(reply), { headers: { 'content-type': 'application/json' } });
+      }) as typeof fetch;
+      try {
+        const r = await callStt(n, Buffer.alloc(16000 * 2), 'vi');
+        const s = sent as { url: string; body: unknown } | null;
+        ok(`mẫu ${id}: đọc ra chữ`, r.text === 'xin chào', JSON.stringify(r.text));
+        ok(`mẫu ${id}: URL không còn {{…}}`, !!s && !s.url.includes('{{') && !s.url.includes('%7B%7B'), s?.url);
+        if (typeof s?.body === 'string') ok(`mẫu ${id}: body có audio base64`, s.body.includes('UklGR'), s.body.slice(0, 120));
+      } catch (e) { ok(`mẫu ${id}: callStt giả lập`, false, (e as Error).message); }
+    }
+  } finally { globalThis.fetch = realFetch; }
+}
+
 // ── PCM thô (Gemini) → WAV ──
 async function checkPcm(): Promise<void> {
   ok('pcmRate', pcmRate('audio/l16;rate=24000') === 24000 && pcmRate('audio/L16;codec=pcm;rate=16000') === 16000
@@ -124,6 +167,7 @@ async function runReal(): Promise<void> {
 
 (async () => {
   await checkPcm();
+  await checkStt();
   if (process.argv.includes('--run')) await runReal().catch((e) => ok('worker đọc thật', false, (e as Error).message));
   console.log(fail ? `\n${fail} lỗi` : '\nOK');
   process.exit(fail ? 1 : 0);

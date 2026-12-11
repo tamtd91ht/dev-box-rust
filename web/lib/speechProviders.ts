@@ -433,6 +433,170 @@ export const PROVIDER_PRESETS: { id: string; label: string; make: () => SpeechPr
       vars: [{ key: 'model', value: 'whisper-1' }],
     }),
   },
+  // ── Mẫu STT (2026-12). Âm thanh gửi đi là WAV 16 kHz mono, NGUYÊN file một lần (không cắt) — để ý giới hạn độ dài
+  //    của từng hãng ghi ở nhãn. Hãng bắt buộc mã ngôn ngữ thì dùng biến `lang` riêng ({{language}} rỗng khi
+  //    "Tự nhận diện"). Khoá API người dùng tự dán.
+  {
+    id: 'groq-stt',
+    label: 'Groq — Whisper large-v3 turbo (rất nhanh, có gói miễn phí, ≤ 25 MB ≈ 13 phút)',
+    make: () => ({
+      ...blankProvider('stt'),
+      name: 'Groq Whisper',
+      // Khoá lấy ở console.groq.com/keys.
+      endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions',
+      body: { type: 'form', fields: [
+        { key: 'file', value: '{{audio}}' },
+        { key: 'model', value: '{{model}}' },
+        { key: 'language', value: '{{language}}' },
+        { key: 'response_format', value: 'json' },
+        { key: 'temperature', value: '0' },
+      ] },
+      response: { type: 'json', path: 'text' },
+      vars: [{ key: 'model', value: 'whisper-large-v3-turbo' }], // hoặc whisper-large-v3 (chính xác hơn, chậm hơn)
+    }),
+  },
+  {
+    id: 'gemini-stt',
+    label: 'Google Gemini — chép lời bằng model đa phương thức (khoá AI Studio, ≤ ~10 phút / lần)',
+    make: () => ({
+      ...blankProvider('stt'),
+      name: 'Gemini STT',
+      // Khoá ở aistudio.google.com/apikey. Audio gửi kèm trong request (giới hạn 20 MB → WAV 16 kHz ~10 phút).
+      endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/{{model}}:generateContent',
+      auth: { type: 'header', name: 'x-goog-api-key', value: '' },
+      body: { type: 'json', template: JSON.stringify({
+        contents: [{ parts: [
+          { text: '{{prompt}}' },
+          { inline_data: { mime_type: 'audio/wav', data: '{{audio_base64}}' } },
+        ] }],
+        generationConfig: { temperature: 0 },
+      }, null, 2) },
+      response: { type: 'json', path: 'candidates[0].content.parts[*].text' },
+      vars: [
+        { key: 'model', value: 'gemini-2.5-flash' },
+        { key: 'prompt', value: 'Chép lại nguyên văn lời nói trong đoạn âm thanh, đúng ngôn ngữ gốc, có dấu câu. Chỉ trả về phần chữ, không thêm lời bình.' },
+      ],
+      timeoutSec: 300,
+    }),
+  },
+  {
+    id: 'google-cloud-stt',
+    label: 'Google Cloud Speech-to-Text v1 — vi-VN (đồng bộ: ≤ 1 phút / lần)',
+    make: () => ({
+      ...blankProvider('stt'),
+      name: 'Google Cloud STT',
+      endpoint: 'https://speech.googleapis.com/v1/speech:recognize',
+      auth: { type: 'query', name: 'key', value: '' },
+      body: { type: 'json', template: JSON.stringify({
+        config: { encoding: 'LINEAR16', sampleRateHertz: 16000, languageCode: '{{lang}}', enableAutomaticPunctuation: true, model: '{{model}}' },
+        audio: { content: '{{audio_base64}}' },
+      }, null, 2) },
+      // Mỗi đoạn nhận dạng một phần tử results[] — nối lại.
+      response: { type: 'json', path: 'results[*].alternatives[0].transcript' },
+      vars: [{ key: 'lang', value: 'vi-VN' }, { key: 'model', value: 'default' }], // model: default / latest_long / latest_short
+    }),
+  },
+  {
+    id: 'azure-stt',
+    label: 'Azure Speech — REST âm thanh ngắn, vi-VN (≤ 60 giây / lần)',
+    make: () => ({
+      ...blankProvider('stt'),
+      name: 'Azure Speech STT',
+      endpoint: 'https://{{region}}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language={{lang}}&format=simple',
+      auth: { type: 'header', name: 'Ocp-Apim-Subscription-Key', value: '' },
+      headers: [{ key: 'Content-Type', value: 'audio/wav; codecs=audio/pcm; samplerate=16000' }],
+      body: { type: 'binary' },
+      response: { type: 'json', path: 'DisplayText' },
+      vars: [{ key: 'region', value: 'southeastasia' }, { key: 'lang', value: 'vi-VN' }],
+    }),
+  },
+  {
+    id: 'fpt-stt',
+    label: 'FPT.AI Speech-to-Text — tiếng Việt',
+    make: () => ({
+      ...blankProvider('stt'),
+      name: 'FPT.AI STT',
+      // Khoá ở console.fpt.ai. Body là chính file âm thanh.
+      endpoint: 'https://api.fpt.ai/hmi/asr/general',
+      auth: { type: 'header', name: 'api-key', value: '' },
+      body: { type: 'binary' },
+      response: { type: 'json', path: 'hypotheses[0].utterance' },
+    }),
+  },
+  {
+    id: 'deepgram-stt',
+    label: 'Deepgram Nova-2 — có tiếng Việt, nhanh (có tín dụng dùng thử)',
+    make: () => ({
+      ...blankProvider('stt'),
+      name: 'Deepgram STT',
+      endpoint: 'https://api.deepgram.com/v1/listen?model={{model}}&language={{lang}}&smart_format=true&punctuate=true',
+      // Deepgram dùng "Token <khoá>" chứ không phải Bearer.
+      auth: { type: 'header', name: 'Authorization', value: 'Token ' },
+      body: { type: 'binary' },
+      response: { type: 'json', path: 'results.channels[0].alternatives[0].transcript' },
+      vars: [{ key: 'model', value: 'nova-2' }, { key: 'lang', value: 'vi' }],
+    }),
+  },
+  {
+    id: 'elevenlabs-stt',
+    label: 'ElevenLabs Scribe — 99 ngôn ngữ gồm tiếng Việt',
+    make: () => ({
+      ...blankProvider('stt'),
+      name: 'ElevenLabs Scribe',
+      endpoint: 'https://api.elevenlabs.io/v1/speech-to-text',
+      auth: { type: 'header', name: 'xi-api-key', value: '' },
+      body: { type: 'form', fields: [
+        { key: 'file', value: '{{audio}}' },
+        { key: 'model_id', value: '{{model}}' },
+        { key: 'language_code', value: '{{language}}' },
+        { key: 'tag_audio_events', value: 'false' },
+      ] },
+      response: { type: 'json', path: 'text' },
+      vars: [{ key: 'model', value: 'scribe_v1' }],
+    }),
+  },
+  // ── Máy chủ STT mã nguồn mở TỰ DỰNG (app không chạy chúng — người dùng tự dựng rồi chọn mẫu).
+  {
+    id: 'speaches-stt',
+    label: 'speaches (faster-whisper-server) tự dựng — Whisper chạy GPU/CPU, kiểu OpenAI',
+    make: () => ({
+      ...blankProvider('stt'),
+      name: 'speaches (faster-whisper)',
+      // github.com/speaches-ai/speaches:
+      //   docker run -d -p 8000:8000 ghcr.io/speaches-ai/speaches:latest-cpu   (GPU: latest-cuda)
+      // Tải model một lần: curl -X POST http://localhost:8000/v1/models/Systran/faster-whisper-large-v3
+      endpoint: 'http://localhost:8000/v1/audio/transcriptions',
+      auth: { type: 'none' },
+      body: { type: 'form', fields: [
+        { key: 'file', value: '{{audio}}' },
+        { key: 'model', value: '{{model}}' },
+        { key: 'language', value: '{{language}}' },
+        { key: 'response_format', value: 'json' },
+      ] },
+      response: { type: 'json', path: 'text' },
+      vars: [{ key: 'model', value: 'Systran/faster-whisper-large-v3' }],
+      timeoutSec: 600,
+    }),
+  },
+  {
+    id: 'whisper-cpp-stt',
+    label: 'whisper.cpp server tự dựng — Whisper C++ (nhẹ, chạy tốt trên CPU)',
+    make: () => ({
+      ...blankProvider('stt'),
+      name: 'whisper.cpp',
+      // github.com/ggml-org/whisper.cpp: whisper-server -m models/ggml-large-v3-turbo.bin --host 0.0.0.0 --port 8080
+      endpoint: 'http://localhost:8080/inference',
+      auth: { type: 'none' },
+      body: { type: 'form', fields: [
+        { key: 'file', value: '{{audio}}' },
+        { key: 'language', value: '{{language}}' },
+        { key: 'temperature', value: '0' },
+        { key: 'response_format', value: 'json' },
+      ] },
+      response: { type: 'json', path: 'text' },
+      timeoutSec: 600,
+    }),
+  },
   {
     id: 'openai-tts',
     label: 'TTS kiểu OpenAI (/v1/audio/speech)',
