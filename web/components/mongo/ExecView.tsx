@@ -14,7 +14,7 @@
 //      màn hình (sửa một ký tự là phải chạy thử lại).
 // Server độc lập chặn theo MONGO_ALLOW_WRITE + readOnly + luật filter.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   listMongoDatabases,
   listMongoCollections,
@@ -28,6 +28,7 @@ import {
 } from '@/lib/mongo';
 import { readLocal, writeLocal } from '@/lib/localKeys';
 import ColSplit from '../ColSplit';
+import { useTextareaTimeInsert } from '@/components/TimeInsert';
 import JsonView from './JsonView';
 
 export interface ExecViewProps {
@@ -63,6 +64,10 @@ export default function ExecView({ connectionId, readOnly, allowWrite }: ExecVie
   const [d, setD] = useState<Draft>(BLANK);
   // Nạp bản đang soạn dở sau mount (đọc trong initializer làm lệch hydrate).
   const [loaded, setLoaded] = useState(false);
+  const filterRef = useRef<HTMLTextAreaElement>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const filterTime = useTextareaTimeInsert(filterRef, { dialect: 'mongo', scope: `mongo:${connectionId}` });
+  const bodyTime = useTextareaTimeInsert(bodyRef, { dialect: 'mongo', scope: `mongo:${connectionId}` });
   useEffect(() => {
     try {
       const v: unknown = JSON.parse(readLocal(draftKey) ?? 'null');
@@ -171,9 +176,11 @@ export default function ExecView({ connectionId, readOnly, allowWrite }: ExecVie
               Filter (bắt buộc, không được {'{}'})
               <span className="mongo-field-tools"><button type="button" className="chip-btn" onClick={() => fmt('filter')}>{'{ }'} Format</button></span>
             </span>
-            <textarea className="input mono" rows={4} value={d.filter}
+            <textarea ref={filterRef} className="input mono" rows={4} value={d.filter}
               onChange={(e) => patch({ filter: e.target.value })}
+              title="Chuột phải / Alt+T: chèn thời gian (epoch)"
               placeholder='{"_id": {"$oid": "665f1c…"}}' />
+            {filterTime}
           </label>
         )}
         {spec.body && (
@@ -182,9 +189,11 @@ export default function ExecView({ connectionId, readOnly, allowWrite }: ExecVie
               {spec.body}
               <span className="mongo-field-tools"><button type="button" className="chip-btn" onClick={() => fmt('body')}>{'{ }'} Format</button></span>
             </span>
-            <textarea className="input mono" rows={8} value={d.body}
+            <textarea ref={bodyRef} className="input mono" rows={8} value={d.body}
               onChange={(e) => patch({ body: e.target.value })}
+              title="Chuột phải / Alt+T: chèn thời gian (epoch)"
               placeholder={spec.placeholder} />
+            {bodyTime}
           </label>
         )}
         {canUpsert && (

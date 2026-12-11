@@ -32,6 +32,7 @@ import { listPgDatabases, listPgTables, listPgColumns, type PgTableInfo, type Pg
 import { flattenEsMapping, type EsField } from '@/lib/esDsl';
 import QueryEditor from './QueryEditor';
 import QuerySuggest from '../mongo/QuerySuggest';
+import { useTextareaTimeInsert } from '../TimeInsert';
 import FieldPickInput from '../FieldPickInput';
 import SqlEditor from '../pg/SqlEditor';
 import type { JsonSuggestPick } from '../JsonSuggest';
@@ -80,6 +81,7 @@ function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pg
   otherVars: QueryVar[];
 }) {
   const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const timeNode = useTextareaTimeInsert(taRef, { dialect: 'mongo', scope: 'mongo' });
   const [caret, setCaret] = useState(0);
   const [focused, setFocused] = useState(false);
   const [fmtErr, setFmtErr] = useState<string | null>(null);
@@ -167,7 +169,8 @@ function VarQueryInput({ v, onChange, onRun, esFields, mongoFields, pgTables, pg
         onSelect={track} onClick={track}
         onFocus={(e) => { setFocused(true); track(e); }}
         onBlur={() => setFocused(false)}
-        onKeyDown={onKeyDown} />
+        onKeyDown={onKeyDown} title="Chuột phải / Alt+T: chèn thời gian (epoch)" />
+      {timeNode}
       {focused && <QuerySuggest fields={mongoFields} vars={varNames} value={v.query} caret={caret} onPick={pick} textareaRef={taRef} />}
       {fmtErr && <span className="xerr">⚠ {fmtErr}</span>}
     </div>

@@ -62,6 +62,7 @@ import {
 import { useConsoleSplit } from '@/lib/useConsoleSplit';
 import { defineEsThemes, useEsTheme, ES_MONO } from './esMonaco';
 import ConsoleGripBar from './ConsoleGrip';
+import { addMonacoTimeInsert, useTimeInsert } from '@/components/TimeInsert';
 import ConfirmRunModal from './ConfirmRunModal';
 import ResultBox, { ExpandButton, useResultExpand } from '../ResultBox';
 import ExportModal from './ExportModal';
@@ -326,6 +327,9 @@ export default function ConsoleView({ connection }: ConsoleViewProps) {
   const rx = useResultExpand();
   const theme = useEsTheme();
   const editorRef = useRef<MonacoEditorNs.IStandaloneCodeEditor | null>(null);
+  const timeInsert = useTimeInsert();
+  const connIdRef = useRef(connection.id);
+  connIdRef.current = connection.id;
   const decorationsRef = useRef<string[]>([]);
 
   const [text, setText] = useState('');
@@ -578,6 +582,7 @@ export default function ConsoleView({ connection }: ConsoleViewProps) {
         </div>
 
         <div className="es-con-editor">
+          {timeInsert.node}
           <Editor
             path={`es-console:/${connection.id}.escon`}
             language={LANG}
@@ -592,6 +597,7 @@ export default function ConsoleView({ connection }: ConsoleViewProps) {
               editor.onDidChangeCursorPosition((e) => setCursorLine(e.position.lineNumber));
               editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runRef.current());
               editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyF, () => formatRef.current());
+              addMonacoTimeInsert(editor, monaco, timeInsert.open, () => ({ dialect: 'es', scope: `es:${connIdRef.current}` }));
             }}
             loading={<span className="spinner" aria-hidden />}
             options={{

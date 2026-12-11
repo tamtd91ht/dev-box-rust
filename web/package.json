@@ -17,6 +17,7 @@
     "bot:test": "tsx bot/smoke.test.ts",
     "check:automation": "tsx scripts/check-automation-meta.ts",
     "check:es-vars": "tsx scripts/check-es-query-vars.ts",
+    "check:time-insert": "tsx scripts/check-time-insert.ts",
     "check:rate": "tsx scripts/check-rate-math.ts",
     "check:kafka-cluster": "tsx scripts/check-kafka-cluster.ts",
     "check:mongo-diagnose": "tsx scripts/check-mongo-diagnose.ts",

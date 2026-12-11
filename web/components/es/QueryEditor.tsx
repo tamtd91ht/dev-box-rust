@@ -33,6 +33,7 @@ import {
 } from '@/lib/esDsl';
 import { defineEsThemes, useEsTheme, ES_MONO } from './esMonaco';
 import { hasRefs, maskRefs, varSuggestAt } from '@/lib/esQueryVars';
+import { addMonacoTimeInsert, useTimeInsert } from '@/components/TimeInsert';
 
 const SCHEME = 'es-query';
 
@@ -195,6 +196,8 @@ export interface QueryEditorProps {
   insertVar?: { name: string; field: string; seq: number } | null;
   /** Báo đã chèn xong `seq` — cha nhớ lại để ô mount lại không chèn lần nữa. */
   onInsertDone?: (seq: number) => void;
+  /** Nhớ đơn vị của "🕘 Chèn thời gian" theo scope này (vd connection) + field. */
+  timeScope?: string;
 }
 
 const NO_VARS: QueryVarName[] = [];
@@ -218,7 +221,10 @@ function formatWithVars(text: string) {
   return r.ok ? { ...r, text: restore(r.text) } : r;
 }
 
-export default function QueryEditor({ value, onChange, onRun, fields = [], label, placeholder, mode = 'query', fill = false, varNames = NO_VARS, insertVar = null, onInsertDone }: QueryEditorProps) {
+export default function QueryEditor({ value, onChange, onRun, fields = [], label, placeholder, mode = 'query', fill = false, varNames = NO_VARS, insertVar = null, onInsertDone, timeScope = 'es' }: QueryEditorProps) {
+  const timeInsert = useTimeInsert();
+  const timeScopeRef = useRef(timeScope);
+  timeScopeRef.current = timeScope;
   const theme = useEsTheme();
   const editorRef = useRef<MonacoEditorNs.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
@@ -313,6 +319,7 @@ export default function QueryEditor({ value, onChange, onRun, fields = [], label
             if (model) metaByModel.set(model, { fields, mode, vars: varNames });
             setMounted(true);
             editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runRef.current());
+            addMonacoTimeInsert(editor, monaco, timeInsert.open, () => ({ dialect: 'es', scope: timeScopeRef.current }));
             editor.addAction({
               id: 'es-format-query',
               label: 'Format JSON query',
@@ -364,9 +371,10 @@ export default function QueryEditor({ value, onChange, onRun, fields = [], label
         <p className="es-qed-err">⚠ {formatErr ?? problem}</p>
       )}
       <p className="es-hint es-qed-hint">
-        Ctrl+Space gợi ý · Enter/Tab nhận gợi ý · Tab nhảy chỗ điền · Ctrl+Enter chạy · Shift+Alt+F format
+        Ctrl+Space gợi ý · Enter/Tab nhận gợi ý · Tab nhảy chỗ điền · Ctrl+Enter chạy · Shift+Alt+F format · chuột phải / Alt+T chèn thời gian
         {varNames.length > 0 && <> · gõ <code>{'{{'}</code> để chèn biến, <code>|</code> sau tên biến để chọn hàm xử lý (không bắt buộc)</>}
       </p>
+      {timeInsert.node}
     </div>
   );
 }

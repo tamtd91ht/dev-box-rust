@@ -8,6 +8,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Elastic / Mongo: chuột phải trong ô query → "🕘 Chèn thời gian…" (Alt+T).** Đang gõ `"range": {"createdDate": `
+  thì khỏi phải đi nơi khác đổi `10:00:00 20/11/2026` ra epoch.
+  - Drawer bên phải cho chọn: **Một mốc** (chèn một số) hoặc **Khoảng** (chèn `{"gte": t1, "lte": t2}`, Mongo
+    `{"$gte", "$lte"}`); đơn vị **giây / millis**; múi giờ (mặc định giờ máy).
+  - **Gợi ý nhanh** Hôm nay, Hôm qua, Tuần này, Tuần trước, Tháng này, Tháng trước. Một mốc thì chọn **Đầu ngày**
+    (00:00:00.000) hay **Cuối ngày** (23:59:59.999). Kỳ luôn là trọn kỳ: "Tuần này" = thứ Hai 00:00 → Chủ Nhật 23:59:59.999,
+    kể cả khi tuần chưa hết. Tuần bắt đầu thứ Hai.
+  - **Nhập tay theo pattern** (mặc định `HH:mm:ss dd/MM/yyyy`, có sẵn vài mẫu). Không khớp pattern vẫn đọc được
+    `2026-11-20 10:00`, `20/11/2026`, ISO có offset, hoặc số epoch dán vào. Mỗi ô hiện ngay epoch và thứ / ngày giờ để soát.
+  - Mặc định tự đoán theo chỗ con trỏ: đứng sau `gte` / `$lt`… thì chèn một mốc (sau `lt` / `lte` thì mốc cuối ngày),
+    đứng sau tên field thì chèn khoảng. Đơn vị nhớ theo connection + field. Pattern và múi giờ nhớ chung.
+  - Có ở: Elastic › ô Body _search, Console (Monaco: mục đầu menu chuột phải); Mongo › Filter, Pipeline, tab Exec
+    (Filter / Body), ô query Mongo trong hộp Biến truy vấn. Ô textarea của Mongo thay menu chuột phải mặc định bằng
+    menu riêng: Chèn thời gian, Cắt, Copy, Dán, Chọn hết.
+  _Đã kiểm:_ `npm run check:time-insert` (mốc 6 kỳ gợi ý, kể cả tháng 2 và tuần vắt qua năm; đọc pattern / chỉ ngày /
+  số epoch; đoán field + toán tử với JSON ES và Mongo kiểu khoá không nháy; chuỗi chèn giây / millis), `tsc`,
+  `next build`. _Chưa kiểm:_ bấm thử trong app thật (menu chuột phải Monaco, Dán qua clipboard trong WebView2).
+
 - **Giọng nói › STT: thêm 9 mẫu nhà cung cấp nhận dạng giọng nói.** Ở ⚙ Nhà cung cấp (STT), trước chỉ có mẫu "kiểu
   OpenAI".
   - Dịch vụ: **Groq** (Whisper large-v3 turbo, có gói miễn phí), **Google Gemini** (chép lời bằng `gemini-2.5-flash`,

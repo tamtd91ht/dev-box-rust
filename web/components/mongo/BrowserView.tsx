@@ -70,6 +70,7 @@ import SessionHistory from '../SessionHistory';
 import { recordSession, short, type MongoSession } from '@/lib/sessionHistory';
 import QueryTabBar from '../QueryTabBar';
 import { useQueryTabs } from '@/lib/queryTabs';
+import { useTextareaTimeInsert } from '@/components/TimeInsert';
 import ResultBox, { ExpandButton, useResultExpand } from '../ResultBox';
 
 export interface BrowserViewProps {
@@ -275,6 +276,8 @@ function BrowserViewInner({
   const [jsonError, setJsonError] = useState<string | null>(null);
   const filterRef = useRef<HTMLTextAreaElement>(null);
   const pipelineRef = useRef<HTMLTextAreaElement>(null);
+  const filterTime = useTextareaTimeInsert(filterRef, { dialect: 'mongo', scope: `mongo:${connectionId}` });
+  const pipelineTime = useTextareaTimeInsert(pipelineRef, { dialect: 'mongo', scope: `mongo:${connectionId}` });
   const [caret, setCaret] = useState(0);
   /** Which box the caret sits in — only that one gets suggestions. */
   const [focusBox, setFocusBox] = useState<'filter' | 'pipeline' | null>(null);
@@ -933,7 +936,9 @@ function BrowserViewInner({
                             else if (e.key !== 'Enter' && handleTypeKey('filter', e)) e.preventDefault();
                           }}
                           placeholder='{"tenantId": "t_123", "status": "ACTIVE"}'
+                          title="Chuột phải / Alt+T: chèn thời gian (epoch)"
                         />
+                        {filterTime}
                         {focusBox === 'filter' && (
                           <QuerySuggest
                             fields={fields}
@@ -1031,7 +1036,9 @@ function BrowserViewInner({
                             else if (e.key !== 'Enter' && handleTypeKey('pipeline', e)) e.preventDefault();
                           }}
                           placeholder='[{"$match": {"tenantId": "t_123"}}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]'
+                          title="Chuột phải / Alt+T: chèn thời gian (epoch)"
                         />
+                        {pipelineTime}
                         {focusBox === 'pipeline' && (
                           <QuerySuggest
                             fields={fields}

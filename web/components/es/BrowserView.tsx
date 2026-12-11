@@ -656,6 +656,7 @@ function BrowserSession({
                     varNames={varNames}
                     insertVar={insertVar && insertVar.seq > insertDone.current ? insertVar : null}
                     onInsertDone={(seq) => { insertDone.current = seq; }}
+                    timeScope={`es:${connectionId}`}
                     label={`Body _search — như Kibana Dev Tools (trống = match_all)${fields.length ? ` · ${fields.length} field từ mapping` : ''}`}
                     placeholder='{ "query": { "term": { "field": "value" } }, "aggs": { … }, "sort": [{ "createdAt": "desc" }], "size": 50 }'
                   />
