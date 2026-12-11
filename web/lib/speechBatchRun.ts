@@ -249,7 +249,11 @@ export function createSpeechBatch() {
     if (job.value.length > TTS_MAX_CHARS) throw new Error(`dài ${job.value.length} ký tự — tối đa ${TTS_MAX_CHARS}`);
     const language = job.lang === 'auto' ? guessLang(job.value) : job.lang;
     patchRow(job.lead, { step: 'Đang đọc…' });
-    const via = opts.providerId ? { provider: opts.providerId, partChars: opts.partChars } : {};
+    const via = opts.providerId ? {
+      provider: opts.providerId, partChars: opts.partChars,
+      // Model đọc trên máy tải ở lần dùng đầu.
+      onPrep: (pct: number | null) => patchRow(job.lead, { step: `Đang tải model giọng đọc${pct === null ? '' : ` ${pct}%`}…` }),
+    } : {};
     const blob = await ttsToBlob(job.value, language, (d, t) => patchRow(job.lead, { step: t > 1 ? `Đang đọc… ${d}/${t}` : 'Đang đọc…' }), via);
     if (signal.aborted) throw new Error('Đã dừng.');
     const seconds = await audioSeconds(blob);

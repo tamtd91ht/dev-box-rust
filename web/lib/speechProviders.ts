@@ -2,6 +2,7 @@
 //
 // Mỗi loại (STT, TTS) có MỘT nhà cung cấp mặc định có sẵn, không cần cấu hình:
 //   · STT: Whisper chạy trên máy   · TTS: giọng đọc Google   (lib/speechServer.ts)
+// cùng vài model chạy trên máy (LOCAL_STT_ENGINES / LOCAL_TTS_ENGINES ở lib/speech.ts).
 // Ngoài ra người dùng tự thêm nhà cung cấp tích hợp QUA API bằng một bản cấu
 // hình ĐỘNG hoàn toàn: endpoint, authentication, headers, body, response. Không
 // có dòng code nào viết riêng cho hãng nào — mọi thứ là template + đường dẫn:
@@ -9,7 +10,8 @@
 //   · ĐƯA INPUT VÀO: endpoint / headers / body viết bằng template có biến
 //     {{tên}}. Biến có sẵn theo loại (PROVIDER_VARS) + biến tự đặt (`vars`, vd
 //     model, voice). Body JSON được phân tích rồi mới thay biến nên giá trị tự
-//     được escape đúng; {{x|number}} / {{x|bool}} để ra số / true-false.
+//     được escape đúng; {{x|number}} / {{x|bool}} để ra số / true-false; {{x|xml}} escape
+//     & < > " ' cho body XML / SSML.
 //   · ĐỌC OUTPUT RA: `response` nói kết quả nằm ở đâu — STT: chữ ở một đường dẫn
 //     JSON (vd results[0].alternatives[0].transcript, segments[*].text), cả body,
 //     hoặc URL tới file kết quả; TTS: body là file audio, hoặc base64 / URL (hay
@@ -112,7 +114,10 @@ export const PROVIDER_LIMITS = { maxProviders: 30, maxName: 60, maxTemplate: 20_
 
 // ── Template ─────────────────────────────────────────────────────────────────
 
-const VAR_RE = /\{\{\s*([A-Za-z_][\w.-]*)\s*(?:\|\s*(number|bool|json))?\s*\}\}/g;
+const VAR_RE = /\{\{\s*([A-Za-z_][\w.-]*)\s*(?:\|\s*(number|bool|json|xml))?\s*\}\}/g;
+
+const xmlEscape = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
 /** Tên các biến một template dùng tới. */
 export function templateVars(tpl: string): string[] {
@@ -121,9 +126,9 @@ export function templateVars(tpl: string): string[] {
   return [...out];
 }
 
-/** Thay biến trong một chuỗi (biến lạ → chuỗi rỗng). */
+/** Thay biến trong một chuỗi (biến lạ → chuỗi rỗng). {{x|xml}} escape ký tự đặc biệt của XML. */
 export function fillString(tpl: string, vars: Record<string, string>): string {
-  return tpl.replace(VAR_RE, (_m, name: string) => vars[name] ?? '');
+  return tpl.replace(VAR_RE, (_m, name: string, mod?: string) => (mod === 'xml' ? xmlEscape(vars[name] ?? '') : vars[name] ?? ''));
 }
 
 /** Một giá trị chuỗi trong JSON: nếu CẢ chuỗi là một biến có ép kiểu thì trả đúng kiểu đó. */
@@ -164,7 +169,7 @@ export function parseJsonTemplate(tpl: string): unknown {
     }
     if (ch === '"') { inStr = true; out += ch; continue; }
     if (ch === '{' && tpl[i + 1] === '{') {
-      const m = /^\{\{\s*[A-Za-z_][\w.-]*\s*(?:\|\s*(?:number|bool|json)\s*)?\}\}/.exec(tpl.slice(i));
+      const m = /^\{\{\s*[A-Za-z_][\w.-]*\s*(?:\|\s*(?:number|bool|json|xml)\s*)?\}\}/.exec(tpl.slice(i));
       if (m) { out += JSON.stringify(m[0]); i += m[0].length - 1; continue; }
     }
     out += ch;
@@ -460,6 +465,107 @@ export const PROVIDER_PRESETS: { id: string; label: string; make: () => SpeechPr
         { key: 'speed', value: '1.0' },
         { key: 'emotion', value: 'neutral' },
       ],
+    }),
+  },
+  // ── Mẫu TTS có giọng TIẾNG VIỆT tốt (2026-12). Chỉ điền sẵn cấu hình — khoá API người dùng tự dán. ─────────────────
+  {
+    id: 'fpt-tts',
+    label: 'FPT.AI TTS v5 — giọng Việt (Bắc / Nam), trả link audio',
+    make: () => ({
+      ...blankProvider('tts'),
+      name: 'FPT.AI TTS',
+      endpoint: 'https://api.fpt.ai/hmi/tts/v5',
+      // Khoá lấy ở console.fpt.ai. Body là chữ thuần; giọng + tốc độ đi qua header.
+      auth: { type: 'header', name: 'api_key', value: '' },
+      headers: [{ key: 'voice', value: '{{voice}}' }, { key: 'speed', value: '{{speed}}' }],
+      body: { type: 'raw', template: '{{text}}' },
+      // Trả { async: "<link mp3>" } — file có sau vài giây (tự thử lại khi tải).
+      response: { type: 'url', path: 'async', mime: 'audio/mpeg' },
+      vars: [
+        { key: 'voice', value: 'banmai' }, // banmai / thuminh / leminh / myan (Bắc) · lannhi / linhsan (Nam)…
+        { key: 'speed', value: '0' }, // -3 … 3
+      ],
+      maxChars: 4500,
+    }),
+  },
+  {
+    id: 'google-cloud-tts',
+    label: 'Google Cloud Text-to-Speech — vi-VN Neural2 / Chirp 3 HD',
+    make: () => ({
+      ...blankProvider('tts'),
+      name: 'Google Cloud TTS',
+      endpoint: 'https://texttospeech.googleapis.com/v1/text:synthesize',
+      auth: { type: 'query', name: 'key', value: '' },
+      body: { type: 'json', template: JSON.stringify({
+        input: { text: '{{text}}' },
+        voice: { languageCode: 'vi-VN', name: '{{voice}}' },
+        audioConfig: { audioEncoding: 'MP3', speakingRate: '{{speed|number}}' },
+      }, null, 2) },
+      response: { type: 'base64', path: 'audioContent', mime: 'audio/mpeg' },
+      vars: [
+        { key: 'voice', value: 'vi-VN-Neural2-A' }, // Neural2-A nữ · Neural2-D nam · vi-VN-Chirp3-HD-… tự nhiên hơn
+        { key: 'speed', value: '1.0' },
+      ],
+      // Giới hạn 5000 BYTE / lượt — chữ Việt có dấu ~1,5 byte / ký tự.
+      maxChars: 2500,
+    }),
+  },
+  {
+    id: 'azure-tts',
+    label: 'Azure Speech — vi-VN HoaiMy / NamMinh (Neural)',
+    make: () => ({
+      ...blankProvider('tts'),
+      name: 'Azure Speech TTS',
+      endpoint: 'https://{{region}}.tts.speech.microsoft.com/cognitiveservices/v1',
+      auth: { type: 'header', name: 'Ocp-Apim-Subscription-Key', value: '' },
+      headers: [
+        { key: 'Content-Type', value: 'application/ssml+xml' },
+        { key: 'X-Microsoft-OutputFormat', value: 'audio-24khz-48kbitrate-mono-mp3' },
+        { key: 'User-Agent', value: 'vhs-devbox' },
+      ],
+      // {{text|xml}}: chữ có & < > không làm vỡ SSML.
+      body: { type: 'raw', template: '<speak version="1.0" xml:lang="vi-VN"><voice name="{{voice}}"><prosody rate="{{rate}}">{{text|xml}}</prosody></voice></speak>' },
+      response: { type: 'audio', mime: 'audio/mpeg' },
+      vars: [
+        { key: 'region', value: 'southeastasia' }, // vùng của tài nguyên Speech trên Azure
+        { key: 'voice', value: 'vi-VN-HoaiMyNeural' }, // hoặc vi-VN-NamMinhNeural
+        { key: 'rate', value: '+0%' },
+      ],
+      maxChars: 3000,
+    }),
+  },
+  {
+    id: 'elevenlabs-tts',
+    label: 'ElevenLabs — đa ngôn ngữ gồm tiếng Việt (Flash v2.5)',
+    make: () => ({
+      ...blankProvider('tts'),
+      name: 'ElevenLabs TTS',
+      endpoint: 'https://api.elevenlabs.io/v1/text-to-speech/{{voice}}?output_format=mp3_44100_128',
+      auth: { type: 'header', name: 'xi-api-key', value: '' },
+      body: { type: 'json', template: '{\n  "text": "{{text}}",\n  "model_id": "{{model}}",\n  "language_code": "{{language}}"\n}' },
+      response: { type: 'audio', mime: 'audio/mpeg' },
+      vars: [
+        { key: 'voice', value: '' }, // voice_id — chép từ Voice Library / My Voices
+        { key: 'model', value: 'eleven_flash_v2_5' },
+      ],
+      maxChars: 3000,
+    }),
+  },
+  {
+    id: 'vieneu-tts',
+    label: 'VieNeu-TTS tự dựng (mã nguồn mở, Docker — kiểu OpenAI)',
+    make: () => ({
+      ...blankProvider('tts'),
+      name: 'VieNeu-TTS',
+      // `docker compose -f docker/docker-compose.yml --profile api-cpu up` (hoặc api-gpu) trong repo pnnbao97/VieNeu-TTS.
+      // Bản v4 trả phí: endpoint https://api.vieneu.io/api/v1/audio/speech + khoá ở Bearer.
+      endpoint: 'http://localhost:8000/v1/audio/speech',
+      auth: { type: 'none' },
+      body: { type: 'json', template: '{\n  "model": "{{model}}",\n  "input": "{{text}}",\n  "voice": "{{voice}}",\n  "response_format": "wav"\n}' },
+      response: { type: 'audio', mime: 'audio/wav' },
+      vars: [{ key: 'model', value: 'vieneu-v3-turbo' }, { key: 'voice', value: 'Mai Anh' }],
+      maxChars: 1000,
+      timeoutSec: 180,
     }),
   },
 ];

@@ -9,6 +9,7 @@
 //   POST { action:'stt.cancel', id }                → { ok }
 // TTS — Google translate_tts (chữ được gửi tới Google):
 //   POST { action:'tts', text, lang, provider? }    → { ok, result: { mime, chunks: base64[] } }
+//   POST { action:'tts.prepare', provider }         → { ok, result: TtsPrep }  (model đọc trên máy: tải ở lần đầu)
 //
 // Nhà cung cấp tích hợp qua API (cấu hình động — lib/speechProviders.ts). `provider`
 // ở stt.start / tts là id của một bản cấu hình; bỏ trống hoặc 'default' = mặc định.
@@ -20,7 +21,7 @@
 //                                                      trả kèm phản hồi thô để dò đường dẫn output)
 
 import { NextResponse, type NextRequest } from 'next/server';
-import { sttAppend, sttCancel, sttPoll, sttRun, sttStart, sttStatus, tts } from '@/lib/speechServer';
+import { sttAppend, sttCancel, sttPoll, sttRun, sttStart, sttStatus, tts, ttsPrepare } from '@/lib/speechServer';
 import { providerRemove, providerSave, providerTest, providersList } from '@/lib/speechProviderServer';
 
 export const runtime = 'nodejs';
@@ -43,6 +44,8 @@ export async function POST(req: NextRequest) {
       case 'stt.cancel':
         sttCancel(body?.id);
         return NextResponse.json({ ok: true });
+      case 'tts.prepare':
+        return NextResponse.json({ ok: true, result: ttsPrepare(body?.provider) });
       case 'tts':
         return NextResponse.json({ ok: true, result: await tts(body?.text, body?.lang, body?.provider) });
       case 'providers.list':

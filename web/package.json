@@ -52,6 +52,7 @@
     "check:pptx-text": "tsx scripts/check-pptx-text.ts",
     "check:xlsx-repair": "tsx scripts/check-xlsx-repair.ts",
     "check:speech-tabs": "tsx scripts/check-speech-tabs.ts",
+    "check:speech-tts": "tsx scripts/check-speech-tts.ts",
     "check:api": "tsx scripts/check-api-vars.ts",
     "check:focus": "tsx scripts/check-work-focus.ts",
     "check:univer": "tsx scripts/check-sheet-univer.ts",

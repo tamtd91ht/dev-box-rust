@@ -7,8 +7,7 @@
 // `sherpa-onnx-node` trong tiến trình riêng vì suy luận đồng bộ — chạy trong server thì cả app đứng hình; dừng =
 // cha kill tiến trình này (dừng ngay, trả RAM của model).
 //
-// Model (~240 MB) tải từ Hugging Face ở lần dùng đầu vào data/models/<repo>/ — tải ra file `.part` rồi mới đổi tên,
-// nên tải dở (mất mạng, bị dừng) không để lại file hỏng bị tưởng là model.
+// Model tải từ Hugging Face ở lần dùng đầu vào data/models/<repo>/ (scripts/model-fetch.cjs — dùng chung với TTS).
 //
 // Giao thức (IPC, serialization 'advanced'):
 //   cha → con  { type:'run', id, engine, language, pcm: Buffer(PCM 16 kHz mono 16-bit LE), modelDir, repo, files }
@@ -19,9 +18,9 @@
 
 'use strict';
 
-const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { ensureModel } = require('./model-fetch.cjs');
 
 const SAMPLE_RATE = 16000;
 /** Đoạn dài nhất đưa cho model một lượt (giây) — SenseVoice làm tốt nhất với đoạn ngắn, cắt như Whisper. */
@@ -44,70 +43,6 @@ function armIdle() {
 
 /** Nhường một nhịp cho IPC gửi tin đi (suy luận đồng bộ giữ luồng JS). */
 const tick = () => new Promise((r) => setImmediate(r));
-
-/** Số lần thử lại mỗi file khi kết nối đứt giữa chừng (file lớn ~750 MB hay bị đứt). */
-const DL_RETRIES = 5;
-
-/**
- * Tải các file model còn thiếu (báo % theo tổng dung lượng). Trả thư mục model. Tải vào `<file>.part`; đứt giữa chừng
- * thì thử lại, xin phần CÒN THIẾU bằng HTTP Range (máy chủ không nhận Range thì tải lại từ đầu) — kể cả lần chạy sau
- * (file .part còn lại từ lần bị dừng).
- */
-async function ensureModel(m) {
-  const dir = path.join(m.modelDir, ...m.repo.split('/'));
-  const missing = m.files.filter((f) => !fs.existsSync(path.join(dir, f)));
-  if (!missing.length) return dir;
-  process.send({ type: 'status', id: m.id, status: 'loading', loadPct: 0 });
-  const url = (f) => `https://huggingface.co/${m.repo}/resolve/main/${f}`;
-  const partSize = (f) => { try { return fs.statSync(path.join(dir, `${f}.part`)).size; } catch { return 0; } };
-  // Dung lượng từng file (HEAD) để báo % chung.
-  const sizes = {};
-  for (const f of missing) {
-    const res = await fetch(url(f), { method: 'HEAD', redirect: 'follow' });
-    if (!res.ok) throw new Error(`tải ${f} lỗi HTTP ${res.status}`);
-    sizes[f] = Number(res.headers.get('content-length')) || 0;
-  }
-  const total = Object.values(sizes).reduce((x, y) => x + y, 0);
-  let doneBytes = 0;
-  let lastPct = -1;
-  const report = (cur) => {
-    const pct = total ? Math.min(99, Math.floor(((doneBytes + cur) / total) * 100)) : null;
-    if (pct !== lastPct) { lastPct = pct; process.send({ type: 'status', id: m.id, status: 'loading', loadPct: pct }); }
-  };
-  for (const f of missing) {
-    const part = path.join(dir, `${f}.part`);
-    fs.mkdirSync(path.dirname(part), { recursive: true }); // có file nằm trong thư mục con (tokenizer/…)
-    for (let attempt = 1; ; attempt++) {
-      let have = partSize(f);
-      if (sizes[f] && have >= sizes[f]) break; // đã đủ (lần trước đứt đúng lúc đổi tên)
-      try {
-        const res = await fetch(url(f), { redirect: 'follow', headers: have ? { Range: `bytes=${have}-` } : {} });
-        if (res.status === 416) break; // xin quá cuối file = đã đủ
-        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-        if (have && res.status !== 206) have = 0; // máy chủ không nhận Range → ghi đè từ đầu
-        const out = fs.createWriteStream(part, { flags: have ? 'a' : 'w' });
-        let cur = have;
-        try {
-          for await (const chunk of res.body) {
-            if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
-            cur += chunk.length;
-            report(cur);
-          }
-        } finally {
-          await new Promise((r) => out.end(r));
-        }
-        if (sizes[f] && partSize(f) < sizes[f]) throw new Error('kết nối đứt giữa chừng');
-        break;
-      } catch (e) {
-        if (attempt >= DL_RETRIES) throw new Error(`tải ${f} lỗi sau ${DL_RETRIES} lần thử: ${(e && e.message) || e}`);
-        await new Promise((r) => setTimeout(r, 1500 * attempt));
-      }
-    }
-    fs.renameSync(part, path.join(dir, f));
-    doneBytes += sizes[f] || 0;
-  }
-  return dir;
-}
 
 /** Phần cấu hình riêng của từng engine (tên file khớp `files` của LOCAL_STT_ENGINES). */
 function engineConfig(engine, dir, language) {
@@ -217,7 +152,7 @@ async function run(m) {
     const pcm = new Float32Array(n);
     for (let i = 0; i < n; i++) pcm[i] = raw.readInt16LE(i * 2) / 32768;
 
-    const dir = await ensureModel(m);
+    const dir = await ensureModel(m, (loadPct) => process.send({ type: 'status', id: m.id, status: 'loading', loadPct }));
     process.send({ type: 'status', id: m.id, status: 'loading', loadPct: null });
     await tick();
     const r = recognizer(m.engine || 'sensevoice', dir, m.language);

@@ -1,11 +1,12 @@
 'use client';
 
 // Tab 🔊 TTS của menu Giọng nói (components/SpeechPanel.tsx): dán chữ, nghe thử hoặc tải file. Giọng đọc của Google
-// (cùng nguồn với nút 🔊 của Dịch nhanh — chữ được gửi tới Google) hoặc nhà cung cấp API. Mỗi tab một bản (state +
+// (cùng nguồn với nút 🔊 của Dịch nhanh — chữ được gửi tới Google), model chạy trên máy (LOCAL_TTS_ENGINES — chữ
+// không rời máy, lần đầu tải model) hoặc nhà cung cấp API. Mỗi tab một bản (state +
 // khoá phát riêng: tab này đang đọc không làm tab khác hiện "Dừng").
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { TTS_LANGS, TTS_MAX_CHARS, speaker, ttsToBlob } from '@/lib/speech';
+import { LOCAL_TTS_ENGINES, TTS_LANGS, TTS_MAX_CHARS, speaker, ttsToBlob } from '@/lib/speech';
 import { DEFAULT_PROVIDER, DEFAULT_PROVIDER_NAME, extOfMime, type ProviderKind } from '@/lib/speechProviders';
 import { speechProviders, useSpeechProviders } from '@/lib/useSpeechProviders';
 import SpeechProviderManager from '../SpeechProviderManager';
@@ -39,6 +40,8 @@ export default function TtsCard({ tabId, seed, onBusy }: {
   const [ttsText, setTtsText] = useState(seed ?? '');
   const [ttsLang, setTtsLang] = useState('auto');
   const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null);
+  /** Tạo file mà model trên máy đang tải (lần đầu): % hoặc null. undefined = không tải. */
+  const [exportPrep, setExportPrep] = useState<number | null | undefined>(undefined);
   const [ttsErr, setTtsErr] = useState<string | null>(null);
   const [mp3, setMp3] = useState<{ url: string; name: string } | null>(null);
 
@@ -54,8 +57,9 @@ export default function TtsCard({ tabId, seed, onBusy }: {
 
   const playing = speak.key === SPEAK_KEY;
   const tooLong = ttsText.length > TTS_MAX_CHARS;
-  /** Nhà cung cấp đọc đang chọn (rỗng = Google) + cỡ mỗi lần gọi của nó. */
-  const ttsVia = providers.tts ? { provider: providers.tts.id, partChars: providers.tts.maxChars } : {};
+  /** Nhà cung cấp đọc đang chọn (Google / model trên máy / API) + cỡ mỗi lần gọi của nó. */
+  const choice = providers.ttsChoice;
+  const ttsVia = choice.via;
   const canSpeak = ttsText.trim() !== '' && !tooLong;
 
   const exportMp3 = async () => {
@@ -63,7 +67,8 @@ export default function TtsCard({ tabId, seed, onBusy }: {
     setTtsErr(null);
     setExporting({ done: 0, total: 1 });
     try {
-      const blob = await ttsToBlob(ttsText, ttsLang, (done, total) => setExporting({ done, total }), ttsVia);
+      const blob = await ttsToBlob(ttsText, ttsLang, (done, total) => { setExportPrep(undefined); setExporting({ done, total }); },
+        { ...ttsVia, onPrep: setExportPrep });
       const ext = extOfMime(blob.type);
       const name = `doc-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`;
       setMp3({ url: URL.createObjectURL(blob), name });
@@ -72,6 +77,7 @@ export default function TtsCard({ tabId, seed, onBusy }: {
       setTtsErr((e as Error).message);
     } finally {
       setExporting(null);
+      setExportPrep(undefined);
     }
   };
   useEffect(() => { onBusy(playing || exporting !== null); }, [playing, exporting, onBusy]);
@@ -82,7 +88,9 @@ export default function TtsCard({ tabId, seed, onBusy }: {
       <div className="tools-pane-head">
         🔊 Chữ → Âm thanh{' '}
         <span className="tools-pane-hint">
-          {providers.tts ? `TTS · chữ được gửi tới ${providers.tts.name}` : 'TTS · giọng đọc Google, chữ được gửi tới Google'}
+          {choice.api ? `TTS · chữ được gửi tới ${choice.api.name}`
+            : choice.local ? `TTS · ${choice.local.short} chạy trên máy, chữ không rời máy`
+              : 'TTS · giọng đọc Google, chữ được gửi tới Google'}
         </span>
       </div>
       <div className="epoch-card-body">
@@ -96,9 +104,10 @@ export default function TtsCard({ tabId, seed, onBusy }: {
         <div className="sp-opts">
           <label className="sp-field sp-field-wide">
             <span>Nhà cung cấp</span>
-            <select className="input" value={providers.tts?.id ?? DEFAULT_PROVIDER}
+            <select className="input" value={choice.api?.id ?? choice.local?.provider ?? DEFAULT_PROVIDER}
               onChange={(e) => { speaker.stop(); speechProviders.select('tts', e.target.value); }}>
               <option value={DEFAULT_PROVIDER}>{DEFAULT_PROVIDER_NAME.tts}</option>
+              {LOCAL_TTS_ENGINES.map((e) => <option key={e.id} value={e.provider}>{e.name}</option>)}
               {providers.of('tts').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
@@ -117,6 +126,12 @@ export default function TtsCard({ tabId, seed, onBusy }: {
           </label>
           <span className={`small sp-count${tooLong ? ' over' : ''}`}>{num(ttsText.length)} / {num(TTS_MAX_CHARS)} ký tự</span>
         </div>
+        {choice.local && (
+          <p className="small epoch-note">
+            {choice.local.hint}
+            {choice.local.langs.includes(ttsLang === 'auto' ? 'vi' : ttsLang) ? '' : ` Ngôn ngữ đang chọn không phải tiếng Việt — ${choice.local.short} vẫn đọc bằng giọng tiếng Việt.`}
+          </p>
+        )}
         {tooLong && <p className="small sp-warn" role="alert">Dài quá {num(TTS_MAX_CHARS)} ký tự — cắt bớt hoặc chia làm nhiều lần.</p>}
         {(ttsErr || (speak.error && !playing)) && (
           <div className="sp-error" role="alert"><span>{ttsErr ?? speak.error}</span></div>
@@ -124,11 +139,12 @@ export default function TtsCard({ tabId, seed, onBusy }: {
         <div className="sp-row sp-actions">
           <button className="sp-cta" disabled={!canSpeak && !playing}
             onClick={() => void speaker.speak(SPEAK_KEY, ttsText, ttsLang, ttsVia)}>
-            {playing ? (speak.loading ? '… Đang tải' : '■ Dừng') : '▶ Nghe'}
+            {playing ? (speak.loading ? `… ${speak.note ?? 'Đang tải'}` : '■ Dừng') : '▶ Nghe'}
           </button>
           <button className="ghost sm" disabled={!canSpeak || exporting !== null} onClick={() => void exportMp3()}
-            title="Ghép toàn bộ thành một file MP3 và tải về">
-            {exporting ? `Đang tạo file… ${exporting.done}/${exporting.total}` : '⬇ Tải file'}
+            title="Ghép toàn bộ thành một file âm thanh (MP3 / WAV tuỳ nhà cung cấp) và tải về">
+            {exportPrep !== undefined ? `Đang tải model giọng đọc${exportPrep === null ? '' : ` ${exportPrep}%`}…`
+              : exporting ? `Đang tạo file… ${exporting.done}/${exporting.total}` : '⬇ Tải file'}
           </button>
           <span style={{ flex: 1 }} />
           <button className="ghost sm" disabled={!ttsText} onClick={() => { setTtsText(''); setTtsErr(null); }}>Xoá</button>

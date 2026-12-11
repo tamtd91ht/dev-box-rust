@@ -32,14 +32,19 @@
 // Mỗi request Google đọc ~200 ký tự; ở đây một lượt gọi nhận tối đa TTS_PART
 // ký tự, client tự cắt văn bản dài thành nhiều lượt và phát nối tiếp.
 // LƯU Ý: chữ cần đọc được gửi tới Google.
+//
+// ── TTS trên máy (LOCAL_TTS_ENGINES — Piper tiếng Việt…) ─────────────────────
+// Một tiến trình con scripts/tts-worker.cjs (sherpa-onnx), fork khi cần, tự thoát khi rảnh 10 phút. Model tải ở lần
+// dùng đầu: client gọi `tts.prepare` (bắt đầu tải nền, báo %) cho tới khi ready rồi mới gọi `tts` — tải không nằm
+// trong lượt gọi `tts` nên không vướng hạn 120 s. Trả WAV (client ghép các phần bằng mergeWav).
 
 import { fork, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  LOCAL_STT_ENGINES, localEngineOf, STT_DEFAULT_MODEL, STT_LANGS, STT_LIMITS, STT_MODELS, TTS_PART,
-  type LocalSttEngineId, type SttPoll, type SttStatus,
+  LOCAL_STT_ENGINES, localEngineOf, localTtsOf, STT_DEFAULT_MODEL, STT_LANGS, STT_LIMITS, STT_MODELS, TTS_PART,
+  type LocalSttEngineId, type LocalTtsEngine, type ModelFile, type SttPoll, type SttStatus, type TtsPrep,
 } from './speech';
 import { DEFAULT_PROVIDER } from './speechProviders';
 import { callStt, callTts, providerGet } from './speechProviderServer';
@@ -449,6 +454,12 @@ async function ttsOne(part: string, lang: string, idx: number, total: number): P
 export async function tts(textRaw: unknown, langRaw: unknown, providerRaw?: unknown): Promise<{ mime: string; chunks: string[] }> {
   const text = String(textRaw ?? '').trim();
   if (!text) throw new Error('Không có gì để đọc.');
+  const local = localTtsOf(typeof providerRaw === 'string' ? providerRaw : null);
+  if (local) {
+    if (text.length > local.partChars + 200) throw new Error(`Mỗi lượt đọc của ${local.short} tối đa ${local.partChars} ký tự.`);
+    const wav = await ttsWorkerCall(local, { type: 'run', text });
+    return { mime: 'audio/wav', chunks: [wav.toString('base64')] };
+  }
   if (typeof providerRaw === 'string' && providerRaw && providerRaw !== DEFAULT_PROVIDER) {
     const p = await providerGet(providerRaw, 'tts');
     if (text.length > (p.maxChars ?? 2000) + 200) throw new Error(`Mỗi lượt đọc của ${p.name} tối đa ${p.maxChars ?? 2000} ký tự.`);
@@ -470,4 +481,97 @@ export async function tts(textRaw: unknown, langRaw: unknown, providerRaw?: unkn
     }
   }));
   return { mime: 'audio/mpeg', chunks };
+}
+
+// ── TTS trên máy ─────────────────────────────────────────────────────────────
+
+type TtsWorkerMsg =
+  | { type: 'status'; id: string; loadPct: number | null }
+  | { type: 'ready'; id: string }
+  | { type: 'done'; id: string; wav: Uint8Array }
+  | { type: 'error'; id: string; error: string };
+
+interface TtsStore {
+  child: ChildProcess | null;
+  seq: number;
+  /** Việc đang chờ tiến trình con trả lời, theo id. */
+  pending: Map<string, { resolve: (wav: Buffer | null) => void; reject: (e: Error) => void }>;
+  /** Tải model đang chạy / vừa lỗi, theo engine id. */
+  prep: Map<string, { loadPct: number | null; error: string | null; running: boolean }>;
+}
+
+const gt = globalThis as typeof globalThis & { __ttsLocal?: TtsStore };
+const ttsStore = (): TtsStore => (gt.__ttsLocal ??= { child: null, seq: 0, pending: new Map(), prep: new Map() });
+
+const fileCheck = (f: ModelFile) => (typeof f === 'string' ? f : f.name);
+const ttsCached = (e: LocalTtsEngine) => {
+  const dir = path.join(MODEL_DIR, ...e.repo.split('/'));
+  return e.files.every((f) => existsSync(path.join(dir, ...fileCheck(f).split('/'))));
+};
+
+function ttsChild(): ChildProcess {
+  const st = ttsStore();
+  if (st.child && st.child.connected && st.child.exitCode === null) return st.child;
+  // Như worker() của STT: bản desktop chạy server bằng Electron-làm-Node → con cũng phải ELECTRON_RUN_AS_NODE.
+  const child = fork(path.join(process.cwd(), 'scripts', 'tts-worker.cjs'), [], {
+    cwd: process.cwd(),
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    serialization: 'advanced',
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+  });
+  let stderr = '';
+  // sherpa-onnx ghi cảnh báo (từ không có trong từ điển…) ra stderr — chỉ giữ đuôi để báo khi tiến trình chết.
+  child.stderr?.on('data', (d: Buffer) => { stderr = (stderr + d.toString('utf8')).slice(-600); });
+  child.on('message', (raw) => {
+    const m = raw as TtsWorkerMsg;
+    const p = st.pending.get(m.id);
+    if (m.type === 'status') {
+      for (const [k, v] of st.prep) if (m.id.startsWith(`prep:${k}:`)) v.loadPct = m.loadPct;
+      return;
+    }
+    if (!p) return;
+    st.pending.delete(m.id);
+    if (m.type === 'error') p.reject(new Error(m.error));
+    else p.resolve(m.type === 'done' ? Buffer.from(m.wav) : null);
+  });
+  const gone = (why: string) => {
+    if (st.child !== child) return;
+    st.child = null;
+    const tail = stderr.trim().split('\n').pop();
+    const err = new Error(`Tiến trình đọc giọng nói dừng đột ngột (${why})${tail ? `: ${tail}` : ''}`);
+    for (const p of st.pending.values()) p.reject(err);
+    st.pending.clear();
+  };
+  child.on('error', (e) => gone(e.message));
+  child.on('exit', (code, signal) => gone(signal ? `tín hiệu ${signal}` : `mã ${code}`));
+  st.child = child;
+  return child;
+}
+
+/** Gửi một việc cho tiến trình con; `run` trả WAV, `prepare` trả null. */
+function ttsWorkerCall(e: LocalTtsEngine, msg: { type: 'run'; text: string } | { type: 'prepare' }, id?: string): Promise<Buffer> {
+  const st = ttsStore();
+  const rid = id ?? `tts:${++st.seq}`;
+  return new Promise<Buffer>((resolve, reject) => {
+    st.pending.set(rid, { resolve: (b) => resolve(b ?? Buffer.alloc(0)), reject });
+    ttsChild().send({ ...msg, id: rid, engine: e.id, modelDir: MODEL_DIR, repo: e.repo, files: e.files });
+  });
+}
+
+/** Model TTS trên máy: có rồi → ready; chưa → bắt đầu tải nền (một lần) và báo %. */
+export function ttsPrepare(providerRaw: unknown): TtsPrep {
+  const e = localTtsOf(typeof providerRaw === 'string' ? providerRaw : null);
+  if (!e) throw new Error(`Không phải model đọc chạy trên máy: "${String(providerRaw)}"`);
+  if (ttsCached(e)) return { ready: true, loadPct: null, error: null };
+  const st = ttsStore();
+  const cur = st.prep.get(e.id);
+  if (cur?.running) return { ready: false, loadPct: cur.loadPct, error: null };
+  // Lỗi lần trước: báo một lần rồi cho thử lại ở lần hỏi sau.
+  if (cur?.error) { st.prep.delete(e.id); return { ready: false, loadPct: null, error: cur.error }; }
+  const state = { loadPct: 0 as number | null, error: null as string | null, running: true };
+  st.prep.set(e.id, state);
+  ttsWorkerCall(e, { type: 'prepare' }, `prep:${e.id}:${++st.seq}`)
+    .then(() => { st.prep.delete(e.id); })
+    .catch((err: Error) => { state.running = false; state.error = err.message; });
+  return { ready: false, loadPct: 0, error: null };
 }

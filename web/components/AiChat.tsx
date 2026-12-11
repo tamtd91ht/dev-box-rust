@@ -874,10 +874,9 @@ export default function AiChat({ screen, tabs }: { screen: string; tabs: AiTab[]
                     <span className="aic-spacer" />
                     <button className="aic-act" onClick={() => void copyMsg(m)}>{copied === m.id ? '✓ Đã sao chép' : '⧉ Sao chép'}</button>
                     <button className="aic-act"
-                      onClick={() => void speaker.speak(m.id, mdToSpeech(m.content), 'auto',
-                        speechVia.tts ? { provider: speechVia.tts.id, partChars: speechVia.tts.maxChars } : {})}
-                      title={speak.key === m.id ? 'Dừng đọc' : `Đọc to câu trả lời này (${speechVia.tts ? speechVia.tts.name : 'giọng Google'} — chữ được gửi tới ${speechVia.tts ? speechVia.tts.name : 'Google'})`}>
-                      {speak.key === m.id ? (speak.loading ? '… Đang tải' : '■ Dừng đọc') : '🔊 Đọc'}
+                      onClick={() => void speaker.speak(m.id, mdToSpeech(m.content), 'auto', speechVia.ttsChoice.via)}
+                      title={speak.key === m.id ? 'Dừng đọc' : `Đọc to câu trả lời này (${speechVia.ttsChoice.api ? speechVia.ttsChoice.api.name : speechVia.ttsChoice.local ? `${speechVia.ttsChoice.local.short} chạy trên máy — chữ không rời máy` : 'giọng Google — chữ được gửi tới Google'}${speechVia.ttsChoice.api ? ` — chữ được gửi tới ${speechVia.ttsChoice.api.name}` : ''})`}>
+                      {speak.key === m.id ? (speak.loading ? `… ${speak.note ?? 'Đang tải'}` : '■ Dừng đọc') : '🔊 Đọc'}
                     </button>
                     <button className="aic-act" onClick={() => retry(m.id)} disabled={busy} title="Hỏi lại câu này để nhận câu trả lời khác">↻ Thử lại</button>
                     <button className="aic-act"

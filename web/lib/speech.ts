@@ -99,6 +99,58 @@ export const localEngineOf = (provider?: string | null): LocalSttEngine | null =
 export const sttLangsFor = (provider?: string | null): { id: string; label: string }[] =>
   localEngineOf(provider)?.langs ?? STT_LANGS;
 
+// ── Model TTS chạy TRÊN MÁY bằng sherpa-onnx — "nhà cung cấp" cạnh giọng Google ─
+// Chạy trong tiến trình con scripts/tts-worker.cjs (lib/speechServer). Model tự tải ở lần dùng đầu vào
+// data/models/<repo>/ (scripts/model-fetch.cjs). Tên file phải khớp engineConfig() trong worker. Số đo trong `hint`:
+// 2026-12-11, máy 6 nhân, 2 luồng.
+
+/**
+ * Một file của model: chuỗi = file trong repo Hugging Face; object = tải từ `url` (có `archive` thì `url` là file nén,
+ * giải nén vào thư mục model, `name` là file phải có sau khi giải nén).
+ */
+export type ModelFile = string | { name: string; url: string; archive?: 'tar.bz2' };
+
+export type LocalTtsEngineId = 'piper-vi';
+export interface LocalTtsEngine {
+  id: LocalTtsEngineId;
+  /** id "nhà cung cấp" — đứng cạnh DEFAULT_PROVIDER (Google) và id của nhà cung cấp API. */
+  provider: string;
+  name: string;
+  short: string;
+  repo: string;
+  files: ModelFile[];
+  sizeMb: number;
+  /** Ngôn ngữ đọc được (mã TTS_LANGS). Chọn ngôn ngữ khác thì vẫn đọc bằng giọng này. */
+  langs: string[];
+  /** Ký tự mỗi lượt gọi — nhỏ để phần đầu ra tiếng sớm (đọc ~4 lần nhanh hơn thời gian thực). */
+  partChars: number;
+  hint: string;
+}
+
+const SHERPA_TTS_RELEASE = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/';
+
+export const LOCAL_TTS_ENGINES: LocalTtsEngine[] = [
+  {
+    id: 'piper-vi', provider: 'local:piper-vi', name: 'Piper tiếng Việt (giọng nữ vais1000) — chạy trên máy', short: 'Piper',
+    repo: 'csukuangfj/vits-piper-vi_VN-vais1000-medium',
+    files: [
+      'vi_VN-vais1000-medium.onnx', 'tokens.txt',
+      // sherpa-onnx 2.x bỏ espeak: chữ → âm vị qua từ điển (có thanh điệu) + luật đọc số / ngày tháng.
+      { name: 'lexicon-vi.txt', url: `${SHERPA_TTS_RELEASE}lexicon-vi.txt` },
+      { name: 'vietnamese-tn/vietnamese_tn.fst', url: `${SHERPA_TTS_RELEASE}vietnamese-tn.tar.bz2`, archive: 'tar.bz2' },
+    ],
+    sizeMb: 67,
+    langs: ['vi'],
+    partChars: 400,
+    hint: 'Miễn phí, không cần mạng sau lần tải đầu (~67 MB), chữ không rời máy. Đọc nhanh ~4× thời gian thực, ~270 MB RAM. '
+      + 'Chỉ tiếng Việt, giọng máy hơn dịch vụ đám mây; chữ cái / từ nước ngoài lẻ có thể bị bỏ qua.',
+  },
+];
+
+/** Model TTS trên máy ứng với id nhà cung cấp (null = Google hoặc nhà cung cấp API). */
+export const localTtsOf = (provider?: string | null): LocalTtsEngine | null =>
+  LOCAL_TTS_ENGINES.find((e) => e.provider === provider) ?? null;
+
 export const TTS_LANGS: { id: string; label: string }[] = [
   { id: 'auto', label: 'Tự nhận diện' },
   { id: 'vi', label: 'Tiếng Việt' },
@@ -372,8 +424,11 @@ export function guessLang(text: string): string {
   return 'en';
 }
 
-/** Nhà cung cấp đọc + cỡ mỗi lần gọi. Mặc định: Google, TTS_PART ký tự. */
-export interface TtsVia { provider?: string; partChars?: number }
+/**
+ * Nhà cung cấp đọc + cỡ mỗi lần gọi. Mặc định: Google, TTS_PART ký tự. `provider` là id nhà cung cấp API hoặc model
+ * trên máy (LOCAL_TTS_ENGINES). `onPrep`: model trên máy đang tải ở lần dùng đầu (% hoặc null).
+ */
+export interface TtsVia { provider?: string; partChars?: number; onPrep?: (loadPct: number | null) => void }
 
 /** Cắt văn bản dài thành các phần ≤ `size` ký tự, ưu tiên cuối câu. */
 export function ttsParts(text: string, size = TTS_PART): string[] {
@@ -393,6 +448,27 @@ export function ttsParts(text: string, size = TTS_PART): string[] {
 
 const ttsPart = (text: string, lang: string, provider?: string) =>
   call<{ mime: string; chunks: string[] }>('tts', { text, lang, provider: provider ?? DEFAULT_PROVIDER }, 120_000);
+
+/** Trạng thái model TTS trên máy (xem ttsPrepare ở lib/speechServer.ts). */
+export interface TtsPrep { ready: boolean; loadPct: number | null; error: string | null }
+/** Model TTS trên máy: đã có thì ready; chưa thì bắt đầu tải (chạy nền ở server) và báo %. */
+export const ttsPrepare = (provider: string) => call<TtsPrep>('tts.prepare', { provider });
+
+/**
+ * Nhà cung cấp là model trên máy thì chờ nó tải xong (lần đầu ~67 MB) trước khi đọc — tải nằm ngoài lượt gọi `tts`
+ * nên không vướng hạn 120 s của lượt gọi. `alive()` false (người dùng bấm Dừng) thì thôi chờ.
+ */
+async function ensureTtsModel(via: TtsVia, alive: () => boolean = () => true): Promise<void> {
+  if (!via.provider || !localTtsOf(via.provider)) return;
+  for (;;) {
+    const s = await ttsPrepare(via.provider);
+    if (s.ready) return;
+    if (s.error) throw new Error(`Tải model giọng đọc lỗi: ${s.error}`);
+    via.onPrep?.(s.loadPct);
+    if (!alive()) return;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
 
 function b64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -450,6 +526,7 @@ export async function ttsToBlob(text: string, lang: string, onProgress?: (done: 
   const parts = ttsParts(text, via.partChars);
   if (!parts.length) throw new Error('Không có gì để đọc.');
   const real = lang === 'auto' ? guessLang(text) : lang;
+  await ensureTtsModel(via);
   const bytes: Uint8Array[] = [];
   let mime = '';
   for (let i = 0; i < parts.length; i++) {
@@ -476,6 +553,8 @@ export interface SpeakState {
   /** Đang tải phần đầu, chưa ra tiếng. */
   loading: boolean;
   error: string | null;
+  /** Đang chuẩn bị (vd "Đang tải model giọng đọc 40%") — chỉ có lúc loading. */
+  note?: string | null;
 }
 
 let state: SpeakState = { key: null, loading: false, error: null };
@@ -507,6 +586,14 @@ export const speaker = {
     const real = lang === 'auto' ? guessLang(text) : lang;
     set({ key, loading: true, error: null });
     try {
+      await ensureTtsModel({
+        ...via,
+        onPrep: (pct) => {
+          if (my === token) set({ key, loading: true, error: null, note: `Đang tải model giọng đọc${pct === null ? '' : ` ${pct}%`}…` });
+          via.onPrep?.(pct);
+        },
+      }, () => my === token);
+      if (my !== token) return;
       // Tải trước phần kế tiếp trong lúc đang phát phần hiện tại → không hẫng giữa chừng.
       let pending = ttsPart(parts[0], real, via.provider);
       for (let i = 0; i < parts.length; i++) {

@@ -8,6 +8,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Giọng nói › TTS: giọng đọc tiếng Việt chạy trên máy (Piper) + mẫu nhà cung cấp có giọng Việt tốt.**
+  - Nhà cung cấp mới **"Piper tiếng Việt (giọng nữ vais1000) — chạy trên máy"** cạnh giọng Google, ở tab TTS, nút 🔊 Đọc
+    của trợ lý và Import file. Miễn phí, chữ không rời máy. Chạy bằng `sherpa-onnx-node` (đã có cho STT) trong tiến trình con
+    `scripts/tts-worker.cjs`, tự thoát khi rảnh 10 phút. sherpa-onnx 2.x không còn espeak nên chữ → âm vị qua
+    `lexicon-vi.txt` (có thanh điệu) + luật chuẩn hoá `vietnamese_tn.fst` (đọc số, ngày tháng, giờ), cả hai do sherpa-onnx
+    phát hành. Lần dùng đầu tải ~67 MB vào `data/models/` (client gọi `tts.prepare` rồi chờ, nút hiện "Đang tải model
+    giọng đọc x%"), file `.tar.bz2` giải nén bằng `tar` có sẵn của Windows. Đo trên máy 6 nhân, 2 luồng: đọc ~4× nhanh
+    hơn thời gian thực, ~270 MB RAM; mỗi lượt 400 ký tự để phần đầu ra tiếng sớm. Ra WAV 22 kHz.
+  - Đã thử và **không** đưa vào: hai giọng Piper `vi_VN-25hours_single` / `vivos` (bộ token không có ký hiệu thanh điệu
+    của từ điển → đọc mất dấu); Edge TTS (Microsoft đã thêm token chống dùng ngoài trình duyệt, các thư viện phải dịch
+    ngược để vượt — dùng mẫu Azure chính thức thay, cùng giọng HoaiMy / NamMinh).
+  - Mẫu điền sẵn mới ở ⚙ Nhà cung cấp (TTS): **FPT.AI v5** (giọng Bắc / Nam, trả link `async`), **Google Cloud TTS**
+    (vi-VN Neural2 / Chirp 3 HD, base64), **Azure Speech** (vi-VN-HoaiMyNeural / NamMinhNeural, SSML), **ElevenLabs**
+    (Flash v2.5, `language_code`), **VieNeu-TTS** tự dựng (mã nguồn mở, Docker, kiểu OpenAI `localhost:8000`). Khoá API
+    người dùng tự dán.
+  - Template nhà cung cấp có thêm bộ lọc `{{x|xml}}` (escape & < > " ' — để chữ có ký tự đặc biệt không làm vỡ SSML).
+  - Phần tải model của `scripts/sherpa-worker.cjs` (STT) chuyển sang `scripts/model-fetch.cjs` dùng chung, thêm kiểu file
+    tải từ URL ngoài Hugging Face / file nén.
+  _Đã kiểm:_ `npm run check:speech-tts -- --run` (engine khớp worker, `ttsChoice`, `|xml`, mọi mẫu qua
+  `normalizeProvider`, đọc thật một câu từ thư mục model trống), nghe lại bằng Whisper ra đúng chữ (kể cả số, ngày, giờ),
+  `tsc`, `next build`. _Chưa kiểm:_ bấm thử trong app thật (tab TTS / trợ lý / Import file); các mẫu FPT.AI / Google /
+  Azure / ElevenLabs / VieNeu chưa gọi thật (chưa có khoá) — cấu hình theo tài liệu của hãng, có thể phải chỉnh tên giọng;
+  STT bằng model sherpa-onnx sau khi tách phần tải (chưa chạy lại tải model STT).
+
 - **Xuất Excel: cột "Σ Thống kê từ nguồn khác" (đếm / tổng / trung bình / nhỏ nhất / lớn nhất / đếm giá trị khác
   nhau).** Mỗi dòng của file nhận một CON SỐ tính trên nguồn khác: đang xuất danh sách tenant (Mongo) thì thêm được cột
   "Số cuộc gọi tháng này", "Cuộc gọi lỗi", "Tổng phút gọi", "Lần gọi gần nhất" (ES `calls`), "Số agent đang hoạt

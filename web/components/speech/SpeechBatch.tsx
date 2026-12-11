@@ -24,7 +24,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import ConnectionForm from '../minio/ConnectionForm';
 import FolderPicker from '../FolderPicker';
-import { LOCAL_STT_ENGINES, STT_MODELS, TTS_LANGS, sttLangsFor } from '@/lib/speech';
+import { LOCAL_STT_ENGINES, LOCAL_TTS_ENGINES, STT_MODELS, TTS_LANGS, sttLangsFor } from '@/lib/speech';
 import {
   STATUS_LABEL, TTS_EXPIRY_DAYS, TTS_PREFIX_ROOT, cellText, colLetter, columnStats, dedupeKey, exportBatchXlsx,
   sampleWorkbook, sourceName, type BatchKind, type RowResult, type RowStatus,
@@ -212,7 +212,8 @@ export default function SpeechBatch({ store: speechBatch }: { store: SpeechBatch
 
   // ── Chặn chạy ──────────────────────────────────────────────────────────────
   const sttProvider = providers.stt;
-  const ttsProvider = providers.tts;
+  /** Nhà cung cấp đọc đang dùng: Google / model trên máy / API. */
+  const ttsChoice = providers.ttsChoice;
   /** Model sherpa-onnx trên máy đang chọn (Zipformer / Qwen3-ASR / SenseVoice); null = Whisper hoặc API. */
   const localEng = sttProvider ? null : providers.sttLocal;
   /** Engine trên máy đang chọn cho STT: Whisper, model sherpa-onnx, hoặc null khi dùng API. */
@@ -244,7 +245,7 @@ export default function SpeechBatch({ store: speechBatch }: { store: SpeechBatch
       sttWorkers: Math.min(MAX_STT_WORKERS, Math.max(1, prefs.sttWorkers || 1)),
     }
     : {
-      language, providerId: ttsProvider?.id, providerName: ttsProvider?.name ?? DEFAULT_PROVIDER_NAME.tts, partChars: ttsProvider?.maxChars,
+      language, providerId: ttsChoice.via.provider, providerName: ttsChoice.name, partChars: ttsChoice.via.partChars,
       storage: prefs.store === 'local'
         ? { type: 'local', dir: prefs.localDir.trim() }
         : { type: 'minio', connId: prefs.connId, connName: conn?.name ?? prefs.connId, bucket: prefs.bucket.trim() },
@@ -443,7 +444,7 @@ export default function SpeechBatch({ store: speechBatch }: { store: SpeechBatch
               <span>{kind === 'stt' ? '🎙 Âm thanh → Chữ' : '🔊 Chữ → Âm thanh'}</span>
               <span>cột {colLetter(input.targetCol)} · {headers[input.targetCol]}</span>
               <span>{langList.find((l) => l.id === language)?.label ?? language}</span>
-              <span>{kind === 'stt' && localEng ? localEng.name : (kind === 'stt' ? sttProvider?.name : ttsProvider?.name) ?? DEFAULT_PROVIDER_NAME[kind]}{kind === 'stt' && sttLocal === 'whisper' ? ` · ${STT_MODELS.find((m) => m.id === sttPrefs.model)?.label ?? ''}` : ''}</span>
+              <span>{kind === 'stt' && localEng ? localEng.name : (kind === 'stt' ? sttProvider?.name ?? DEFAULT_PROVIDER_NAME.stt : ttsChoice.name)}{kind === 'stt' && sttLocal === 'whisper' ? ` · ${STT_MODELS.find((m) => m.id === sttPrefs.model)?.label ?? ''}` : ''}</span>
               {kind === 'tts' && <span>lưu {prefs.store === 'local' ? 'máy này' : `MinIO ${prefs.bucket}`}</span>}
               <span>{st.concurrency} song song</span>
               <button className="spb-link" onClick={() => setSetupOpen(true)}>⚙ {busy ? 'Xem thiết lập' : 'Sửa thiết lập'}</button>
@@ -487,10 +488,13 @@ export default function SpeechBatch({ store: speechBatch }: { store: SpeechBatch
             </label>
             <label className="sp-field">
               <span>Nhà cung cấp</span>
-              <select className="input" value={(kind === 'stt' ? sttProvider : ttsProvider)?.id ?? (kind === 'stt' && localEng ? localEng.provider : DEFAULT_PROVIDER)} disabled={busy}
+              <select className="input" value={kind === 'stt'
+                ? sttProvider?.id ?? localEng?.provider ?? DEFAULT_PROVIDER
+                : ttsChoice.api?.id ?? ttsChoice.local?.provider ?? DEFAULT_PROVIDER} disabled={busy}
                 onChange={(e) => speechProviders.select(kind, e.target.value)}>
                 <option value={DEFAULT_PROVIDER}>{DEFAULT_PROVIDER_NAME[kind]}</option>
                 {kind === 'stt' && LOCAL_STT_ENGINES.map((e) => <option key={e.id} value={e.provider}>{e.name}</option>)}
+                {kind === 'tts' && LOCAL_TTS_ENGINES.map((e) => <option key={e.id} value={e.provider}>{e.name}</option>)}
                 {providers.of(kind).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </label>

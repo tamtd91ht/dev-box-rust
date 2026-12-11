@@ -321,7 +321,7 @@ export default function SpeechProviderManager(props: {
                       {`{{${v.name}}}`}
                     </button>
                   ))}
-                  <span className="spm-opt">biến có sẵn — bấm để chép · trong JSON viết {'"{{text}}"'} hay {'{{text}}'} đều được · {'{{x|number}}'} ra số, {'{{x|bool}}'} ra true/false</span>
+                  <span className="spm-opt">biến có sẵn — bấm để chép · trong JSON viết {'"{{text}}"'} hay {'{{text}}'} đều được · {'{{x|number}}'} ra số, {'{{x|bool}}'} ra true/false, {'{{x|xml}}'} escape cho XML / SSML</span>
                 </div>
                 <label className="spm-field spm-narrow">
                   <span>Kiểu body</span>
