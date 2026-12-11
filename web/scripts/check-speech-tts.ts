@@ -1,5 +1,5 @@
 // Kiểm TTS: model đọc chạy trên máy (LOCAL_TTS_ENGINES ↔ scripts/tts-worker.cjs), lựa chọn nhà cung cấp đọc
-// (ttsChoice), bộ lọc {{x|xml}} và các mẫu nhà cung cấp TTS.
+// (ttsChoice), bộ lọc {{x|xml}}, các mẫu nhà cung cấp TTS và PCM thô → WAV (Gemini).
 // Chạy: npm run check:speech-tts            (không mạng, không model)
 //       npm run check:speech-tts -- --run   (tải model thật ~67 MB vào data/models/ nếu chưa có, đọc thử một câu)
 
@@ -9,6 +9,7 @@ import path from 'node:path';
 import { LOCAL_TTS_ENGINES, localTtsOf } from '../lib/speech';
 import { DEFAULT_PROVIDER, PROVIDER_PRESETS, fillJson, fillString, normalizeProvider } from '../lib/speechProviders';
 import { ttsChoice } from '../lib/useSpeechProviders';
+import { callTts, pcmRate } from '../lib/speechProviderServer';
 
 let fail = 0;
 const ok = (name: string, cond: boolean, extra = '') => {
@@ -62,6 +63,40 @@ for (const p of PROVIDER_PRESETS) {
 const azure = normalizeProvider(PROVIDER_PRESETS.find((p) => p.id === 'azure-tts')!.make());
 ok('Azure SSML escape chữ', azure.body.type === 'raw'
   && fillString(azure.body.template, { text: 'A & B', voice: 'vi-VN-HoaiMyNeural', rate: '+0%' }).includes('A &amp; B'));
+// Mẫu JSON điền bằng chính biến của nó ra JSON hợp lệ, {{x|number}} ra số.
+for (const p of PROVIDER_PRESETS) {
+  const n = p.make();
+  if (n.kind !== 'tts' || n.body.type !== 'json') continue;
+  const v = Object.fromEntries([...n.vars.map((x) => [x.key, x.value]), ['text', 'Xin "chào"'], ['language', 'vi']]);
+  let out: unknown = null;
+  try { out = JSON.parse(fillJson(n.body.template, v)); } catch { /* báo ở dưới */ }
+  ok(`mẫu ${p.id} điền ra JSON`, !!out && !JSON.stringify(out).includes('{{') && !/"speed(ingRate)?":null/.test(JSON.stringify(out)),
+    JSON.stringify(out));
+}
+
+// ── PCM thô (Gemini) → WAV ──
+async function checkPcm(): Promise<void> {
+  ok('pcmRate', pcmRate('audio/l16;rate=24000') === 24000 && pcmRate('audio/L16;codec=pcm;rate=16000') === 16000
+    && pcmRate('audio/pcm') === 24000 && pcmRate('audio/mpeg') === null);
+  const gem = normalizeProvider({ ...PROVIDER_PRESETS.find((p) => p.id === 'gemini-tts')!.make(), auth: { type: 'header', name: 'x-goog-api-key', value: 'k' } });
+  const pcm = Buffer.alloc(4800 * 2, 1);
+  let sent: { url: string; body: string } | null = null;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    sent = { url: String(url), body: String(init.body) };
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: pcm.toString('base64') } }] } }] }),
+      { headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    const r = await callTts(gem, 'Xin chào', 'vi');
+    const wav = Buffer.from(r.chunks[0], 'base64');
+    ok('Gemini: PCM bọc thành WAV 24 kHz', r.mime === 'audio/wav' && wav.toString('ascii', 0, 4) === 'RIFF'
+      && wav.readUInt32LE(24) === 24000 && wav.length === 44 + pcm.length, `${r.mime} ${wav.length}`);
+    const s = sent as { url: string; body: string } | null;
+    ok('Gemini: gọi đúng model + giọng', !!s && s.url.includes('/models/gemini-2.5-flash-preview-tts:generateContent')
+      && JSON.parse(s.body).generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName === 'Kore', s?.url);
+  } catch (e) { ok('Gemini: callTts giả lập', false, (e as Error).message); } finally { globalThis.fetch = realFetch; }
+}
 
 // ── --run: đọc thật bằng worker ──
 async function runReal(): Promise<void> {
@@ -88,6 +123,7 @@ async function runReal(): Promise<void> {
 }
 
 (async () => {
+  await checkPcm();
   if (process.argv.includes('--run')) await runReal().catch((e) => ok('worker đọc thật', false, (e as Error).message));
   console.log(fail ? `\n${fail} lỗi` : '\nOK');
   process.exit(fail ? 1 : 0);

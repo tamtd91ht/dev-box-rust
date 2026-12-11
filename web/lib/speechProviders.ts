@@ -275,6 +275,8 @@ export const AUDIO_FORMATS: { mime: string; ext: string; label: string }[] = [
   { mime: 'audio/aac', ext: 'aac', label: 'AAC' },
   { mime: 'audio/flac', ext: 'flac', label: 'FLAC' },
   { mime: 'audio/webm', ext: 'webm', label: 'WebM' },
+  // Không phải file: PCM 16-bit mono thô — server bọc thành WAV (lib/speechProviderServer.ts pcmRate).
+  { mime: 'audio/l16;rate=24000', ext: 'wav', label: 'PCM 16-bit thô 24 kHz (đổi sang WAV)' },
 ];
 
 const EXT_MIME: Record<string, string> = {
@@ -565,6 +567,97 @@ export const PROVIDER_PRESETS: { id: string; label: string; make: () => SpeechPr
       response: { type: 'audio', mime: 'audio/wav' },
       vars: [{ key: 'model', value: 'vieneu-v3-turbo' }, { key: 'voice', value: 'Mai Anh' }],
       maxChars: 1000,
+      timeoutSec: 180,
+    }),
+  },
+  {
+    id: 'gemini-tts',
+    label: 'Google Gemini TTS — đa ngôn ngữ gồm tiếng Việt (khoá AI Studio, có gói miễn phí)',
+    make: () => ({
+      ...blankProvider('tts'),
+      name: 'Gemini TTS',
+      // Khoá lấy ở aistudio.google.com/apikey. Giọng: Kore, Puck, Charon, Aoede, Leda, Zephyr… (30 giọng, tự nói theo
+      // ngôn ngữ của chữ). Có thể ra lệnh phong cách ngay trong chữ: "Đọc chậm rãi, ấm áp: …".
+      endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/{{model}}:generateContent',
+      auth: { type: 'header', name: 'x-goog-api-key', value: '' },
+      body: { type: 'json', template: JSON.stringify({
+        contents: [{ parts: [{ text: '{{text}}' }] }],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: '{{voice}}' } } },
+        },
+      }, null, 2) },
+      // Trả PCM 16-bit 24 kHz thô (inlineData.mimeType = audio/L16;codec=pcm;rate=24000) → server bọc thành WAV.
+      response: { type: 'base64', path: 'candidates[0].content.parts[0].inlineData.data', mime: 'audio/l16;rate=24000' },
+      vars: [
+        { key: 'model', value: 'gemini-2.5-flash-preview-tts' }, // hoặc gemini-2.5-pro-preview-tts
+        { key: 'voice', value: 'Kore' },
+      ],
+      maxChars: 2000,
+      timeoutSec: 120,
+    }),
+  },
+  // ── Máy chủ TTS mã nguồn mở TỰ DỰNG, đều nói chuẩn OpenAI /v1/audio/speech. App không chạy chúng — người dùng tự
+  //    `docker run` rồi chọn mẫu. Endpoint là cổng mặc định của từng dự án.
+  {
+    id: 'openai-edge-tts',
+    label: 'openai-edge-tts tự dựng — giọng Microsoft Edge (vi-VN HoaiMy / NamMinh)',
+    make: () => ({
+      ...blankProvider('tts'),
+      name: 'Edge TTS (openai-edge-tts)',
+      // github.com/travisvn/openai-edge-tts:
+      //   docker run -d -p 5050:5050 -e API_KEY=devbox travisvn/openai-edge-tts:latest
+      // `voice` nhận thẳng tên giọng Edge (xem `edge-tts --list-voices`), hoặc alloy / echo… (tự đổi sang giọng Edge).
+      endpoint: 'http://localhost:5050/v1/audio/speech',
+      auth: { type: 'bearer', token: 'devbox' },
+      body: { type: 'json', template: '{\n  "model": "tts-1",\n  "input": "{{text}}",\n  "voice": "{{voice}}",\n  "response_format": "mp3",\n  "speed": {{speed|number}}\n}' },
+      response: { type: 'audio', mime: 'audio/mpeg' },
+      vars: [
+        { key: 'voice', value: 'vi-VN-HoaiMyNeural' }, // hoặc vi-VN-NamMinhNeural · en-US-AvaMultilingualNeural…
+        { key: 'speed', value: '1.0' }, // 0.25 … 4.0
+      ],
+      maxChars: 3000,
+    }),
+  },
+  {
+    id: 'kokoro-fastapi',
+    label: 'Kokoro-FastAPI tự dựng — Kokoro 82M (Anh / Nhật / Trung…, CHƯA có tiếng Việt)',
+    make: () => ({
+      ...blankProvider('tts'),
+      name: 'Kokoro TTS',
+      // github.com/remsky/Kokoro-FastAPI:
+      //   docker run -d -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest   (GPU: kokoro-fastapi-gpu)
+      // Danh sách giọng: GET http://localhost:8880/v1/audio/voices. Ghép giọng: "af_bella+af_sky".
+      endpoint: 'http://localhost:8880/v1/audio/speech',
+      auth: { type: 'none' },
+      body: { type: 'json', template: '{\n  "model": "kokoro",\n  "input": "{{text}}",\n  "voice": "{{voice}}",\n  "response_format": "mp3",\n  "speed": {{speed|number}}\n}' },
+      response: { type: 'audio', mime: 'audio/mpeg' },
+      vars: [
+        { key: 'voice', value: 'af_heart' }, // a* Anh-Mỹ · b* Anh-Anh · j* Nhật · z* Trung · f* Pháp…
+        { key: 'speed', value: '1.0' },
+      ],
+      maxChars: 2000,
+      timeoutSec: 120,
+    }),
+  },
+  {
+    id: 'openedai-speech',
+    label: 'openedai-speech tự dựng — Piper (tts-1) / Coqui XTTS v2 (tts-1-hd)',
+    make: () => ({
+      ...blankProvider('tts'),
+      name: 'openedai-speech',
+      // github.com/matatonic/openedai-speech: `docker compose up` (bản chỉ Piper: docker-compose.min.yml).
+      // `voice` là tên trong config/voice_to_speaker.yaml — thêm giọng Piper tiếng Việt (vi_VN-vais1000-medium) ở đó.
+      endpoint: 'http://localhost:8000/v1/audio/speech',
+      auth: { type: 'none' },
+      body: { type: 'json', template: '{\n  "model": "{{model}}",\n  "input": "{{text}}",\n  "voice": "{{voice}}",\n  "response_format": "mp3",\n  "speed": {{speed|number}}\n}' },
+      response: { type: 'audio', mime: 'audio/mpeg' },
+      vars: [
+        { key: 'model', value: 'tts-1' }, // tts-1 = Piper (nhanh, CPU) · tts-1-hd = XTTS v2 (cần GPU, không có tiếng Việt)
+        { key: 'voice', value: 'alloy' },
+        { key: 'speed', value: '1.0' },
+      ],
+      maxChars: 2000,
       timeoutSec: 180,
     }),
   },

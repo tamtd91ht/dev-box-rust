@@ -88,11 +88,11 @@ export interface CallDebug {
 }
 
 /** PCM 16 kHz mono 16-bit → file WAV. */
-function wavOf(pcm: Buffer): Buffer {
+function wavOf(pcm: Buffer, rate = SAMPLE_RATE): Buffer {
   const h = Buffer.alloc(44);
   h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8);
   h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
-  h.writeUInt32LE(SAMPLE_RATE, 24); h.writeUInt32LE(SAMPLE_RATE * 2, 28);
+  h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28);
   h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
   return Buffer.concat([h, pcm]);
 }
@@ -293,12 +293,25 @@ function pickMime(cfg: string | undefined, audio: Buffer, hints: { url?: string;
   return { mime: 'audio/mpeg', from: 'không nhận ra — mặc định' };
 }
 
+/** Mime là PCM 16-bit mono thô (audio/L16, audio/pcm) → tần số lấy mẫu (`rate=`, mặc định 24 kHz); không phải → null. */
+export function pcmRate(mime: string): number | null {
+  if (!/^audio\/(l16|pcm)\b/i.test(mime.trim())) return null;
+  const r = Number(/rate=(\d+)/i.exec(mime)?.[1]);
+  return r >= 8000 && r <= 96_000 ? r : 24_000;
+}
+
 /** TTS qua API: một phần chữ → audio base64. */
 export async function callTts(p: SpeechProvider, text: string, language: string, signal?: AbortSignal): Promise<{ mime: string; chunks: string[]; debug: CallDebug }> {
   const { buf, debug, texty } = await doFetch(p, { text, language }, null, signal);
   const r = p.response;
   const done = (audio: Buffer, pick: { mime: string; from: string }) => {
     debug.format = `${pick.mime} (${pick.from})`;
+    // PCM 16-bit thô (vd Gemini: audio/L16;codec=pcm;rate=24000): trình duyệt không phát được → bọc header WAV.
+    const pcm = pcmRate(pick.mime);
+    if (pcm) {
+      debug.format += ` → WAV ${pcm} Hz`;
+      return { mime: 'audio/wav', chunks: [wavOf(audio.subarray(0, audio.length & ~1), pcm).toString('base64')], debug };
+    }
     return { mime: pick.mime, chunks: [audio.toString('base64')], debug };
   };
   if (r.type === 'audio') {

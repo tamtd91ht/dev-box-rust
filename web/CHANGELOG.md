@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Giọng nói › TTS: thêm mẫu nhà cung cấp Google Gemini TTS + ba máy chủ TTS mã nguồn mở tự dựng.**
+  - **Google Gemini TTS** (`gemini-2.5-flash-preview-tts`, khoá AI Studio, có gói miễn phí, đọc được tiếng Việt, 30
+    giọng: Kore, Puck…). Gemini trả PCM 16-bit 24 kHz thô (`audio/L16`) nên server bọc thêm header WAV (`pcmRate` ở
+    `lib/speechProviderServer.ts`). Danh sách định dạng audio có thêm "PCM 16-bit thô 24 kHz (đổi sang WAV)".
+  - **openai-edge-tts** (travisvn, Docker, cổng 5050): giọng Microsoft Edge, có `vi-VN-HoaiMyNeural` /
+    `NamMinhNeural`, miễn phí. App không tự gọi dịch vụ Edge (lý do ở mục Piper bên dưới). Người dùng tự chạy máy chủ
+    này thì dùng được qua mẫu.
+  - **Kokoro-FastAPI** (cổng 8880, Kokoro 82M; chưa có tiếng Việt) và **openedai-speech** (cổng 8000, Piper / XTTS v2).
+    Cả ba đều nói chuẩn OpenAI `/v1/audio/speech`.
+  _Đã kiểm:_ `npm run check:speech-tts` (mọi mẫu qua `normalizeProvider`, body điền ra JSON hợp lệ, Gemini giả lập
+  phản hồi → WAV 24 kHz đúng độ dài, gọi đúng model / giọng), `tsc`. _Chưa kiểm:_ gọi thật cả bốn mẫu (chưa có khoá
+  Gemini, chưa dựng các máy chủ Docker). Cấu hình theo README của từng dự án.
+
 - **Giọng nói › TTS: giọng đọc tiếng Việt chạy trên máy (Piper) + mẫu nhà cung cấp có giọng Việt tốt.**
   - Nhà cung cấp mới **"Piper tiếng Việt (giọng nữ vais1000) — chạy trên máy"** cạnh giọng Google, ở tab TTS, nút 🔊 Đọc
     của trợ lý và Import file. Miễn phí, chữ không rời máy. Chạy bằng `sherpa-onnx-node` (đã có cho STT) trong tiến trình con
