@@ -34,6 +34,7 @@ mod downloads;
 mod guest_fetch;
 mod lifecycle;
 mod notify;
+mod open_link;
 mod remote;
 mod shortcuts;
 
@@ -42,6 +43,7 @@ pub use downloads::*;
 pub use guest_fetch::*;
 pub use lifecycle::*;
 pub use notify::*;
+pub use open_link::*;
 pub use remote::*;
 pub use shortcuts::*;
 

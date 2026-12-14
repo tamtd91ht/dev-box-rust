@@ -29,6 +29,7 @@ fn main() {
                 "ws_google_export",
                 "ws_html_to_pdf",
                 "ws_open_remote",
+                "ws_open_chrome",
                 "ws_set_notif_muted",
                 "ws_capture_app",
                 "ws_open_terminal",

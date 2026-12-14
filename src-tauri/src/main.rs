@@ -91,6 +91,7 @@ fn main() {
             features::ws_google_export,
             features::ws_html_to_pdf,
             features::ws_open_remote,
+            features::ws_open_chrome,
             features::ws_set_notif_muted,
             features::ws_capture_app,
             features::ws_open_terminal,

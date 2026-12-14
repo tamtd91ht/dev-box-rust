@@ -412,6 +412,8 @@
     encryptSecret: function (plain) { return inv('ws_encrypt', { plain: String(plain || '') }); },
     decryptSecret: function (b64) { return inv('ws_decrypt', { b64: String(b64 || '') }); },
     openExternal: function (url) { return inv('ws_open_external', { url: String(url) }); },
+    // Mở link ra Chrome ngoài (đang mở → tab mới; chưa mở → bật Chrome; không có Chrome → trình duyệt mặc định).
+    openInChrome: function (url) { return inv('ws_open_chrome', { url: String(url) }); },
     onOpenRequest: on('workspace:openRequest'),
     onOpenInApp: on('workspace:openInApp'),
     onOpenInBrowserTab: on('workspace:openInBrowserTab'),

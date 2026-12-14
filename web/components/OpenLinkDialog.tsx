@@ -3,98 +3,106 @@
 // Bấm link trong tin nhắn Zalo/Telegram → hỏi mở ở đâu.
 //
 // Zalo dựng link trong khung chat bằng handler JS rồi gọi window.open(), chứ
-// không phải <a href> thường — nên click "không ăn gì" nếu popup bị chặn.
-// Main process bắt đúng chỗ đó (electron/main.cjs → setWindowOpenHandler) và
-// gửi URL sang đây. Hai lựa chọn, CẢ HAI đều ở trong app:
+// không phải <a href> thường. Rust bắt đúng chỗ đó (guests.rs → route_popup →
+// kênh `workspace:openRequest`) và gửi URL sang đây. Ba lựa chọn:
 //
-//   📑 Mở trong tab Links   — viewer có PROFILE đăng nhập, cho trang nội bộ
-//                             cần nhớ session (CRM, Jira, admin…)
-//   🌐 Mở trong Browser     — trình duyệt đa tab trong app, xem nhanh rồi đóng
+//   1 🌐 Mở trong Browser của app — trình duyệt đa tab ngay trong DevBox
+//                                    (link Google cần đăng nhập có thêm lối tắt
+//                                    "tab Links" — viewer có profile đăng nhập)
+//   2 🧭 Mở bằng Chrome            — Chrome đang mở thì thành tab mới trong cửa sổ
+//                                    đó, chưa mở thì bật Chrome; máy không có
+//                                    Chrome thì trình duyệt mặc định
+//   3 📋 Copy link
 //
-// KHÔNG có lựa chọn "trình duyệt ngoài": yêu cầu là mọi thứ vẫn xem trong
-// DevBox. Muốn ra Chrome/Edge thật thì dùng nút ↗ trên thanh công cụ của
-// viewer sau khi trang đã mở.
+// VÌ SAO HỘP NÀY TỪNG "KHÔNG HOẠT ĐỘNG": webview của Zalo vẽ ở TẦNG NATIVE, đè lên
+// mọi HTML của trang chính. Hộp thoại có mở nhưng nằm sau Zalo — bấm link thấy
+// "không có gì xảy ra". Nay giữ cờ `popup` (lib/useOverWebview) trong lúc hộp mở:
+// riêng webview bị đẩy đi, thanh công cụ / danh sách tài khoản vẫn nguyên chỗ;
+// `focusHost` lấy lại bàn phím từ guest để phím tắt 1/2/3/Enter/Esc ăn.
 //
-// Cửa sổ Zalo KHÔNG bị đụng tới — nó vẫn chạy nguyên trong webview của nó, còn
-// đăng nhập, còn khung chat. Đây là điểm khác lần sửa trước (loadURL đè lên
-// chính guest Zalo, làm mất chat).
-//
-// Lựa chọn cuối được nhớ trong localStorage và đưa lên làm mặc định (Enter),
-// nhưng KHÔNG bao giờ tự động bỏ qua hộp thoại — cùng một người lúc muốn xem
-// bằng viewer có phiên đăng nhập, lúc chỉ muốn liếc nhanh.
+// Cửa sổ Zalo KHÔNG bị đụng tới — vẫn chạy nguyên trong webview của nó.
+// Lựa chọn lần trước được nhớ (localStorage) làm mặc định cho Enter, nhưng KHÔNG
+// bao giờ tự bỏ qua hộp thoại.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { defaultTargetFor, emitOpenUrl, type OpenTarget } from '@/lib/openTarget';
+import { usePopupOverWebview } from '@/lib/useOverWebview';
 
-const LAST_KEY = 'devbox:open-target:last';
+const LAST_KEY = 'devbox:open-link:last';
+
+type Action = 'app' | 'chrome' | 'copy';
 
 interface Choice {
-  target: OpenTarget;
+  action: Action;
+  key: string;
   icon: string;
   label: string;
   hint: string;
 }
 
 const CHOICES: Choice[] = [
-  {
-    target: 'browser',
-    icon: '🌐',
-    label: 'Mở trong Browser của app',
-    hint: 'Trình duyệt đa tab ngay trong DevBox — xem nhanh rồi đóng',
-  },
-  {
-    target: 'links',
-    icon: '📑',
-    label: 'Mở trong tab Links',
-    hint: 'Viewer có profile đăng nhập — cho trang nội bộ cần nhớ session',
-  },
+  { action: 'app', key: '1', icon: '🌐', label: 'Mở trong Browser của app', hint: 'Tab mới trong trình duyệt của DevBox — xem nhanh, không rời app' },
+  { action: 'chrome', key: '2', icon: '🧭', label: 'Mở bằng Chrome', hint: 'Mở tab mới trong Chrome đang chạy, chưa có thì bật Chrome' },
+  { action: 'copy', key: '3', icon: '📋', label: 'Copy link', hint: 'Chép địa chỉ vào clipboard' },
 ];
 
-const hostOf = (u: string): string => {
+const ACTIONS: Action[] = CHOICES.map((c) => c.action);
+
+function splitUrl(u: string): { host: string; rest: string; secure: boolean } {
   try {
-    return new URL(u).host;
+    const x = new URL(u);
+    return { host: x.host.replace(/^www\./, ''), rest: `${x.pathname === '/' ? '' : x.pathname}${x.search}${x.hash}`, secure: x.protocol === 'https:' };
   } catch {
-    return u;
+    return { host: u, rest: '', secure: false };
   }
-};
+}
+
+async function copyText(t: string): Promise<boolean> {
+  try {
+    if (window.workspace?.copyText) return (await window.workspace.copyText(t)).ok;
+    await navigator.clipboard.writeText(t);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Đổi tab đang xem của DevBox — page.tsx truyền hàm này xuống. */
 type GoTab = (tab: OpenTarget) => void;
 
+type Flash = { kind: 'ok' | 'err'; text: string } | null;
+
 export default function OpenLinkDialog({ onGoTab }: { onGoTab: GoTab }) {
   const [url, setUrl] = useState<string | null>(null);
-  const [remembered, setRemembered] = useState<OpenTarget | null>(null);
-  const firstRef = useRef<HTMLButtonElement | null>(null);
+  const [last, setLast] = useState<Action>('app');
+  const [busy, setBusy] = useState<Action | null>(null);
+  const [flash, setFlash] = useState<Flash>(null);
+  const btnRefs = useRef<Partial<Record<Action, HTMLButtonElement | null>>>({});
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  usePopupOverWebview(!!url, { focusHost: true });
 
   useEffect(() => {
     try {
       const v = localStorage.getItem(LAST_KEY);
-      if (v === 'links' || v === 'browser') setRemembered(v);
+      if (v === 'app' || v === 'chrome' || v === 'copy') setLast(v);
     } catch {
       /* localStorage bị chặn — dùng mặc định */
     }
   }, []);
 
-  // Mặc định của Enter: lựa chọn lần trước nếu có, chưa có thì theo quy tắc
-  // chung (link Google cần đăng nhập → Links, còn lại → Browser).
-  const last: OpenTarget = remembered ?? (url ? defaultTargetFor(url) : 'browser');
-
-  // Main process gửi URL mỗi khi bắt được một link bấm từ workspace.
+  // Rust gửi URL mỗi khi bắt được một link bấm từ workspace.
   useEffect(() => {
-    const off = window.workspace?.onOpenRequest?.((u) => setUrl(u));
+    const off = window.workspace?.onOpenRequest?.((u) => {
+      if (closeTimer.current) clearTimeout(closeTimer.current);
+      setFlash(null);
+      setBusy(null);
+      setUrl(u);
+    });
     return off;
   }, []);
 
-  /**
-   * Mở URL vào một tab trong app.
-   *
-   * Bật tab đích rồi phát yêu cầu MỘT lần. Không cần phát lại sau
-   * requestAnimationFrame như bản trước: emitOpenUrl giữ yêu cầu lại
-   * (xem `pending` trong lib/openTarget.ts) nên tab mount trễ bao lâu cũng
-   * nhận được. Phát lại theo nhịp render là đoán thời điểm — một frame không
-   * đủ cho tab còn phải chạy effect khởi tạo, và đó chính là lý do lần bấm đầu
-   * ra trang trắng.
-   */
+  /** Mở URL vào một tab trong app: bật tab đích rồi phát yêu cầu (openTarget giữ yêu cầu tới khi tab mount xong). */
   const route = useCallback(
     (u: string, target: OpenTarget) => {
       onGoTab(target);
@@ -104,85 +112,161 @@ export default function OpenLinkDialog({ onGoTab }: { onGoTab: GoTab }) {
   );
 
   // window.open() từ chính UI DevBox (nút "mở trên browser" ở tab Google, link
-  // trong Mail, bookmark…). KHÔNG hỏi gì — đây là hành động người dùng đã chủ
-  // động bấm, chỉ cần nó đừng bắn ra Edge/Chrome. Đích theo quy tắc mặc định.
+  // trong Mail, bookmark…). KHÔNG hỏi gì — người dùng đã chủ động bấm.
   useEffect(() => {
     const off = window.workspace?.onOpenInApp?.((u) => route(u, defaultTargetFor(u)));
     return off;
   }, [route]);
 
-  const close = useCallback(() => setUrl(null), []);
+  const close = useCallback(() => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    setUrl(null);
+    setFlash(null);
+    setBusy(null);
+  }, []);
 
-  const pick = useCallback(
-    (target: OpenTarget) => {
+  const remember = (a: Action) => {
+    setLast(a);
+    try {
+      localStorage.setItem(LAST_KEY, a);
+    } catch {
+      /* không nhớ được thì thôi */
+    }
+  };
+
+  /** Hiện kết quả ngắn rồi tự đóng (copy / Chrome — người dùng vẫn đứng ở Zalo). */
+  const flashThenClose = (f: Flash, ms: number) => {
+    setFlash(f);
+    closeTimer.current = setTimeout(close, ms);
+  };
+
+  const run = useCallback(
+    async (a: Action, opts?: { links?: boolean }) => {
       const u = url;
-      if (!u) return;
-      setUrl(null);
-      try {
-        localStorage.setItem(LAST_KEY, target);
-      } catch {
-        /* không nhớ được thì thôi */
+      if (!u || busy) return;
+      remember(a);
+      if (a === 'app') {
+        close();
+        route(u, opts?.links ? 'links' : 'browser');
+        return;
       }
-      setRemembered(target);
-      route(u, target);
+      setBusy(a);
+      if (a === 'copy') {
+        const ok = await copyText(u);
+        setBusy(null);
+        flashThenClose(ok ? { kind: 'ok', text: '✓ Đã copy link vào clipboard' } : { kind: 'err', text: 'Không copy được — thử chọn chữ rồi Ctrl+C' }, ok ? 900 : 2500);
+        return;
+      }
+      // chrome
+      try {
+        const api = window.workspace;
+        const r = api?.openInChrome ? await api.openInChrome(u) : await api?.openExternal?.(u);
+        setBusy(null);
+        if (!r || !r.ok) {
+          setFlash({ kind: 'err', text: r?.error || 'Không mở được trình duyệt ngoài.' });
+          return;
+        }
+        const via = 'via' in r ? r.via : undefined;
+        flashThenClose({ kind: 'ok', text: via === 'default' ? '↗ Không thấy Chrome — đã mở bằng trình duyệt mặc định' : '↗ Đã mở trong Chrome' }, via === 'default' ? 1800 : 900);
+      } catch (e) {
+        setBusy(null);
+        setFlash({ kind: 'err', text: `Không mở được: ${(e as Error).message || e}` });
+      }
     },
-    [url, route],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [url, busy, close, route],
   );
 
-  // Esc đóng; Enter chọn lựa chọn đã dùng lần trước.
+  // Phím: 1/2/3 chọn thẳng, ↑↓ di chuyển, Enter = mục đang focus (mặc định: lần trước), Esc đóng.
   useEffect(() => {
     if (!url) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         close();
-      } else if (e.key === 'Enter') {
+        return;
+      }
+      const c = CHOICES.find((x) => x.key === e.key);
+      if (c) {
         e.preventDefault();
-        pick(last);
+        void run(c.action);
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const cur = ACTIONS.findIndex((a) => btnRefs.current[a] === document.activeElement);
+        const base = cur < 0 ? ACTIONS.indexOf(last) : cur;
+        const next = (base + (e.key === 'ArrowDown' ? 1 : ACTIONS.length - 1)) % ACTIONS.length;
+        btnRefs.current[ACTIONS[next]]?.focus();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [url, last, close, pick]);
+  }, [url, last, close, run]);
 
+  // Focus lựa chọn lần trước → Enter (hành vi mặc định của nút) chọn nó.
   useEffect(() => {
-    if (url) firstRef.current?.focus();
-  }, [url]);
+    if (url) requestAnimationFrame(() => btnRefs.current[last]?.focus());
+  }, [url, last]);
+
+  useEffect(() => () => { if (closeTimer.current) clearTimeout(closeTimer.current); }, []);
 
   if (!url) return null;
+  const { host, rest, secure } = splitUrl(url);
+  const googleLogin = defaultTargetFor(url) === 'links';
 
   return (
-    <div className="modal-backdrop" onClick={close}>
-      <div className="modal open-dlg" onClick={(e) => e.stopPropagation()}>
-        <div className="status-line" style={{ marginBottom: 10 }}>
-          <h3 style={{ margin: 0, flex: 1 }}>Mở liên kết ở đâu?</h3>
-          <button className="ghost sm" onClick={close} title="Bỏ qua (Esc)">
-            ✕
-          </button>
+    <div className="modal-backdrop open-dlg-backdrop" onClick={close}>
+      <div className="modal open-dlg" role="dialog" aria-modal="true" aria-labelledby="open-dlg-title" onClick={(e) => e.stopPropagation()}>
+        <div className="open-dlg-head">
+          <span className="open-dlg-avatar" aria-hidden>{host.slice(0, 1).toUpperCase()}</span>
+          <div className="open-dlg-urlbox" title={url}>
+            <h3 id="open-dlg-title" className="open-dlg-title">Mở liên kết</h3>
+            <div className="open-dlg-url">
+              <span className={`open-dlg-lock${secure ? ' ok' : ''}`} title={secure ? 'HTTPS' : 'Không mã hoá (http)'}>{secure ? '🔒' : '⚠'}</span>
+              <b className="open-dlg-host">{host}</b>
+              <span className="open-dlg-path">{rest}</span>
+            </div>
+          </div>
+          <button className="ghost sm open-dlg-x" onClick={close} title="Đóng (Esc)" aria-label="Đóng">✕</button>
         </div>
 
-        <div className="open-dlg-url" title={url}>
-          <span className="open-dlg-host">{hostOf(url)}</span>
-          <code className="small">{url}</code>
-        </div>
-
-        <div className="open-dlg-opts">
-          {CHOICES.map((c, i) => (
+        <div className="open-dlg-opts" role="menu">
+          {CHOICES.map((c) => (
             <button
-              key={c.target}
-              ref={i === 0 ? firstRef : undefined}
-              className={`open-dlg-opt${c.target === last ? ' is-last' : ''}`}
-              onClick={() => pick(c.target)}
+              key={c.action}
+              role="menuitem"
+              ref={(el) => { btnRefs.current[c.action] = el; }}
+              className={`open-dlg-opt a-${c.action}${c.action === last ? ' is-last' : ''}`}
+              onClick={() => void run(c.action)}
+              disabled={!!busy}
             >
-              <span className="open-dlg-ico">{c.icon}</span>
+              <span className="open-dlg-ico" aria-hidden>{busy === c.action ? <span className="spinner" /> : c.icon}</span>
               <span className="open-dlg-text">
                 <b>{c.label}</b>
                 <span className="open-dlg-hint">{c.hint}</span>
               </span>
-              {c.target === last && <span className="open-dlg-badge">Enter</span>}
+              {c.action === last && <span className="open-dlg-badge" title="Lựa chọn lần trước — bấm Enter">Enter</span>}
+              <kbd className="open-dlg-kbd">{c.key}</kbd>
             </button>
           ))}
         </div>
+
+        {flash ? (
+          <div className={`open-dlg-flash ${flash.kind}`} role="status">{flash.text}</div>
+        ) : (
+          <div className="open-dlg-foot">
+            {googleLogin ? (
+              <button className="open-dlg-alt" onClick={() => void run('app', { links: true })}
+                title="Viewer có profile đăng nhập Google — Docs/Sheets/Drive cần đăng nhập mới xem được">
+                📑 Link Google cần đăng nhập? Mở trong tab Links
+              </button>
+            ) : (
+              <span className="open-dlg-tip"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> chọn nhanh · <kbd>Esc</kbd> đóng</span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

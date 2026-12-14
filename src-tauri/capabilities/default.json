@@ -40,6 +40,7 @@
     "allow-ws-google-export",
     "allow-ws-html-to-pdf",
     "allow-ws-open-remote",
+    "allow-ws-open-chrome",
     "allow-ws-set-notif-muted",
     "allow-ws-capture-app",
     "allow-ws-open-terminal",

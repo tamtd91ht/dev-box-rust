@@ -8108,39 +8108,79 @@ select.input.api-m--get, select.input.api-m--post, select.input.api-m--put, sele
 }
 .tools-media-ico { font-size: 56px; opacity: .7; }
 
-/* ── Hộp thoại "Mở liên kết ở đâu?" ───────────────────────────────────── */
-/* Bấm link trong tin nhắn Zalo/Telegram → chọn mở ở tab Links hay tab Browser. */
-.open-dlg { width: 480px; }
+/* ── Hộp thoại "Mở liên kết" ───────────────────────────────────────────── */
+/* Bấm link trong tin nhắn Zalo/Telegram → Browser của app / Chrome / Copy.
+   Nền ĐẶC (--panel): hộp nổi ngay chỗ webview vừa bị đẩy đi. */
+.open-dlg-backdrop { align-items: flex-start; padding-top: min(18vh, 160px); }
+.open-dlg {
+  width: min(500px, 94vw); padding: 14px; background: var(--panel);
+  border: 1px solid var(--glass-brd); border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .45), 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+  animation: open-dlg-in .16s cubic-bezier(.2, .9, .3, 1.2);
+}
+@keyframes open-dlg-in { from { opacity: 0; transform: translateY(-8px) scale(.97); } }
+.open-dlg-head { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 12px; }
+.open-dlg-avatar {
+  flex: none; width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center;
+  font-weight: 800; font-size: 17px; color: #fff;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 45%, #06b6d4));
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.open-dlg-urlbox { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.open-dlg-title { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .open-dlg-url {
-  display: flex; flex-direction: column; gap: 2px; min-width: 0;
-  padding: 8px 10px; margin-bottom: 10px;
-  border-radius: 9px; background: var(--glass-2);
+  display: flex; align-items: baseline; gap: 5px; min-width: 0; font-size: 13px; line-height: 1.4;
+  padding: 5px 9px; border-radius: 8px; background: var(--glass-2); border: 1px solid var(--glass-brd);
 }
-.open-dlg-host { font-weight: 700; font-size: 12.5px; }
-.open-dlg-url code {
-  color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
+.open-dlg-lock { flex: none; font-size: 11px; color: #e90; }
+.open-dlg-lock.ok { color: var(--ok); }
+.open-dlg-host { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.open-dlg-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; }
+.open-dlg-x { flex: none; margin-top: -2px; }
 .open-dlg-opts { display: flex; flex-direction: column; gap: 6px; }
 .open-dlg-opt {
-  display: flex; align-items: center; gap: 11px; width: 100%; text-align: left;
-  padding: 10px 12px; border-radius: 10px; cursor: pointer;
+  --oc: var(--accent);
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  padding: 10px 12px; border-radius: 12px; cursor: pointer;
   border: 1px solid var(--glass-brd); background: transparent; color: var(--text);
+  transition: background .12s, border-color .12s, transform .12s;
 }
-.open-dlg-opt:hover { background: var(--glass-2); }
-.open-dlg-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.open-dlg-opt.a-chrome { --oc: #22a06b; }
+.open-dlg-opt.a-copy { --oc: #8b5cf6; }
+.open-dlg-opt:hover:not(:disabled), .open-dlg-opt:focus-visible {
+  background: color-mix(in srgb, var(--oc) 12%, transparent); border-color: color-mix(in srgb, var(--oc) 55%, transparent);
+  outline: none; transform: translateX(2px);
+}
+.open-dlg-opt:disabled { cursor: default; opacity: .7; }
 /* Lựa chọn đã dùng lần trước — mặc định của Enter. */
-.open-dlg-opt.is-last {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+.open-dlg-opt.is-last { border-color: color-mix(in srgb, var(--oc) 45%, transparent); }
+.open-dlg-ico {
+  flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-size: 18px;
+  background: color-mix(in srgb, var(--oc) 16%, transparent);
 }
-.open-dlg-ico { font-size: 17px; flex: none; width: 20px; text-align: center; }
 .open-dlg-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
-.open-dlg-hint { font-size: 11px; color: var(--muted); }
+.open-dlg-text b { font-size: 13.5px; }
+.open-dlg-hint { font-size: 11.5px; color: var(--muted); }
 .open-dlg-badge {
-  flex: none; font-size: 10px; font-weight: 700; color: var(--accent);
-  padding: 2px 6px; border-radius: 5px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  flex: none; font-size: 10px; font-weight: 700; color: var(--oc);
+  padding: 2px 6px; border-radius: 5px; background: color-mix(in srgb, var(--oc) 16%, transparent);
 }
+.open-dlg kbd, .open-dlg-kbd {
+  flex: none; display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px;
+  border-radius: 5px; border: 1px solid var(--glass-brd); border-bottom-width: 2px;
+  background: var(--glass-2); color: var(--muted); font: 600 11px/1 var(--mono, ui-monospace, monospace);
+}
+.open-dlg-foot { margin-top: 10px; display: flex; justify-content: center; min-height: 22px; }
+.open-dlg-tip { font-size: 11px; color: var(--faint); display: inline-flex; align-items: center; gap: 4px; }
+.open-dlg-tip kbd { min-width: 17px; height: 17px; font-size: 10px; }
+.open-dlg-alt { border: none; background: none; color: var(--accent); font-size: 12px; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.open-dlg-alt:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.open-dlg-flash {
+  margin-top: 10px; padding: 7px 10px; border-radius: 9px; font-size: 12.5px; font-weight: 600; text-align: center;
+  animation: open-dlg-in .14s ease-out;
+}
+.open-dlg-flash.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.open-dlg-flash.err { color: var(--err); background: color-mix(in srgb, var(--err) 14%, transparent); }
 
 /* ── Nền ĐẶC cho lớp nổi trên <webview> ──────────────────────────────
    Mọi thứ nổi trên workspace (Zalo/Messenger/Facebook/…) đều phải dùng

@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Bấm link trong Zalo/Telegram: hộp "Mở liên kết" hiện lại được + 3 lựa chọn.**
+  - Lỗi: hộp hỏi "mở ở đâu" vẫn mở nhưng nằm SAU webview Zalo (WebView2 vẽ đè lên HTML của trang chính) nên bấm
+    link không thấy gì. Nay hộp giữ cờ `popup` của `useOverWebview` (đẩy riêng webview đi, thanh công cụ và tài khoản
+    giữ nguyên) và lấy lại bàn phím từ guest (`focusHost`).
+  - Ba lựa chọn: **1 🌐 Mở trong Browser của app**, **2 🧭 Mở bằng Chrome** (Chrome đang mở thì thành tab mới
+    trong cửa sổ đó, chưa mở thì bật Chrome, máy không có Chrome thì dùng trình duyệt mặc định và báo rõ),
+    **3 📋 Copy link**. Phím 1/2/3, ↑↓, Enter (lựa chọn lần trước), Esc. Link Google cần đăng nhập có thêm lối
+    "Mở trong tab Links".
+  - Lệnh IPC mới `ws_open_chrome` (`src-tauri/src/features/open_link.rs`): tìm chrome.exe qua App Paths (HKCU, HKLM)
+    rồi các thư mục cài mặc định. Chỉ nhận URL http(s) không có khoảng trắng, để URL từ trang web không thành
+    tham số dòng lệnh của Chrome.
+  _Đã kiểm:_ `cargo test` (28, có test chặn URL lạ), `tsc`, `next build`. _Chưa kiểm:_ bấm link thật trong Zalo
+  trên app (hộp nổi trên webview, Chrome nhận tab mới và được đưa lên trước).
+
 - **Công việc › Nhiệm vụ trọng tâm: việc con có trạng thái riêng + màu cho nhiệm vụ và việc con.**
   - Mỗi việc con có 4 trạng thái như nhiệm vụ (○ Chưa làm · ◐ Đang làm · ✓ Hoàn thành · ✕ Đã bỏ), màu riêng
     (bỏ trống = theo màu nhiệm vụ), ghi chú ngắn, đổi thứ tự ↑↓. Dán nhiều dòng vào ô thêm = thêm nhiều việc con một lần.

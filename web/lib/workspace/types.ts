@@ -187,6 +187,10 @@ export interface WorkspaceBridge {
   /** Mở URL bằng trình duyệt ngoài của máy (nút ↗ ở tab Google, link hướng dẫn
    *  trong panel lỗi mail). Optional: preload cũ chưa expose. */
   openExternal?(url: string): Promise<{ ok: boolean; error?: string }>;
+  /** Mở URL bằng CHROME ngoài: Chrome đang mở thì thành tab mới trong cửa sổ đó,
+   *  chưa mở thì khởi động Chrome; máy không có Chrome thì dùng trình duyệt mặc
+   *  định (`via: 'default'`). Chỉ nhận http(s). Optional: bản Electron không có. */
+  openInChrome?(url: string): Promise<{ ok: boolean; via?: 'chrome' | 'default'; error?: string }>;
   /** Bấm link trong tin nhắn Zalo/Telegram → main process hỏi mở ở tab Links
    *  hay tab Browser (components/OpenLinkDialog.tsx). Trả về hàm hủy đăng ký.
    *  Optional: preload cũ chưa expose. */
