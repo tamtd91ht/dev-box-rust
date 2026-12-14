@@ -21,6 +21,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     tham số dòng lệnh của Chrome.
   _Đã kiểm:_ `cargo test` (28, có test chặn URL lạ), `tsc`, `next build`. _Chưa kiểm:_ bấm link thật trong Zalo
   trên app (hộp nổi trên webview, Chrome nhận tab mới và được đưa lên trước).
+  - Sửa: "Mở bằng Chrome" lại mở Edge. Exe đang chạy build ngày 08/12, trước khi có bước tự build lại Rust, nên
+    không bao giờ tự lên bản có `ws_open_chrome`; UI thiếu lệnh đó thì rơi về `openExternal` (trình duyệt mặc định
+    = Edge). Đã build tay exe một lần (từ nay mở lại app là tự build như quy tắc chung). Hộp chọn không còn lặng lẽ
+    mở trình duyệt mặc định khi lõi app thiếu lệnh mở Chrome: báo "tắt hẳn app rồi mở lại để cập nhật".
+    _Đã kiểm:_ `cargo build --release` (exe mới có `ws_open_chrome`), `tsc`. _Chưa kiểm:_ bấm thử trong app sau khi mở lại.
 
 - **Công việc › Nhiệm vụ trọng tâm: việc con có trạng thái riêng + màu cho nhiệm vụ và việc con.**
   - Mỗi việc con có 4 trạng thái như nhiệm vụ (○ Chưa làm · ◐ Đang làm · ✓ Hoàn thành · ✕ Đã bỏ), màu riêng

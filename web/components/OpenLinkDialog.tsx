@@ -160,7 +160,14 @@ export default function OpenLinkDialog({ onGoTab }: { onGoTab: GoTab }) {
       // chrome
       try {
         const api = window.workspace;
-        const r = api?.openInChrome ? await api.openInChrome(u) : await api?.openExternal?.(u);
+        if (!api?.openInChrome) {
+          // Lõi Rust (exe) cũ chưa có lệnh ws_open_chrome: KHÔNG lặng lẽ mở trình duyệt
+          // mặc định (thường là Edge) — nói rõ để người dùng mở lại app.
+          setBusy(null);
+          setFlash({ kind: 'err', text: 'Bản lõi app đang chạy chưa có tính năng mở Chrome — tắt hẳn app rồi mở lại để cập nhật.' });
+          return;
+        }
+        const r = await api.openInChrome(u);
         setBusy(null);
         if (!r || !r.ok) {
           setFlash({ kind: 'err', text: r?.error || 'Không mở được trình duyệt ngoài.' });
