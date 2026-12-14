@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Công việc › Nhiệm vụ trọng tâm: việc con có trạng thái riêng + màu cho nhiệm vụ và việc con.**
+  - Mỗi việc con có 4 trạng thái như nhiệm vụ (○ Chưa làm · ◐ Đang làm · ✓ Hoàn thành · ✕ Đã bỏ), màu riêng
+    (bỏ trống = theo màu nhiệm vụ), ghi chú ngắn, đổi thứ tự ↑↓. Dán nhiều dòng vào ô thêm = thêm nhiều việc con một lần.
+  - Ngay trên thẻ Kanban / dòng Bảng (bấm ▸): xem danh sách việc con, bấm nhãn tròn để đổi trạng thái, "＋ Việc con" để
+    thêm nhanh, không cần mở hộp sửa. Thanh tiến độ chia màu (xong / đang làm), việc "đã bỏ" không tính vào tổng.
+  - Nhiệm vụ có màu nhận diện (12 màu): viền trái + nền nhạt của thẻ, dòng bảng, hộp sửa. Đổi nhanh bằng chấm màu trên thẻ.
+  - Việc con chuyển sang Đang làm / Xong mà nhiệm vụ còn "Chưa làm" → nhiệm vụ tự thành "Đang làm". Xong hết việc con
+    thì thẻ hiện nút "Đóng nhiệm vụ" (không tự đóng).
+  - Dữ liệu cũ (việc con chỉ có `done`) đọc lại đúng, không cần chuyển đổi. Vẫn lưu trường `done` cho tương thích.
+  _Đã kiểm:_ `npm run check:focus` (17 kiểm tra, có đọc dữ liệu cũ, màu lạ, luật tự chuyển Đang làm), `tsc`, `next build`.
+  _Chưa kiểm:_ bấm thử trong app thật (popover chọn trạng thái / màu trong cột Kanban có cuộn, kéo thẻ khi đang gõ việc con).
+
 - **Elastic / Mongo: chuột phải trong ô query → "🕘 Chèn thời gian…" (Alt+T).** Đang gõ `"range": {"createdDate": `
   thì khỏi phải đi nơi khác đổi `10:00:00 20/11/2026` ra epoch.
   - Drawer bên phải cho chọn: **Một mốc** (chèn một số) hoặc **Khoảng** (chèn `{"gte": t1, "lte": t2}`, Mongo

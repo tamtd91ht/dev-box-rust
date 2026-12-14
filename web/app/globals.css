@@ -10386,14 +10386,19 @@ select.input.api-m--get, select.input.api-m--post, select.input.api-m--put, sele
 .fc-col.st-dropped .fc-col-head { color: var(--muted); }
 .fc-col-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .fc-card {
-  flex: none; border: 1px solid var(--glass-brd); border-left-width: 3px; border-radius: 8px; padding: 8px 10px;
-  background: var(--panel); cursor: pointer; display: flex; flex-direction: column; gap: 6px;
+  --fc-c: var(--accent);
+  flex: none; position: relative; border: 1px solid var(--glass-brd); border-left: 4px solid var(--fc-c); border-radius: 10px;
+  padding: 9px 10px 9px 11px; cursor: pointer; display: flex; flex-direction: column; gap: 6px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--fc-c) 7%, var(--panel)) 0%, var(--panel) 60%);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
+  transition: border-color .12s, box-shadow .15s, transform .15s;
 }
-.fc-card:hover { border-color: var(--glass-brd-hover); }
+.fc-card.tinted { background: linear-gradient(135deg, color-mix(in srgb, var(--fc-c) 14%, var(--panel)) 0%, color-mix(in srgb, var(--fc-c) 3%, var(--panel)) 70%); }
+.fc-card:hover {
+  border-color: color-mix(in srgb, var(--fc-c) 45%, var(--glass-brd)); border-left-color: var(--fc-c);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--fc-c) 18%, transparent); transform: translateY(-1px);
+}
 .fc-card.dragging { opacity: .45; }
-.fc-card.p-urgent { border-left-color: var(--err, #e55); }
-.fc-card.p-high { border-left-color: #e90; }
-.fc-card.p-normal { border-left-color: var(--glass-brd); }
 .fc-card.st-done .fc-card-title, .fc-card.st-dropped .fc-card-title { text-decoration: line-through; color: var(--muted); font-weight: 500; }
 .fc-card.st-dropped { opacity: .65; }
 .fc-card-top { display: flex; align-items: flex-start; gap: 6px; }
@@ -10439,10 +10444,121 @@ select.input.api-m--get, select.input.api-m--post, select.input.api-m--put, sele
 .fc-tagbox { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--glass-brd); background: var(--glass-bg); }
 .fc-taginput { flex: 1; min-width: 120px; background: none; border: none; outline: none; color: var(--text); font-size: 12.5px; padding: 2px; }
 .fc-sugg { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
-.fc-subs { display: flex; flex-direction: column; gap: 4px; }
-.fc-sub { display: flex; align-items: center; gap: 6px; }
-.fc-sub .input { flex: 1; min-width: 0; }
+.fc-subs { display: flex; flex-direction: column; gap: 5px; }
+.fc-sub {
+  --fc-c: var(--accent);
+  display: flex; flex-direction: column; gap: 4px; padding: 4px 6px 4px 8px; border-radius: 8px;
+  border: 1px solid var(--glass-brd); border-left: 3px solid var(--fc-c);
+  background: color-mix(in srgb, var(--fc-c) 6%, transparent);
+}
+.fc-sub.st-done .fc-sub-text, .fc-sub.st-dropped .fc-sub-text { text-decoration: line-through; color: var(--muted); }
+.fc-sub.st-dropped { opacity: .7; }
+.fc-sub-row { display: flex; align-items: center; gap: 5px; }
+.fc-sub-row .fc-sub-text { flex: 1; min-width: 0; }
+.fc-sub-row.add { padding: 2px 6px 2px 9px; }
+.fc-sub-row.add textarea { resize: none; line-height: 1.4; }
+.fc-sub-note { resize: vertical; font-size: 12px; margin-left: 4px; }
+.fc-icon { min-width: 24px; padding: 0 4px; }
+.fc-icon.on { color: var(--accent); }
+.fc-subhead { display: flex; align-items: center; gap: 8px; }
+.fc-subhead-n { font-weight: 500; color: var(--text); font-size: 11.5px; white-space: nowrap; }
+.fc-title-in { font-size: 15px; font-weight: 600; border-left: 4px solid var(--fc-c, var(--accent)); }
 .fc-foot { display: flex; align-items: center; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
+
+/* ── Trạng thái (nhiệm vụ + việc con) ── */
+:root, :root[data-theme='dark'] { --fc-todo: #94a3b8; --fc-doing: #60a5fa; --fc-done: #34d399; --fc-dropped: #6b7280; }
+:root[data-theme='light'] { --fc-todo: #64748b; --fc-doing: #2563eb; --fc-done: #059669; --fc-dropped: #9ca3af; }
+.st-todo { --st: var(--fc-todo); } .st-doing { --st: var(--fc-doing); } .st-done { --st: var(--fc-done); } .st-dropped { --st: var(--fc-dropped); }
+.fc-st {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px 0 6px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--st) 55%, transparent); background: color-mix(in srgb, var(--st) 14%, transparent);
+  color: var(--st); font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; font-style: normal;
+}
+.fc-st > i { font-style: normal; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; font-size: 10px; line-height: 1; }
+.fc-st.st-done > i, .fc-st.st-doing > i { background: var(--st); color: var(--panel); }
+.fc-st:hover:not(:disabled) { background: color-mix(in srgb, var(--st) 24%, transparent); }
+.fc-st.compact { width: 20px; height: 20px; padding: 0; justify-content: center; }
+.fc-st.compact > i { width: 18px; height: 18px; }
+.fc-st.ghosted { opacity: .5; cursor: default; }
+.fc-col.st-todo .fc-col-head { box-shadow: inset 0 -2px 0 var(--fc-todo); }
+.fc-col.st-doing .fc-col-head { box-shadow: inset 0 -2px 0 var(--fc-doing); }
+.fc-col.st-done .fc-col-head { box-shadow: inset 0 -2px 0 var(--fc-done); }
+
+/* ── Popover / menu / ô màu ── */
+.fc-pop {
+  position: fixed; z-index: 10050; padding: 6px; border-radius: 10px; border: 1px solid var(--glass-brd);
+  background: var(--panel); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); animation: fc-pop-in .12s ease-out;
+}
+@keyframes fc-pop-in { from { opacity: 0; transform: translateY(-3px) scale(.98); } }
+.fc-menu { display: flex; flex-direction: column; min-width: 150px; }
+.fc-menu-it {
+  display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: none; border-radius: 6px; background: none;
+  color: var(--text); font-size: 12.5px; cursor: pointer; text-align: left;
+}
+.fc-menu-it:hover { background: color-mix(in srgb, var(--st) 16%, transparent); }
+.fc-menu-it.on { background: color-mix(in srgb, var(--st) 22%, transparent); font-weight: 600; }
+.fc-swatches { display: grid; grid-template-columns: repeat(7, 22px); gap: 6px; }
+.fc-swatches.row { display: flex; flex-wrap: wrap; gap: 7px; }
+.fc-swatch {
+  --fc-c: var(--accent); width: 22px; height: 22px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 2px solid transparent; background: var(--fc-c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .15);
+  transition: transform .1s;
+}
+.fc-swatch:hover { transform: scale(1.12); }
+.fc-swatch.on { border-color: var(--panel); box-shadow: 0 0 0 2px var(--fc-c); }
+.fc-swatch.none { background: repeating-linear-gradient(45deg, var(--glass-2) 0 4px, transparent 4px 8px); border: 1px dashed var(--muted); }
+.fc-swatch.none.on { box-shadow: 0 0 0 2px var(--muted); }
+.fc-dot-btn {
+  --fc-c: var(--accent); flex: none; width: 14px; height: 14px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 2px solid color-mix(in srgb, var(--fc-c) 40%, var(--panel)); background: var(--fc-c); margin-top: 2px;
+}
+.fc-dot-btn.sm { width: 12px; height: 12px; }
+.fc-dot-btn.inherit { background: transparent; border: 2px dashed var(--fc-c); opacity: .7; }
+.fc-dot-btn:hover { transform: scale(1.2); }
+
+/* ── Tiến độ việc con (chia đoạn) ── */
+.fc-seg { display: flex; height: 5px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--fc-todo) 25%, transparent); }
+.fc-seg > i { display: block; height: 100%; transition: width .25s; }
+.fc-seg > .s-done { background: var(--fc-done); }
+.fc-seg > .s-doing { background: var(--fc-doing); }
+.fc-seg.grow { flex: 1; max-width: 260px; }
+.fc-seg.inline { width: 70px; flex: none; }
+
+/* ── Việc con trên thẻ / dòng bảng ── */
+.fc-sublist { display: flex; flex-direction: column; gap: 2px; cursor: default; }
+.fc-subit {
+  --fc-c: var(--accent); display: flex; align-items: center; gap: 6px; padding: 2px 6px 2px 5px; border-radius: 6px;
+  border-left: 3px solid var(--fc-c); background: color-mix(in srgb, var(--fc-c) 7%, transparent); font-size: 12px;
+}
+.fc-subit:hover { background: color-mix(in srgb, var(--fc-c) 14%, transparent); }
+.fc-subit-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; }
+.fc-subit.st-done .fc-subit-text, .fc-subit.st-dropped .fc-subit-text { text-decoration: line-through; color: var(--muted); }
+.fc-subit.st-dropped { opacity: .6; }
+.fc-subit.st-doing .fc-subit-text { font-weight: 600; }
+.fc-subit-note { color: var(--muted); font-size: 11px; }
+.fc-subit .fc-st.compact { width: 18px; height: 18px; }
+.fc-subit .fc-st.compact > i { width: 16px; height: 16px; }
+.fc-more { align-self: flex-start; border: none; background: none; padding: 2px 4px; font-size: 11.5px; color: var(--muted); cursor: pointer; border-radius: 6px; }
+.fc-more:hover { color: var(--text); background: var(--glass-2); }
+.fc-more.add { opacity: 0; transition: opacity .12s; }
+.fc-card:hover .fc-more.add, .fc-subrow .fc-more.add, .fc-sublist:focus-within .fc-more.add { opacity: 1; }
+.fc-sublist:only-child .fc-more.add { opacity: 1; }
+.fc-subadd { font-size: 12px; padding: 3px 6px; }
+.fc-close-hint {
+  align-self: stretch; border: 1px dashed var(--fc-done); background: color-mix(in srgb, var(--fc-done) 12%, transparent);
+  color: var(--fc-done); border-radius: 7px; padding: 3px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+}
+.fc-close-hint:hover { background: color-mix(in srgb, var(--fc-done) 22%, transparent); }
+
+/* ── Bảng: màu + dòng việc con ── */
+.fc-table tr.fc-row-main td:first-child { box-shadow: inset 3px 0 0 var(--fc-c, transparent); }
+.fc-tcell { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.fc-tcell .fc-dot-btn { margin-top: 0; }
+.fc-caret { border: none; background: none; padding: 0 2px; cursor: pointer; color: var(--muted); font-size: 11px; transition: transform .15s; }
+.fc-caret.on { transform: rotate(90deg); color: var(--text); }
+.fc-table tr.fc-subrow td { padding-top: 0; background: color-mix(in srgb, var(--fc-c) 4%, transparent); }
+.fc-table tr.fc-subrow td:first-child { box-shadow: inset 3px 0 0 var(--fc-c, transparent); }
+.fc-table tr.fc-subrow .fc-sublist { max-width: 640px; padding: 4px 0 6px; }
 
 /* Sheet: file bị sửa ngoài app trong khi còn thay đổi chưa lưu */
 .sheet-extbar {

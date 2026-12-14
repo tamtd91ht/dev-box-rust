@@ -13,6 +13,7 @@ delete process.env.MONGO_TOOL_ENABLED;
 
 import {
   mondayOf, addDays, keyOf, shiftKey, periodEnd, periodLabel, isoWeek, validKey, cleanTags, buildItem, patchItem,
+  cleanSubs, subProgress,
 } from '../lib/workFocusCore';
 
 let n = 0;
@@ -88,6 +89,41 @@ async function main() {
     assert.equal(patchItem(next, { periodKey: '2026-10-05' }).carried, 1);
   });
 
+  await ok('việc con: trạng thái riêng, bản cũ chỉ có done vẫn đọc đúng, màu lạ bị bỏ', () => {
+    const subs = cleanSubs([
+      { text: 'cũ xong', done: true },
+      { text: 'cũ chưa' },
+      { text: 'mới', status: 'doing', color: 'teal', note: 'ghi chú' },
+      { text: 'bỏ', status: 'dropped', color: '#fff' },
+      { text: 'sai', status: 'whatever', done: false },
+    ]);
+    assert.deepEqual(subs.map((x) => x.status), ['done', 'todo', 'doing', 'dropped', 'todo']);
+    assert.deepEqual(subs.map((x) => x.done), [true, false, false, false, false]);
+    assert.equal(subs[2].color, 'teal');
+    assert.equal(subs[2].note, 'ghi chú');
+    assert.equal(subs[3].color, '');
+    const p = subProgress(subs);
+    assert.equal(p.total, 4); // việc đã bỏ không tính
+    assert.equal(p.done, 1);
+    assert.equal(p.pct, 25);
+  });
+  await ok('màu nhiệm vụ: mặc định rỗng, khoá lạ bị bỏ, patch đổi được', () => {
+    const it = buildItem({ period: 'week', periodKey: '2026-10-05', title: 'x', color: 'violet' });
+    assert.equal(it.color, 'violet');
+    assert.equal(buildItem({ period: 'week', periodKey: '2026-10-05', title: 'x', color: 'red;}' }).color, '');
+    assert.equal(patchItem(it, { color: 'pink' }).color, 'pink');
+    assert.equal(patchItem(it, { title: 'y' }).color, 'violet');
+  });
+  await ok('việc con bắt đầu làm → nhiệm vụ Chưa làm tự thành Đang làm (trừ khi gửi status riêng)', () => {
+    const it = buildItem({ period: 'week', periodKey: '2026-10-05', title: 'x', subtasks: [{ text: 'a' }] });
+    const sid = it.subtasks[0].id;
+    assert.equal(patchItem(it, { subtasks: [{ id: sid, text: 'a', status: 'doing' }] }).status, 'doing');
+    assert.equal(patchItem(it, { subtasks: [{ id: sid, text: 'a', status: 'todo' }] }).status, 'todo');
+    assert.equal(patchItem(it, { status: 'todo', subtasks: [{ id: sid, text: 'a', status: 'done' }] }).status, 'todo');
+    const done = patchItem(it, { status: 'done' });
+    assert.equal(patchItem(done, { subtasks: [{ id: sid, text: 'a', status: 'doing' }] }).status, 'done');
+  });
+
   // ── Kho local ──────────────────────────────────────────────────────────
   const store = await import('../lib/workFocus');
   await ok('list rỗng: chọn kho local, không có localPending', async () => {
@@ -125,6 +161,12 @@ async function main() {
     assert.equal(it.status, 'todo');
     assert.deepEqual(it.tags, []);
     assert.equal(it.deadline, null);
+    assert.equal(it.color, '');
+    await fs.writeFile(tmp, JSON.stringify({ items: [{ id: 'y', title: 'cũ', period: 'week', periodKey: '2026-10-05', subtasks: [{ id: 's', text: 'a', done: true }] }] }), 'utf8');
+    const old = (await store.listFocus()).items[0].subtasks[0];
+    assert.equal(old.status, 'done');
+    assert.equal(old.color, '');
+    assert.equal(old.note, '');
     await fs.writeFile(tmp, '{not json', 'utf8');
     assert.deepEqual((await store.listFocus()).items, []);
   });

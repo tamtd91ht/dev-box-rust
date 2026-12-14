@@ -1,22 +1,19 @@
 'use client';
 
-// Hộp thêm / sửa MỘT nhiệm vụ trọng tâm: tên, ưu tiên, trạng thái, deadline, dự
-// án, tag, ghi chú, checklist việc con. Nút "Chuyển sang kỳ sau" và "Xóa" chỉ có
-// khi sửa nhiệm vụ đã tồn tại.
+// Hộp thêm / sửa MỘT nhiệm vụ trọng tâm: tên, màu, ưu tiên, trạng thái, deadline, dự
+// án, tag, ghi chú và danh sách VIỆC CON — mỗi việc con có trạng thái riêng (4 bước
+// như nhiệm vụ), màu, ghi chú ngắn, đổi thứ tự được. Nút "Chuyển sang kỳ sau" và
+// "Xóa" chỉ có khi sửa nhiệm vụ đã tồn tại.
 
 import { useCallback, useState } from 'react';
 import { useImageAttach, ImageBar, ImageThumbs } from './WorkImages';
+import { STATUS_META, ColorPicker, ColorRow, StatusPicker, SubBar, colorHex, colorVar } from './FocusBits';
 import {
-  FOCUS_STATUSES, FOCUS_PRIORITIES, periodEnd, cleanTags,
-  type FocusItem, type FocusPeriod, type FocusPriority, type FocusStatus, type FocusSub,
+  FOCUS_STATUSES, FOCUS_PRIORITIES, periodEnd, cleanTags, subProgress,
+  type FocusColor, type FocusItem, type FocusPeriod, type FocusPriority, type FocusStatus, type FocusSub,
 } from '@/lib/workFocusCore';
 
-export const STATUS_META: Record<FocusStatus, { label: string; icon: string }> = {
-  todo: { label: 'Chưa làm', icon: '⏳' },
-  doing: { label: 'Đang làm', icon: '▶' },
-  done: { label: 'Hoàn thành', icon: '✓' },
-  dropped: { label: 'Đã bỏ', icon: '✕' },
-};
+export { STATUS_META };
 
 export const PRIORITY_META: Record<FocusPriority, { label: string; cls: string }> = {
   normal: { label: 'Thường', cls: 'p-normal' },
@@ -34,19 +31,20 @@ export interface FocusDraft {
   status: FocusStatus;
   deadline: string | null;
   subtasks: FocusSub[];
+  color: FocusColor;
 }
 
 export function draftOf(it: FocusItem): FocusDraft {
   return {
     title: it.title, note: it.note, project: it.project, tags: [...it.tags], priority: it.priority,
-    status: it.status, deadline: it.deadline, subtasks: it.subtasks.map((s) => ({ ...s })),
+    status: it.status, deadline: it.deadline, subtasks: it.subtasks.map((s) => ({ ...s })), color: it.color,
   };
 }
 
 export function blankDraft(period: FocusPeriod, key: string): FocusDraft {
   return {
     title: '', note: '', project: '', tags: [], priority: 'normal', status: 'todo',
-    deadline: periodEnd(period, key), subtasks: [],
+    deadline: periodEnd(period, key), subtasks: [], color: '',
   };
 }
 
@@ -72,6 +70,7 @@ export default function FocusModal({
   const [d, setD] = useState<FocusDraft>(initial);
   const [tagIn, setTagIn] = useState('');
   const [subIn, setSubIn] = useState('');
+  const [noteOpen, setNoteOpen] = useState<Set<string>>(() => new Set(initial.subtasks.filter((s) => s.note).map((s) => s.id)));
   const set = (patch: Partial<FocusDraft>) => setD((x) => ({ ...x, ...patch }));
   const setNote = useCallback((note: string) => setD((x) => ({ ...x, note })), []);
   const noteImg = useImageAttach(d.note, setNote);
@@ -81,31 +80,54 @@ export default function FocusModal({
     if (add.length) set({ tags: cleanTags([...d.tags, ...add]) });
     setTagIn('');
   };
+  const newSub = (text: string): FocusSub => ({ id: globalThis.crypto.randomUUID(), text, status: 'todo', done: false, color: '', note: '' });
   const addSub = () => {
-    const text = subIn.trim();
-    if (!text) return;
-    set({ subtasks: [...d.subtasks, { id: globalThis.crypto.randomUUID(), text, done: false }] });
+    // Dán nhiều dòng = thêm nhiều việc con một lần.
+    const lines = subIn.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    if (!lines.length) return;
+    set({ subtasks: [...d.subtasks, ...lines.map(newSub)] });
     setSubIn('');
   };
   const setSub = (id: string, patch: Partial<FocusSub>) =>
     set({ subtasks: d.subtasks.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
+  // Giống server (patchItem): bắt tay vào một việc con thì nhiệm vụ 'Chưa làm' thành 'Đang làm'.
+  const setSubStatus = (id: string, st: FocusStatus) => set({
+    subtasks: d.subtasks.map((s) => (s.id === id ? { ...s, status: st, done: st === 'done' } : s)),
+    ...(d.status === 'todo' && (st === 'doing' || st === 'done') ? { status: 'doing' as FocusStatus } : {}),
+  });
+  const moveSub = (i: number, delta: number) => {
+    const j = i + delta;
+    if (j < 0 || j >= d.subtasks.length) return;
+    const xs = [...d.subtasks];
+    [xs[i], xs[j]] = [xs[j], xs[i]];
+    set({ subtasks: xs });
+  };
+  const toggleNote = (id: string) => setNoteOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const prog = subProgress(d.subtasks);
+  const parentHex = colorHex(d.color);
 
-  // Tag nhập dở trong ô chưa Enter thì vẫn tính khi bấm Lưu — mất tag vì quên Enter là bực nhất.
-  const submit = () => onSave({ ...d, tags: cleanTags([...d.tags, ...cleanTags(tagIn)]), subtasks: subIn.trim()
-    ? [...d.subtasks, { id: globalThis.crypto.randomUUID(), text: subIn.trim(), done: false }] : d.subtasks });
+  // Tag / việc con nhập dở trong ô chưa Enter thì vẫn tính khi bấm Lưu — mất vì quên Enter là bực nhất.
+  const submit = () => {
+    const pending = subIn.split(/\r?\n/).map((x) => x.trim()).filter(Boolean).map(newSub);
+    onSave({ ...d, tags: cleanTags([...d.tags, ...cleanTags(tagIn)]), subtasks: [...d.subtasks, ...pending] });
+  };
 
   return (
     <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <div className="modal fc-modal" onClick={(e) => e.stopPropagation()} style={{ width: 'min(640px, 96vw)' }}>
+      <div className="modal fc-modal" onClick={(e) => e.stopPropagation()} style={{ width: 'min(720px, 96vw)', ...colorVar(parentHex) }}>
         <div className="status-line" style={{ marginBottom: 8 }}>
           <h3 style={{ margin: 0, flex: 1 }}>{isNew ? '🎯 Nhiệm vụ trọng tâm mới' : '🎯 Sửa nhiệm vụ'}</h3>
           <button className="ghost sm" onClick={onClose} disabled={busy}>✕</button>
         </div>
 
         <div className="fc-form">
-          <input className="input" autoFocus placeholder="Tên nhiệm vụ…" value={d.title}
+          <input className="input fc-title-in" autoFocus placeholder="Tên nhiệm vụ…" value={d.title}
             onChange={(e) => set({ title: e.target.value })}
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit(); }} />
+
+          <div className="fc-fld"><span>Màu</span>
+            <ColorRow value={d.color} onChange={(color) => set({ color })} />
+          </div>
 
           <div className="fc-row">
             <label className="fc-fld"><span>Ưu tiên</span>
@@ -165,20 +187,54 @@ export default function FocusModal({
             <ImageThumbs text={d.note} onChange={setNote} />
           </div>
 
-          <div className="fc-fld"><span>Việc con{d.subtasks.length ? ` (${d.subtasks.filter((s) => s.done).length}/${d.subtasks.length})` : ''}</span>
+          <div className="fc-fld">
+            <span className="fc-subhead">
+              Việc con
+              {d.subtasks.length > 0 && (
+                <>
+                  <b className="fc-subhead-n">{prog.done}/{prog.total} xong{prog.doing ? ` · ${prog.doing} đang làm` : ''}</b>
+                  <SubBar subs={d.subtasks} className="grow" />
+                </>
+              )}
+            </span>
             <div className="fc-subs">
-              {d.subtasks.map((s) => (
-                <div key={s.id} className="fc-sub">
-                  <input type="checkbox" checked={s.done} onChange={(e) => setSub(s.id, { done: e.target.checked })} />
-                  <input className="input" value={s.text} onChange={(e) => setSub(s.id, { text: e.target.value })} />
-                  <button type="button" className="ghost sm" onClick={() => set({ subtasks: d.subtasks.filter((x) => x.id !== s.id) })}>✕</button>
+              {d.subtasks.map((s, i) => (
+                <div key={s.id} className={`fc-sub st-${s.status}`} style={colorVar(colorHex(s.color, parentHex))}>
+                  <div className="fc-sub-row">
+                    <StatusPicker value={s.status} onChange={(st) => setSubStatus(s.id, st)} />
+                    <input className="input fc-sub-text" value={s.text} maxLength={200}
+                      onChange={(e) => setSub(s.id, { text: e.target.value })} />
+                    <ColorPicker size="sm" value={s.color} inheritHex={parentHex} inheritLabel="Theo màu nhiệm vụ"
+                      onChange={(color) => setSub(s.id, { color })} />
+                    <button type="button" className={`ghost sm fc-icon${noteOpen.has(s.id) || s.note ? ' on' : ''}`}
+                      title={s.note ? 'Ghi chú (đã có)' : 'Thêm ghi chú'} onClick={() => toggleNote(s.id)}>≡</button>
+                    <button type="button" className="ghost sm fc-icon" title="Lên" disabled={i === 0} onClick={() => moveSub(i, -1)}>↑</button>
+                    <button type="button" className="ghost sm fc-icon" title="Xuống" disabled={i === d.subtasks.length - 1} onClick={() => moveSub(i, 1)}>↓</button>
+                    <button type="button" className="ghost sm fc-icon" title="Xóa việc con"
+                      onClick={() => set({ subtasks: d.subtasks.filter((x) => x.id !== s.id) })}>✕</button>
+                  </div>
+                  {noteOpen.has(s.id) && (
+                    <textarea className="input fc-sub-note" rows={2} maxLength={1000} placeholder="Ghi chú cho việc con này…"
+                      value={s.note} onChange={(e) => setSub(s.id, { note: e.target.value })} />
+                  )}
                 </div>
               ))}
-              <div className="fc-sub">
-                <span aria-hidden style={{ width: 16 }} />
-                <input className="input" placeholder="＋ Thêm việc con, Enter để thêm" value={subIn}
+              <div className="fc-sub-row add">
+                <span className="fc-st compact st-todo ghosted" aria-hidden><i>＋</i></span>
+                <textarea className="input fc-sub-text" rows={1} placeholder="Thêm việc con — Enter để thêm, dán nhiều dòng = nhiều việc con"
+                  value={subIn}
                   onChange={(e) => setSubIn(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addSub(); } }} />
+                  onPaste={(e) => {
+                    const t = e.clipboardData.getData('text');
+                    if (/\n/.test(t.trim())) {
+                      e.preventDefault();
+                      const lines = (subIn + t).split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+                      set({ subtasks: [...d.subtasks, ...lines.map(newSub)] });
+                      setSubIn('');
+                    }
+                  }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addSub(); } }} />
+                <button type="button" className="sm" onClick={addSub} disabled={!subIn.trim()}>Thêm</button>
               </div>
             </div>
           </div>

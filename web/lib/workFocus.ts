@@ -19,7 +19,7 @@ import type { Document } from 'mongodb';
 import { configPath } from './configDir';
 import { MONGO_ENABLED } from './mongoClient';
 import { getWorkConfigView, workColl } from './workTasks';
-import { buildItem, patchItem, FOCUS_STATUSES, type FocusItem, type FocusPriority, type FocusPeriod, type FocusStatus, type FocusSub } from './workFocusCore';
+import { buildItem, patchItem, cleanColor, subStatusOf, FOCUS_STATUSES, type FocusItem, type FocusPriority, type FocusPeriod, type FocusStatus, type FocusSub } from './workFocusCore';
 
 export const FOCUS_COLLECTION = 'devbox_focus';
 
@@ -123,8 +123,12 @@ function normalize(x: Partial<FocusItem>): FocusItem {
     status,
     deadline: typeof x.deadline === 'string' && x.deadline ? x.deadline : null,
     subtasks: Array.isArray(x.subtasks)
-      ? (x.subtasks as Partial<FocusSub>[]).map((s) => ({ id: String(s.id ?? ''), text: String(s.text ?? ''), done: s.done === true }))
+      ? (x.subtasks as Partial<FocusSub>[]).map((s) => {
+        const st = subStatusOf(s); // bản cũ chỉ có `done`
+        return { id: String(s.id ?? ''), text: String(s.text ?? ''), status: st, done: st === 'done', color: cleanColor(s.color), note: String(s.note ?? '') };
+      })
       : [],
+    color: cleanColor(x.color),
     carried: typeof x.carried === 'number' ? x.carried : 0,
     createdAt: typeof x.createdAt === 'number' ? x.createdAt : 0,
     updatedAt: typeof x.updatedAt === 'number' ? x.updatedAt : 0,

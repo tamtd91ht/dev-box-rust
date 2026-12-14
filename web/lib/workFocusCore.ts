@@ -15,7 +15,56 @@ export type FocusPriority = 'normal' | 'high' | 'urgent';
 export const FOCUS_STATUSES: FocusStatus[] = ['todo', 'doing', 'done', 'dropped'];
 export const FOCUS_PRIORITIES: FocusPriority[] = ['normal', 'high', 'urgent'];
 
-export interface FocusSub { id: string; text: string; done: boolean }
+// ── Màu ─────────────────────────────────────────────────────────────────────
+// Mỗi nhiệm vụ / việc con chọn một màu trong bảng cố định (lưu KHOÁ, không lưu mã
+// hex: đổi tông cho hợp theme sau này không phải sửa dữ liệu). '' = không màu
+// (nhiệm vụ: màu accent của theme; việc con: theo màu nhiệm vụ cha).
+export const FOCUS_COLORS = {
+  slate: { label: 'Xám', hex: '#64748b' },
+  red: { label: 'Đỏ', hex: '#ef4444' },
+  orange: { label: 'Cam', hex: '#f97316' },
+  amber: { label: 'Vàng', hex: '#f59e0b' },
+  lime: { label: 'Chanh', hex: '#84cc16' },
+  green: { label: 'Xanh lá', hex: '#22c55e' },
+  teal: { label: 'Xanh ngọc', hex: '#14b8a6' },
+  cyan: { label: 'Xanh trời', hex: '#06b6d4' },
+  blue: { label: 'Xanh dương', hex: '#3b82f6' },
+  indigo: { label: 'Chàm', hex: '#6366f1' },
+  violet: { label: 'Tím', hex: '#8b5cf6' },
+  pink: { label: 'Hồng', hex: '#ec4899' },
+} as const;
+export type FocusColor = keyof typeof FOCUS_COLORS | '';
+export const FOCUS_COLOR_KEYS = Object.keys(FOCUS_COLORS) as Exclude<FocusColor, ''>[];
+export const cleanColor = (v: unknown): FocusColor =>
+  typeof v === 'string' && v in FOCUS_COLORS ? (v as FocusColor) : '';
+
+/**
+ * Việc con: có trạng thái riêng (cùng 4 trạng thái với nhiệm vụ), màu và ghi chú ngắn.
+ * `done` giữ lại cho dữ liệu/đoạn code cũ và luôn = (status === 'done').
+ */
+export interface FocusSub {
+  id: string;
+  text: string;
+  status: FocusStatus;
+  done: boolean;
+  color: FocusColor;
+  note: string;
+}
+
+/** Trạng thái của việc con từ dữ liệu bất kỳ — bản cũ chỉ có `done`. */
+export function subStatusOf(r: { status?: unknown; done?: unknown } | null | undefined): FocusStatus {
+  const st = String(r?.status ?? '');
+  if ((FOCUS_STATUSES as string[]).includes(st)) return st as FocusStatus;
+  return r?.done === true ? 'done' : 'todo';
+}
+
+/** Tiến độ việc con: việc "đã bỏ" không tính vào tổng. */
+export function subProgress(subs: FocusSub[]): { total: number; done: number; doing: number; todo: number; dropped: number; pct: number } {
+  const c = { todo: 0, doing: 0, done: 0, dropped: 0 };
+  for (const s of subs) c[s.status]++;
+  const total = subs.length - c.dropped;
+  return { total, ...c, pct: total ? Math.round((c.done / total) * 100) : 0 };
+}
 
 export interface FocusItem {
   id: string;
@@ -31,6 +80,8 @@ export interface FocusItem {
   /** 'YYYY-MM-DD' hoặc null (không đặt deadline). */
   deadline: string | null;
   subtasks: FocusSub[];
+  /** Màu nhận diện của nhiệm vụ ('' = màu mặc định). */
+  color: FocusColor;
   /** Số lần đã chuyển sang kỳ sau — thấy việc cứ bị lùi mãi thì biết mà xử. */
   carried: number;
   createdAt: number;
@@ -39,7 +90,7 @@ export interface FocusItem {
   doneAt: number | null;
 }
 
-export const LIMITS = { title: 200, note: 5000, project: 80, tag: 40, tags: 20, subs: 50, sub: 200 };
+export const LIMITS = { title: 200, note: 5000, project: 80, tag: 40, tags: 20, subs: 50, sub: 200, subNote: 1000 };
 
 // ── Ngày (giờ địa phương) ───────────────────────────────────────────────────
 
@@ -128,7 +179,7 @@ export function cleanTags(raw: unknown): string[] {
   return out;
 }
 
-function cleanSubs(raw: unknown): FocusSub[] {
+export function cleanSubs(raw: unknown): FocusSub[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const out: FocusSub[] = [];
@@ -138,7 +189,12 @@ function cleanSubs(raw: unknown): FocusSub[] {
     let id = typeof r?.id === 'string' && r.id ? r.id : globalThis.crypto.randomUUID();
     if (seen.has(id)) id = globalThis.crypto.randomUUID();
     seen.add(id);
-    out.push({ id, text, done: r?.done === true });
+    const status = subStatusOf(r);
+    out.push({
+      id, text, status, done: status === 'done',
+      color: cleanColor(r?.color),
+      note: String(r?.note ?? '').slice(0, LIMITS.subNote),
+    });
     if (out.length >= LIMITS.subs) break;
   }
   return out;
@@ -184,6 +240,7 @@ export function buildItem(raw: Record<string, unknown>, now = Date.now()): Focus
     // `'deadline' in raw` để phân biệt "không gửi" (→ mặc định) với "gửi null" (→ cố ý không deadline).
     deadline: 'deadline' in raw ? cleanDeadline(raw.deadline) : periodEnd(period, key),
     subtasks: cleanSubs(raw.subtasks),
+    color: cleanColor(raw.color),
     carried: 0,
     createdAt: now,
     updatedAt: now,
@@ -204,7 +261,15 @@ export function patchItem(cur: FocusItem, raw: Record<string, unknown>, now = Da
   if ('tags' in raw) next.tags = cleanTags(raw.tags);
   if ('priority' in raw) next.priority = pickEnum(raw.priority, FOCUS_PRIORITIES, cur.priority);
   if ('deadline' in raw) next.deadline = cleanDeadline(raw.deadline);
-  if ('subtasks' in raw) next.subtasks = cleanSubs(raw.subtasks);
+  if ('color' in raw) next.color = cleanColor(raw.color);
+  if ('subtasks' in raw) {
+    next.subtasks = cleanSubs(raw.subtasks);
+    // Bắt tay vào một việc con (đang làm / xong) nghĩa là nhiệm vụ đã bắt đầu: tự
+    // chuyển 'Chưa làm' → 'Đang làm', trừ khi client gửi trạng thái riêng cùng lúc.
+    if (!('status' in raw) && cur.status === 'todo' && next.subtasks.some((x) => x.status === 'doing' || x.status === 'done')) {
+      next.status = 'doing';
+    }
+  }
   if ('periodKey' in raw) {
     const key = String(raw.periodKey ?? '');
     if (!validKey(cur.period, key)) throw new Error('Khoá kỳ không hợp lệ.');

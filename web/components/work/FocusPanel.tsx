@@ -3,8 +3,9 @@
 // Tab con NHIỆM VỤ TRỌNG TÂM (trong tab Công việc): danh sách việc QUAN TRỌNG phải
 // xong trong một kỳ — chia hai tab con TUẦN và THÁNG.
 //
-//   · Mỗi nhiệm vụ có deadline (mặc định cuối kỳ), ưu tiên, dự án, tag, ghi chú và
-//     checklist việc con. Quá deadline mà chưa xong thì tô đỏ.
+//   · Mỗi nhiệm vụ có màu, deadline (mặc định cuối kỳ), ưu tiên, dự án, tag, ghi chú
+//     và nhiều VIỆC CON — mỗi việc con có trạng thái riêng + màu, đổi trạng thái / thêm
+//     ngay trên thẻ (không cần mở hộp sửa). Quá deadline mà chưa xong thì tô đỏ.
 //   · Hai cách xem: KANBAN (4 cột theo trạng thái, kéo thả thẻ để đổi trạng thái) và
 //     BẢNG (sắp xếp theo cột, đổi trạng thái ngay trên dòng). Lọc chung cho cả hai:
 //     từ khoá (không dấu), tag (nhiều tag = phải có đủ), dự án.
@@ -14,12 +15,13 @@
 // tự chọn (lib/workFocus). Nhãn kho + nút cấu hình/đưa dữ liệu local lên Mongo ở
 // thanh trên cùng.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  FOCUS_STATUSES, dstr, keyOf, shiftKey, periodLabel, periodEnd, parseDate,
-  type FocusItem, type FocusPeriod, type FocusPriority, type FocusStatus,
+  FOCUS_STATUSES, dstr, keyOf, shiftKey, periodLabel, periodEnd, parseDate, patchItem, subProgress,
+  type FocusColor, type FocusItem, type FocusPeriod, type FocusPriority, type FocusStatus, type FocusSub,
 } from '@/lib/workFocusCore';
 import FocusModal, { STATUS_META, PRIORITY_META, blankDraft, draftOf, type FocusDraft } from './FocusModal';
+import { ColorPicker, SubBar, SubList, colorHex, colorVar } from './FocusBits';
 
 interface Storage { mode: 'mongo' | 'local'; label: string }
 interface ListResult { items: FocusItem[]; storage: Storage; localPending: number }
@@ -94,6 +96,8 @@ export default function FocusPanel({ action, onConfigureMongo }: {
   const [modalErr, setModalErr] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<FocusStatus | null>(null);
+  /** Dòng bảng đang mở danh sách việc con. */
+  const [openRows, setOpenRows] = useState<Set<string>>(() => new Set());
 
   // Nhớ cách xem + kỳ đang xem — đọc SAU mount (đọc lúc render là hydration mismatch).
   useEffect(() => {
@@ -146,7 +150,7 @@ export default function FocusPanel({ action, onConfigureMongo }: {
       if (tagSel.length && !tagSel.every((t) => i.tags.includes(t))) return false;
       if (projSel && i.project !== projSel) return false;
       if (!q) return true;
-      return stripVN(`${i.title} ${i.note} ${i.project} ${i.tags.join(' ')} ${i.subtasks.map((s) => s.text).join(' ')}`).includes(q);
+      return stripVN(`${i.title} ${i.note} ${i.project} ${i.tags.join(' ')} ${i.subtasks.map((s) => `${s.text} ${s.note}`).join(' ')}`).includes(q);
     });
   }, [inPeriod, kw, tagSel, projSel]);
 
@@ -186,6 +190,23 @@ export default function FocusPanel({ action, onConfigureMongo }: {
     replace({ ...it, status }); // lạc quan: kéo thả phải mượt, lỗi thì load lại ở run()
     void run(async () => { await patch(it.id, { status }); });
   };
+
+  /** Sửa danh sách việc con ngay trên thẻ / dòng: áp lạc quan bằng đúng luật của server. */
+  const changeSubs = (it: FocusItem, subtasks: FocusSub[]) => {
+    replace(patchItem(it, { subtasks }));
+    void run(async () => { await patch(it.id, { subtasks }); });
+  };
+  const changeSub = (it: FocusItem, id: string, p: Partial<FocusSub>) =>
+    changeSubs(it, it.subtasks.map((s) => (s.id === id ? { ...s, ...p } : s)));
+  const addSub = (it: FocusItem, text: string) =>
+    changeSubs(it, [...it.subtasks, { id: globalThis.crypto.randomUUID(), text, status: 'todo', done: false, color: '', note: '' }]);
+
+  const setColor = (it: FocusItem, color: FocusColor) => {
+    if (it.color === color) return;
+    replace({ ...it, color });
+    void run(async () => { await patch(it.id, { color }); });
+  };
+  const openEdit = (it: FocusItem) => { setModalErr(null); setModal({ item: it }); };
 
   const carry = (it: FocusItem) => {
     void run(async () => {
@@ -231,12 +252,12 @@ export default function FocusPanel({ action, onConfigureMongo }: {
   // ── Hiển thị ──────────────────────────────────────────────────────────────
   const renderMeta = (it: FocusItem) => {
     const dl = deadlineInfo(it, today);
-    const subDone = it.subtasks.filter((s) => s.done).length;
+    const sp = subProgress(it.subtasks);
     return (
       <>
         {dl && <span className={`fc-dl ${dl.cls}`} title={`Deadline ${it.deadline}`}>⏰ {dl.text}</span>}
         {it.project && <span className="fc-proj">{it.project}</span>}
-        {it.subtasks.length > 0 && <span className="fc-subcount" title="Việc con đã xong">☑ {subDone}/{it.subtasks.length}</span>}
+        {sp.total > 0 && <span className="fc-subcount" title="Việc con đã xong / tổng (không tính việc đã bỏ)">☑ {sp.done}/{sp.total}</span>}
         {it.carried > 0 && <span className="fc-carried" title={`Đã dời sang kỳ sau ${it.carried} lần`}>↪ {it.carried}</span>}
         {it.tags.map((t) => (
           <button key={t} className={`fc-tag sm${tagSel.includes(t) ? ' on' : ''}`} title="Bấm để lọc theo tag này"
@@ -246,29 +267,49 @@ export default function FocusPanel({ action, onConfigureMongo }: {
     );
   };
 
-  const card = (it: FocusItem) => (
-    <div
-      key={it.id}
-      className={`fc-card st-${it.status} ${PRIORITY_META[it.priority].cls}${dragId === it.id ? ' dragging' : ''}`}
-      draggable
-      onDragStart={(e) => { setDragId(it.id); e.dataTransfer.setData('text/plain', it.id); e.dataTransfer.effectAllowed = 'move'; }}
-      onDragEnd={() => { setDragId(null); setDragOver(null); }}
-      onClick={() => { setModalErr(null); setModal({ item: it }); }}
-      title="Bấm để sửa · kéo sang cột khác để đổi trạng thái"
-    >
-      <div className="fc-card-top">
-        <input type="checkbox" checked={it.status === 'done'} title={it.status === 'done' ? 'Mở lại' : 'Đánh dấu hoàn thành'}
-          onClick={(e) => e.stopPropagation()}
-          onChange={() => setStatus(it, it.status === 'done' ? 'todo' : 'done')} />
-        <b className="fc-card-title">{it.title}</b>
-        {it.priority !== 'normal' && <span className={`fc-pri ${PRIORITY_META[it.priority].cls}`}>{PRIORITY_META[it.priority].label}</span>}
+  const card = (it: FocusItem) => {
+    const hex = colorHex(it.color);
+    const sp = subProgress(it.subtasks);
+    const open = OPEN.includes(it.status);
+    return (
+      <div
+        key={it.id}
+        className={`fc-card st-${it.status}${it.color ? ' tinted' : ''}${dragId === it.id ? ' dragging' : ''}`}
+        style={colorVar(hex)}
+        draggable
+        onDragStart={(e) => {
+          // Đang gõ trong ô thêm việc con thì kéo là bôi chữ, không phải kéo thẻ.
+          if ((e.target as HTMLElement).closest?.('input, textarea')) { e.preventDefault(); return; }
+          setDragId(it.id); e.dataTransfer.setData('text/plain', it.id); e.dataTransfer.effectAllowed = 'move';
+        }}
+        onDragEnd={() => { setDragId(null); setDragOver(null); }}
+        onClick={() => openEdit(it)}
+        title="Bấm để sửa · kéo sang cột khác để đổi trạng thái"
+      >
+        <div className="fc-card-top">
+          <input type="checkbox" checked={it.status === 'done'} title={it.status === 'done' ? 'Mở lại' : 'Đánh dấu hoàn thành'}
+            onClick={(e) => e.stopPropagation()}
+            onChange={() => setStatus(it, it.status === 'done' ? 'todo' : 'done')} />
+          <b className="fc-card-title">{it.title}</b>
+          {it.priority !== 'normal' && <span className={`fc-pri ${PRIORITY_META[it.priority].cls}`}>{PRIORITY_META[it.priority].label}</span>}
+          <ColorPicker size="sm" value={it.color} onChange={(c) => setColor(it, c)} inheritHex={hex} inheritLabel="Mặc định" />
+        </div>
+        <div className="fc-card-meta">{renderMeta(it)}</div>
+        {sp.total > 0 && <SubBar subs={it.subtasks} />}
+        {(it.subtasks.length > 0 || open) && (
+          <SubList subs={it.subtasks} parentHex={hex}
+            onChange={(id, p) => changeSub(it, id, p)}
+            onAdd={open ? (t) => addSub(it, t) : undefined}
+            onOpen={() => openEdit(it)} />
+        )}
+        {open && sp.total > 0 && sp.done === sp.total && (
+          <button type="button" className="fc-close-hint" onClick={(e) => { e.stopPropagation(); setStatus(it, 'done'); }}>
+            ✓ Đã xong hết việc con — đóng nhiệm vụ
+          </button>
+        )}
       </div>
-      <div className="fc-card-meta">{renderMeta(it)}</div>
-      {it.subtasks.length > 0 && (
-        <div className="fc-bar sm" aria-hidden><i style={{ width: `${(it.subtasks.filter((s) => s.done).length / it.subtasks.length) * 100}%` }} /></div>
-      )}
-    </div>
-  );
+    );
+  };
 
   const kanban = (
     <div className="fc-board" style={{ gridTemplateColumns: `repeat(${cols.length}, minmax(220px, 1fr))` }}>
@@ -346,14 +387,24 @@ export default function FocusPanel({ action, onConfigureMongo }: {
         <tbody>
           {tableRows.map((it) => {
             const dl = deadlineInfo(it, today);
-            const subDone = it.subtasks.filter((s) => s.done).length;
+            const sp = subProgress(it.subtasks);
+            const hex = colorHex(it.color);
+            const expanded = openRows.has(it.id);
+            const toggleRow = () => setOpenRows((x) => { const n = new Set(x); if (n.has(it.id)) n.delete(it.id); else n.add(it.id); return n; });
             return (
-              <tr key={it.id} className={`st-${it.status}`}>
+              <Fragment key={it.id}>
+              <tr className={`st-${it.status} fc-row-main`} style={colorVar(hex)}>
                 <td><input type="checkbox" checked={it.status === 'done'} onChange={() => setStatus(it, it.status === 'done' ? 'todo' : 'done')} /></td>
                 <td>
-                  <button className="fc-link" onClick={() => { setModalErr(null); setModal({ item: it }); }}>{it.title}</button>
-                  {it.subtasks.length > 0 && <span className="fc-subcount"> ☑ {subDone}/{it.subtasks.length}</span>}
-                  {it.carried > 0 && <span className="fc-carried" title={`Đã dời ${it.carried} lần`}> ↪ {it.carried}</span>}
+                  <div className="fc-tcell">
+                    <button className={`fc-caret${expanded ? ' on' : ''}`} onClick={toggleRow}
+                      title={expanded ? 'Ẩn việc con' : 'Hiện việc con'} aria-expanded={expanded}>▸</button>
+                    <ColorPicker size="sm" value={it.color} onChange={(c) => setColor(it, c)} inheritHex={hex} inheritLabel="Mặc định" />
+                    <button className="fc-link" onClick={() => openEdit(it)}>{it.title}</button>
+                    {sp.total > 0 && <span className="fc-subcount">☑ {sp.done}/{sp.total}</span>}
+                    {sp.total > 0 && <SubBar subs={it.subtasks} className="inline" />}
+                    {it.carried > 0 && <span className="fc-carried" title={`Đã dời ${it.carried} lần`}>↪ {it.carried}</span>}
+                  </div>
                 </td>
                 <td><span className={`fc-pri ${PRIORITY_META[it.priority].cls}`}>{PRIORITY_META[it.priority].label}</span></td>
                 <td>
@@ -369,11 +420,22 @@ export default function FocusPanel({ action, onConfigureMongo }: {
                   ))}
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  <button className="ghost sm" title="Sửa" onClick={() => { setModalErr(null); setModal({ item: it }); }}>✎</button>
+                  <button className="ghost sm" title="Sửa" onClick={() => openEdit(it)}>✎</button>
                   {OPEN.includes(it.status) && <button className="ghost sm" title={`Chuyển sang ${nextLabel}`} onClick={() => carry(it)}>↪</button>}
                   <button className="ghost sm" title="Xóa" onClick={() => remove(it)}>🗑</button>
                 </td>
               </tr>
+              {expanded && (
+                <tr className="fc-subrow" style={colorVar(hex)}>
+                  <td />
+                  <td colSpan={6}>
+                    <SubList subs={it.subtasks} parentHex={hex} limit={false}
+                      onChange={(id, p) => changeSub(it, id, p)}
+                      onAdd={OPEN.includes(it.status) ? (t) => addSub(it, t) : undefined} />
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             );
           })}
           {tableRows.length === 0 && <tr><td colSpan={7} className="fc-empty">Không có nhiệm vụ nào.</td></tr>}
