@@ -71,12 +71,20 @@ export function saveExportDraft(tabKey: string, target: string, draft: Omit<Expo
   save(s);
 }
 
-/** Đóng tab → xoá mọi bản nháp của nó. */
+/**
+ * Khoá bản nháp phụ của cùng một tab, vd Xuất Excel kết quả aggregate (`…|tab#agg`) tách khỏi bản nháp của Find.
+ * Dọn / đóng tab xử lý chung với khoá gốc.
+ */
+export const exportDraftSubKey = (tabKey: string, sub: string): string => `${tabKey}#${sub}`;
+
+/** Đóng tab → xoá mọi bản nháp của nó (cả khoá phụ `#…`). */
 export function dropExportDrafts(tabKey: string): void {
   const s = load();
-  if (!(tabKey in s)) return;
-  delete s[tabKey];
-  save(s);
+  let changed = false;
+  for (const k of Object.keys(s)) {
+    if (k === tabKey || k.startsWith(`${tabKey}#`)) { delete s[k]; changed = true; }
+  }
+  if (changed) save(s);
 }
 
 /** Bỏ bản nháp của các tab đã không còn trong bộ tab của `ns` + `connectionId`. */
@@ -86,7 +94,10 @@ export function pruneExportDrafts(ns: string, connectionId: string, liveTabIds: 
   const live = new Set(liveTabIds.map((id) => exportDraftKey(ns, connectionId, id)));
   let changed = false;
   for (const k of Object.keys(s)) {
-    if (k.startsWith(prefix) && !live.has(k)) { delete s[k]; changed = true; }
+    if (!k.startsWith(prefix)) continue;
+    const rest = k.slice(prefix.length);
+    const base = prefix + (rest.includes('#') ? rest.slice(0, rest.indexOf('#')) : rest);
+    if (!live.has(base)) { delete s[k]; changed = true; }
   }
   if (changed) save(s);
 }

@@ -680,9 +680,8 @@ export interface AggregateResult {
   tookMs: number;
 }
 
-export async function aggregate(conn: MongoConnection, dbName: string, collName: string, rawPipeline: unknown): Promise<AggregateResult> {
-  const db = requireName(dbName, 'database');
-  const coll = requireName(collName, 'collection');
+/** Kiểm pipeline chỉ-đọc (dùng chung cho aggregate xem kết quả / đếm / xuất Excel). */
+function readOnlyPipeline(rawPipeline: unknown): Document[] {
   const pipeline = parseArray(rawPipeline, 'pipeline');
   if (pipeline.length === 0) throw new Error('pipeline must have at least one stage');
   if (pipeline.length > 20) throw new Error('pipeline is capped at 20 stages in this tool');
@@ -693,7 +692,13 @@ export async function aggregate(conn: MongoConnection, dbName: string, collName:
     }
   }
   forbidKeyDeep(pipeline, FILTER_FORBIDDEN, 'pipeline');
+  return pipeline as Document[];
+}
 
+export async function aggregate(conn: MongoConnection, dbName: string, collName: string, rawPipeline: unknown): Promise<AggregateResult> {
+  const db = requireName(dbName, 'database');
+  const coll = requireName(collName, 'collection');
+  const pipeline = readOnlyPipeline(rawPipeline);
   const client = await getClient(conn);
   const t0 = Date.now();
   const rows = await client
@@ -707,6 +712,70 @@ export async function aggregate(conn: MongoConnection, dbName: string, collName:
   const tookMs = Date.now() - t0;
   const capped = rows.length > AGGREGATE_LIMIT;
   return { docs: rows.slice(0, AGGREGATE_LIMIT).map(toWire), capped, tookMs };
+}
+
+/** Trần dòng / thời gian / dung lượng cho xuất Excel từ aggregate. */
+export const AGGREGATE_EXPORT_MAX = 100_000;
+const MAX_TIME_AGGREGATE_EXPORT_MS = 120_000;
+const AGGREGATE_EXPORT_BYTES = 150 * 1024 * 1024;
+
+export interface AggregateExportResult {
+  docs: { json: string; truncated: boolean }[];
+  /** Còn kết quả bị bỏ lại (chạm trần dòng hoặc dung lượng). */
+  capped: boolean;
+  tookMs: number;
+}
+
+/**
+ * Lấy TOÀN BỘ kết quả pipeline (tới `max`) trong MỘT lần chạy, cho Xuất Excel.
+ *
+ * Không phân trang bằng $skip/$limit: mỗi trang là một lần chạy lại pipeline, mà thứ tự đầu ra của
+ * $group / $unwind… không cố định giữa các lần chạy → file xuất có thể trùng hoặc sót dòng. Một lần
+ * chạy + duyệt cursor thì thứ tự đúng như người dùng thấy, và dừng sớm khi chạm trần dung lượng.
+ */
+export async function aggregateExport(
+  conn: MongoConnection, dbName: string, collName: string, rawPipeline: unknown, rawMax?: unknown,
+): Promise<AggregateExportResult> {
+  const db = requireName(dbName, 'database');
+  const coll = requireName(collName, 'collection');
+  const pipeline = readOnlyPipeline(rawPipeline);
+  const n = Number(rawMax);
+  const max = Number.isFinite(n) && n >= 1 ? Math.min(Math.floor(n), AGGREGATE_EXPORT_MAX) : AGGREGATE_EXPORT_MAX;
+  const client = await getClient(conn);
+  const t0 = Date.now();
+  const cursor = client
+    .db(db)
+    .collection(coll)
+    .aggregate([...pipeline, { $limit: max + 1 }], { maxTimeMS: MAX_TIME_AGGREGATE_EXPORT_MS, allowDiskUse: false, batchSize: 1000 });
+  const docs: { json: string; truncated: boolean }[] = [];
+  let bytes = 0;
+  let capped = false;
+  try {
+    for await (const d of cursor) {
+      if (docs.length >= max || bytes >= AGGREGATE_EXPORT_BYTES) { capped = true; break; }
+      const w = toWire(d);
+      bytes += w.json.length;
+      docs.push(w);
+    }
+  } finally {
+    await cursor.close().catch(() => {});
+  }
+  return { docs, capped, tookMs: Date.now() - t0 };
+}
+
+/** Đếm số kết quả của pipeline (`$count`) — cho hộp xác nhận xuất Excel. */
+export async function aggregateCount(conn: MongoConnection, dbName: string, collName: string, rawPipeline: unknown): Promise<{ count: number; tookMs: number }> {
+  const db = requireName(dbName, 'database');
+  const coll = requireName(collName, 'collection');
+  const pipeline = readOnlyPipeline(rawPipeline);
+  const client = await getClient(conn);
+  const t0 = Date.now();
+  const [row] = await client
+    .db(db)
+    .collection(coll)
+    .aggregate([...pipeline, { $count: 'n' }], { maxTimeMS: MAX_TIME_AGGREGATE_EXPORT_MS, allowDiskUse: false })
+    .toArray();
+  return { count: Number(row?.n ?? 0), tookMs: Date.now() - t0 };
 }
 
 // ── The ONE write: update with a mandatory query ─────────────────────────────

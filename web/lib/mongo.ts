@@ -321,6 +321,15 @@ export function aggregateMongo(connectionId: string, db: string, coll: string, p
   return mongoAction<AggregateResult>('aggregate', { connectionId, db, coll, pipeline });
 }
 
+/** Toàn bộ kết quả pipeline (tới `max`) trong một lần chạy — cho Xuất Excel. */
+export function aggregateExportMongo(connectionId: string, db: string, coll: string, pipeline: string, max?: number): Promise<AggregateResult> {
+  return mongoAction<AggregateResult>('aggregateExport', { connectionId, db, coll, pipeline, max });
+}
+
+export function aggregateCountMongo(connectionId: string, db: string, coll: string, pipeline: string): Promise<{ count: number; tookMs: number }> {
+  return mongoAction<{ count: number; tookMs: number }>('aggregateCount', { connectionId, db, coll, pipeline });
+}
+
 export function updateMongo(
   connectionId: string,
   db: string,

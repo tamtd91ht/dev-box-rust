@@ -48,13 +48,13 @@ import {
   type AggregateResult,
 } from '@/lib/mongo';
 import UpdateModal from './UpdateModal';
-import ExportModal from './ExportModal';
+import ExportModal, { AggregateExportModal } from './ExportModal';
 import IndexBuildPanel from './IndexBuildPanel';
 import JsonView, { countHits } from './JsonView';
 import QuerySuggest from './QuerySuggest';
 import { typeKey } from '@/lib/jsonEdit';
 import KeySuggestInput from './KeySuggestInput';
-import { exportDraftKey } from '@/lib/exportDrafts';
+import { exportDraftKey, exportDraftSubKey } from '@/lib/exportDrafts';
 import QueryVarsModal from '../es/QueryVarsModal';
 import { loadQueryVars, saveQueryVars, resolveVars, hasRefs, maskRefs, describeStats, prettyResolved, type QueryVar } from '@/lib/esQueryVars';
 import { useTabRefs, listTabRefs, tabQueryVars, tabAliasOf, tabVarNames } from '@/lib/tabVars';
@@ -290,8 +290,10 @@ function BrowserViewInner({
   const [findIndex, setFindIndex] = useState(0);
 
   // ── Kết quả ────────────────────────────────────────────────────────────────
-  /** Hộp thoại xuất Excel cho màn query (chỉ chế độ Find — xem nút bên dưới). */
+  /** Hộp thoại xuất Excel cho kết quả Find. */
   const [exportOpen, setExportOpen] = useState(false);
+  /** Hộp thoại xuất Excel cho kết quả Aggregate. */
+  const [aggExportOpen, setAggExportOpen] = useState(false);
   /** Tăng lên mỗi lần ghi một phiên — buộc SessionHistory đọc lại danh sách. */
   const [sessBump, setSessBump] = useState(0);
   const [updateOpen, setUpdateOpen] = useState(false);
@@ -722,6 +724,8 @@ function BrowserViewInner({
    */
   const sentFilter = !hasRefs(filter) ? filter : resolved?.from === filter ? resolved.text : null;
   const needFind = () => flash('Filter có biến {{…}} và đã đổi từ lần chạy trước — bấm ▶ Find lại rồi thử lại.');
+  /** Pipeline cho Xuất Excel (aggregate): như sentFilter — có biến thì phải là bản đã thay của đúng chữ đang trong ô. */
+  const sentPipeline = !hasRefs(pipeline) ? pipeline : resolved?.from === pipeline ? resolved.text : null;
 
   /** Quên MỌI tab của connection này + dọn màn hình về trạng thái vừa mở. */
   const resetTabs = tabs.reset;
@@ -970,9 +974,7 @@ function BrowserViewInner({
                           {busy ? <span className="spinner" aria-hidden /> : '▶'} Find
                         </button>
                         <button className="ghost sm" disabled={busy} onClick={() => void runCount()}>Count</button>
-                        {/* Xuất Excel — CHỈ ở chế độ Find. Aggregate không có vì
-                            pipeline đổi hẳn hình dạng kết quả (group/project…),
-                            không dùng chung đường phân trang filter+sort được. */}
+                        {/* Xuất Excel kết quả Find (Aggregate có nút riêng, lấy dữ liệu theo cách khác — xem AggregateExportModal). */}
                         <button
                           className="ghost sm"
                           disabled={busy || !result || result.docs.length === 0}
@@ -1055,6 +1057,18 @@ function BrowserViewInner({
                         <button className="sm" disabled={busy || !pipeline.trim()} onClick={() => void runAggregate()}>
                           {busy ? <span className="spinner" aria-hidden /> : '▶'} Aggregate
                         </button>
+                        {/* Xuất Excel kết quả aggregate — cùng hộp thoại với Find; lấy TOÀN BỘ kết quả pipeline
+                            (một lần chạy, tới 100.000 dòng), không chỉ 500 dòng đang hiện. */}
+                        <button
+                          className="ghost sm"
+                          disabled={busy || !aggResult || aggResult.docs.length === 0}
+                          title={aggResult && aggResult.docs.length > 0
+                            ? 'Xuất toàn bộ kết quả của pipeline hiện tại ra .xlsx (tối đa 100.000 dòng)'
+                            : 'Chạy Aggregate có kết quả trước đã'}
+                          onClick={() => (sentPipeline === null
+                            ? flash('Pipeline có biến {{…}} và đã đổi từ lần chạy trước — bấm ▶ Aggregate lại rồi thử lại.')
+                            : setAggExportOpen(true))}
+                        >⬇ Xuất Excel</button>
                       </div>
                       {(varNote || (resolved && resolved.from === pipeline)) && (
                         <div className="status-line" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -1238,6 +1252,27 @@ function BrowserViewInner({
           onClose={() => setExportOpen(false)}
           onDone={(rows, filename) => {
             setExportOpen(false);
+            flash(`Đã xuất ${rows.toLocaleString('en-US')} dòng → ${filename}`);
+          }}
+        />
+      )}
+
+      {aggExportOpen && selected && aggResult && sentPipeline !== null && (
+        <AggregateExportModal
+          connectionId={connectionId}
+          selfVar={selfTab}
+          draftKey={exportDraftSubKey(exportDraftKey('mongo', connectionId, activeId), 'agg')}
+          db={selected.db}
+          coll={selected.coll}
+          pipeline={sentPipeline}
+          queryText={pipeline}
+          querySummary={`aggregate ${short(pipeline.trim())}`}
+          knownCount={{ count: aggResult.docs.length, capped: aggResult.capped }}
+          fieldSuggestions={[...new Set(['_id', ...deriveDocFields(aggResult.docs)])]}
+          defaultTitle={`${selected.coll.toUpperCase()} (AGGREGATE)`}
+          onClose={() => setAggExportOpen(false)}
+          onDone={(rows, filename) => {
+            setAggExportOpen(false);
             flash(`Đã xuất ${rows.toLocaleString('en-US')} dòng → ${filename}`);
           }}
         />

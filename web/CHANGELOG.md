@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **MongoDB: Xuất Excel cho kết quả Aggregate** (trước chỉ có ở Find).
+  - Nút "⬇ Xuất Excel" cạnh "▶ Aggregate", mở đúng hộp xuất của Find: tiêu đề, khai cột, pattern thời gian, tách
+    dòng theo list, nối cột từ bảng khác, lưu cấu hình. Gợi ý cột lấy từ kết quả pipeline. Bản nháp cột nhớ riêng
+    cho Aggregate (khoá phụ `#agg` của tab, đóng tab / dọn tab xử lý chung với khoá gốc).
+  - Xuất TOÀN BỘ kết quả pipeline (tới 100.000 dòng, trần 150 MB, 120 giây), không chỉ 500 dòng đang hiện. Action
+    mới `aggregateExport` chạy pipeline MỘT lần và duyệt cursor; không phân trang bằng `$skip` vì thứ tự đầu ra của
+    `$group` / `$unwind` không cố định giữa các lần chạy (dễ trùng / sót dòng). Số dòng ở hộp xác nhận: lần chạy
+    chưa chạm trần 500 thì dùng luôn số đó, chạm trần thì đếm bằng `$count` (action `aggregateCount`). Vẫn chặn
+    `$out` / `$merge` như aggregate thường. Pipeline có `{{biến}}` mà đã sửa sau lần chạy cuối thì nhắc chạy lại.
+  _Đã kiểm:_ `tsc`, `next build`, `check:export-drafts` (thêm ca khoá phụ), chạy thật trên DB dev (collection 7.000
+  docs: xem 500 + capped, đếm 7.000, xuất trần 1.000 → đúng 1.000 dòng không trùng, `$group`, `$out` bị chặn).
+  _Chưa kiểm:_ bấm nút và tải file .xlsx trong app thật.
+
 - **Bấm link trong Zalo/Telegram: hộp "Mở liên kết" hiện lại được + 3 lựa chọn.**
   - Lỗi: hộp hỏi "mở ở đâu" vẫn mở nhưng nằm SAU webview Zalo (WebView2 vẽ đè lên HTML của trang chính) nên bấm
     link không thấy gì. Nay hộp giữ cờ `popup` của `useOverWebview` (đẩy riêng webview đi, thanh công cụ và tài khoản

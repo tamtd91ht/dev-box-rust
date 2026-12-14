@@ -7,7 +7,7 @@
 // dần trên collection lớn chậm dần đều. Có sort riêng của người dùng thì buộc phải dùng skip, vì cursor chỉ đúng khi
 // sắp theo đúng khoá làm cursor.
 
-import { findMongo, countMongo, withIdCursor } from '@/lib/mongo';
+import { findMongo, countMongo, withIdCursor, aggregateExportMongo, aggregateCountMongo } from '@/lib/mongo';
 import { runExport, parseRows } from '../export/exportRun';
 import ExportDialog from '../export/ExportDialog';
 import type { SuggestOption } from '../SuggestInput';
@@ -81,6 +81,63 @@ export default function ExportModal(props: ExportModalProps) {
             return { rows: stuck ? [] : parsed, next: page.hasMore && !stuck ? { skip: (cursor?.skip ?? 0) + PAGE, lastId } : null };
           },
         });
+      }}
+      onClose={props.onClose}
+      onDone={props.onDone}
+    />
+  );
+}
+
+export interface AggregateExportModalProps {
+  connectionId: string;
+  db: string;
+  coll: string;
+  /** Pipeline EJSON ĐÃ THAY biến của lần chạy gần nhất. */
+  pipeline: string;
+  /** Pipeline người dùng gõ (còn `{{biến}}`) — để đề nghị "lấy cột từ biến". */
+  queryText?: string;
+  selfVar?: string;
+  draftKey?: string;
+  querySummary: string;
+  /** Số kết quả lần chạy vừa rồi + đã chạm trần 500 chưa: chưa chạm thì đó là số đếm chính xác, khỏi chạy $count. */
+  knownCount?: { count: number; capped: boolean };
+  fieldSuggestions: Array<string | SuggestOption>;
+  defaultTitle: string;
+  onClose: () => void;
+  onDone: (rows: number, filename: string) => void;
+}
+
+/**
+ * Xuất kết quả AGGREGATE ra .xlsx — cùng hộp thoại với Find (khai cột, pattern thời gian, tách dòng, nối cột,
+ * lưu cấu hình). Dữ liệu lấy trong MỘT lần chạy pipeline (`aggregateExport`, tới 100.000 dòng): không phân
+ * trang bằng $skip vì thứ tự đầu ra $group/$unwind không cố định giữa các lần chạy → trùng / sót dòng.
+ * Không gắn projection: pipeline đã tự định hình kết quả ($project/$group…).
+ */
+export function AggregateExportModal(props: AggregateExportModalProps) {
+  const { connectionId, db, coll, pipeline, knownCount } = props;
+  return (
+    <ExportDialog
+      target={`${db}.${coll}`}
+      querySummary={props.querySummary}
+      sortSummary="theo thứ tự đầu ra của pipeline"
+      fieldSuggestions={props.fieldSuggestions}
+      defaultTitle={props.defaultTitle}
+      placeholder="field code trong kết quả (vd. _id, total, items.name)"
+      allowExplode
+      allowJoin
+      queryText={props.queryText}
+      selfVar={props.selfVar}
+      draftKey={props.draftKey}
+      joinDefaults={{ connectionId, kind: 'mongo', db }}
+      countRows={async () => (knownCount && !knownCount.capped
+        ? knownCount.count
+        : (await aggregateCountMongo(connectionId, db, coll, pipeline)).count)}
+      fetchRows={async ({ max, onProgress }) => {
+        onProgress(0);
+        const r = await aggregateExportMongo(connectionId, db, coll, pipeline, max);
+        const rows = parseRows(r.docs);
+        onProgress(rows.length);
+        return { rows, capped: r.capped };
       }}
       onClose={props.onClose}
       onDone={props.onDone}

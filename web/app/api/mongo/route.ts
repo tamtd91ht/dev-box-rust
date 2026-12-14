@@ -12,6 +12,8 @@
 //     'find'        { connectionId, db, coll, filter?, projection?, sort?, limit?, skip? } → { ok, result: FindResult }
 //     'count'       { connectionId, db, coll, filter? }  → { ok, result: CountResult }
 //     'aggregate'   { connectionId, db, coll, pipeline } → { ok, result: AggregateResult }
+//     'aggregateExport' { connectionId, db, coll, pipeline, max? } → { ok, result: { docs, capped, tookMs } }  (Xuất Excel)
+//     'aggregateCount'  { connectionId, db, coll, pipeline } → { ok, result: { count, tookMs } }
 //     'update'      { connectionId, db, coll, filter, update, mode? } → { ok, result: UpdateResult }
 //     'writeOp'     { connectionId, db, coll, op, filter?, body?, upsert?, commit } → { ok, result: WriteOpResult } (commit=false → chỉ đếm + mẫu)
 //     'docGet'      { connectionId, db, coll, id }       → { ok, result: { json } }   (bản đầy đủ để sửa tay, cổng ghi)
@@ -49,6 +51,8 @@ import {
   find,
   count,
   aggregate,
+  aggregateExport,
+  aggregateCount,
   updateWithQuery,
   writeOp,
   getDocForEdit,
@@ -166,6 +170,12 @@ export async function POST(req: NextRequest) {
         break;
       case 'aggregate':
         result = await aggregate(conn, db, coll, body.pipeline);
+        break;
+      case 'aggregateExport':
+        result = await aggregateExport(conn, db, coll, body.pipeline, body.max);
+        break;
+      case 'aggregateCount':
+        result = await aggregateCount(conn, db, coll, body.pipeline);
         break;
       case 'update': {
         try {

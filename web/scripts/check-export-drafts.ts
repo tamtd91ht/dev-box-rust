@@ -13,7 +13,7 @@ const mem = new Map<string, string>();
   },
 };
 
-import { dropExportDrafts, exportDraftKey, loadExportDraft, pruneExportDrafts, saveExportDraft } from '../lib/exportDrafts';
+import { dropExportDrafts, exportDraftKey, exportDraftSubKey, loadExportDraft, pruneExportDrafts, saveExportDraft } from '../lib/exportDrafts';
 
 let failures = 0;
 const check = (cond: boolean, m: string): void => {
@@ -59,6 +59,19 @@ check(loadExportDraft(b, 'db.orders')?.title === 'B orders', 'prune của ns kh�
 
 for (let i = 0; i < 12; i++) saveExportDraft(b, `db.t${i}`, draft(`t${i}`));
 check(loadExportDraft(b, 'db.t11')?.title === 't11' && loadExportDraft(b, 'db.t0') === null, 'quá 8 nguồn / tab → bỏ nguồn cũ nhất');
+
+// Khoá phụ (#agg — Xuất Excel kết quả aggregate) sống / chết theo tab gốc, tách khỏi bản nháp Find.
+const bAgg = exportDraftSubKey(b, 'agg');
+saveExportDraft(bAgg, 'db.orders', draft('B agg'));
+check(loadExportDraft(bAgg, 'db.orders')?.title === 'B agg' && loadExportDraft(b, 'db.orders') === null, 'khoá phụ #agg tách bản nháp Find / Aggregate');
+pruneExportDrafts('mongo', 'conn', ['t_b']);
+check(loadExportDraft(bAgg, 'db.orders')?.title === 'B agg', 'prune: tab gốc còn → giữ khoá phụ');
+pruneExportDrafts('mongo', 'conn', []);
+check(loadExportDraft(bAgg, 'db.orders') === null, 'prune: tab gốc mất → dọn cả khoá phụ');
+saveExportDraft(b, 'db.x', draft('bx'));
+saveExportDraft(bAgg, 'db.x', draft('bagg'));
+dropExportDrafts(b);
+check(loadExportDraft(b, 'db.x') === null && loadExportDraft(bAgg, 'db.x') === null, 'đóng tab → xoá cả khoá phụ');
 
 mem.set('devbox.export.drafts', '{hỏng');
 check(loadExportDraft(b, 'db.t11') === null, 'JSON hỏng → coi như chưa có, không crash');
