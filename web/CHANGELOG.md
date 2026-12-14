@@ -32,7 +32,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     thì thẻ hiện nút "Đóng nhiệm vụ" (không tự đóng).
   - Dữ liệu cũ (việc con chỉ có `done`) đọc lại đúng, không cần chuyển đổi. Vẫn lưu trường `done` cho tương thích.
   _Đã kiểm:_ `npm run check:focus` (17 kiểm tra, có đọc dữ liệu cũ, màu lạ, luật tự chuyển Đang làm), `tsc`, `next build`.
-  _Chưa kiểm:_ bấm thử trong app thật (popover chọn trạng thái / màu trong cột Kanban có cuộn, kéo thẻ khi đang gõ việc con).
+  - Sửa: chọn màu / trạng thái không ăn. Popover nằm trong `.modal` (backdrop-filter) và thẻ (transform khi hover) nên
+    `position: fixed` bị lệch rồi bị overflow cắt mất. Nay popover render qua portal ra `<body>`. Gỡ style `button`
+    chung (nền gradient, bóng phát sáng, `button.sm` làm chấm màu thành viên thuốc) cho các nút nhỏ; ô thêm việc con
+    không còn cao 130px. Nút màu việc con trong hộp sửa thành ô màu + ▾, popover có tên màu và dấu ✓; chọn màu việc
+    con được ngay trên thẻ (chấm hiện khi rê chuột).
+    _Đã kiểm:_ trang xem thử với dữ liệu giả, bấm thật qua Chrome headless (CDP): popover nằm ở `<body>`, đổi màu nhiệm
+    vụ / việc con trên thẻ, màu và trạng thái việc con trong hộp sửa, chế độ Bảng. _Chưa kiểm:_ trong app thật.
 
 - **Elastic / Mongo: chuột phải trong ô query → "🕘 Chèn thời gian…" (Alt+T).** Đang gõ `"range": {"createdDate": `
   thì khỏi phải đi nơi khác đổi `10:00:00 20/11/2026` ra epoch.

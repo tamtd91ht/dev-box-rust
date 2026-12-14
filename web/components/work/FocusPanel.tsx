@@ -292,7 +292,7 @@ export default function FocusPanel({ action, onConfigureMongo }: {
             onChange={() => setStatus(it, it.status === 'done' ? 'todo' : 'done')} />
           <b className="fc-card-title">{it.title}</b>
           {it.priority !== 'normal' && <span className={`fc-pri ${PRIORITY_META[it.priority].cls}`}>{PRIORITY_META[it.priority].label}</span>}
-          <ColorPicker size="sm" value={it.color} onChange={(c) => setColor(it, c)} inheritHex={hex} inheritLabel="Mặc định" />
+          <ColorPicker size="sm" value={it.color} onChange={(c) => setColor(it, c)} inheritHex={hex} inheritLabel="Màu mặc định" heading="Màu nhiệm vụ" />
         </div>
         <div className="fc-card-meta">{renderMeta(it)}</div>
         {sp.total > 0 && <SubBar subs={it.subtasks} />}
@@ -399,7 +399,7 @@ export default function FocusPanel({ action, onConfigureMongo }: {
                   <div className="fc-tcell">
                     <button className={`fc-caret${expanded ? ' on' : ''}`} onClick={toggleRow}
                       title={expanded ? 'Ẩn việc con' : 'Hiện việc con'} aria-expanded={expanded}>▸</button>
-                    <ColorPicker size="sm" value={it.color} onChange={(c) => setColor(it, c)} inheritHex={hex} inheritLabel="Mặc định" />
+                    <ColorPicker size="sm" value={it.color} onChange={(c) => setColor(it, c)} inheritHex={hex} inheritLabel="Màu mặc định" heading="Màu nhiệm vụ" />
                     <button className="fc-link" onClick={() => openEdit(it)}>{it.title}</button>
                     {sp.total > 0 && <span className="fc-subcount">☑ {sp.done}/{sp.total}</span>}
                     {sp.total > 0 && <SubBar subs={it.subtasks} className="inline" />}

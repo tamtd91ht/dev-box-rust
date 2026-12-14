@@ -204,8 +204,8 @@ export default function FocusModal({
                     <StatusPicker value={s.status} onChange={(st) => setSubStatus(s.id, st)} />
                     <input className="input fc-sub-text" value={s.text} maxLength={200}
                       onChange={(e) => setSub(s.id, { text: e.target.value })} />
-                    <ColorPicker size="sm" value={s.color} inheritHex={parentHex} inheritLabel="Theo màu nhiệm vụ"
-                      onChange={(color) => setSub(s.id, { color })} />
+                    <ColorPicker variant="chip" value={s.color} inheritHex={parentHex} inheritLabel="Theo màu nhiệm vụ"
+                      heading="Màu việc con" onChange={(color) => setSub(s.id, { color })} />
                     <button type="button" className={`ghost sm fc-icon${noteOpen.has(s.id) || s.note ? ' on' : ''}`}
                       title={s.note ? 'Ghi chú (đã có)' : 'Thêm ghi chú'} onClick={() => toggleNote(s.id)}>≡</button>
                     <button type="button" className="ghost sm fc-icon" title="Lên" disabled={i === 0} onClick={() => moveSub(i, -1)}>↑</button>

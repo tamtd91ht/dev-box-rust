@@ -5,10 +5,15 @@
 //   · StatusPicker — nhãn trạng thái có màu, bấm mở menu 4 trạng thái.
 //   · SubBar       — thanh tiến độ chia đoạn theo trạng thái việc con.
 //   · SubList      — danh sách việc con đổi trạng thái / thêm nhanh ngay trên thẻ.
-// Popover đặt `position: fixed` theo toạ độ nút bấm: cột Kanban có overflow nên
-// popover absolute bên trong sẽ bị cắt.
+// Popover RENDER QUA PORTAL ra <body>, `position: fixed` theo toạ độ nút bấm. Không
+// được để nó nằm trong cây DOM của hộp sửa / thẻ: `.modal` có backdrop-filter và thẻ
+// có transform lúc hover — cả hai biến tổ tiên thành "containing block" của fixed,
+// popover bị dời lệch rồi bị overflow của hộp / cột Kanban cắt mất (bấm chấm màu
+// "không có gì xảy ra"). Sự kiện React vẫn nổi qua portal về cây cha, nên Pop tự
+// chặn click/mousedown để không mở hộp sửa hay đóng modal.
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FOCUS_COLORS, FOCUS_COLOR_KEYS, FOCUS_STATUSES, subProgress,
   type FocusColor, type FocusStatus, type FocusSub,
@@ -30,6 +35,8 @@ export const colorVar = (hex: string): CSSProperties => ({ ['--fc-c' as string]:
 // ── Popover ─────────────────────────────────────────────────────────────────
 
 function Pop({ anchor, onClose, children }: { anchor: HTMLElement; onClose: () => void; children: ReactNode }) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 
@@ -44,62 +51,83 @@ function Pop({ anchor, onClose, children }: { anchor: HTMLElement; onClose: () =
   }, [anchor]);
 
   useEffect(() => {
+    // onClose đọc qua ref: hàm cha tạo mới mỗi lần render, gắn trực tiếp vào deps là
+    // gỡ/gắn listener liên tục.
+    const close = () => closeRef.current();
     const down = (e: MouseEvent) => {
       const t = e.target as Node;
-      if (!ref.current?.contains(t) && !anchor.contains(t)) onClose();
+      if (!ref.current?.contains(t) && !anchor.contains(t)) close();
     };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
-    const scroll = (e: Event) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
+    // Esc chỉ đóng popover, không đóng luôn hộp sửa phía sau.
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); } };
+    const scroll = (e: Event) => { if (!ref.current?.contains(e.target as Node)) close(); };
     document.addEventListener('mousedown', down, true);
-    document.addEventListener('keydown', key, true);
+    window.addEventListener('keydown', key, true);
     window.addEventListener('scroll', scroll, true);
-    window.addEventListener('resize', onClose);
+    window.addEventListener('resize', close);
     return () => {
       document.removeEventListener('mousedown', down, true);
-      document.removeEventListener('keydown', key, true);
+      window.removeEventListener('keydown', key, true);
       window.removeEventListener('scroll', scroll, true);
-      window.removeEventListener('resize', onClose);
+      window.removeEventListener('resize', close);
     };
-  }, [anchor, onClose]);
+  }, [anchor]);
 
-  return (
+  return createPortal(
     <div ref={ref} className="fc-pop" style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
-      onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
+      onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}
+      onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}>
       {children}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
 // ── Chọn màu ────────────────────────────────────────────────────────────────
 
-export function ColorPicker({ value, onChange, inheritHex, inheritLabel = 'Không màu', size = 'md', title }: {
+export function ColorPicker({ value, onChange, inheritHex, inheritLabel = 'Không màu', size = 'md', variant = 'dot', heading = 'Chọn màu', title }: {
   value: FocusColor;
   onChange: (c: FocusColor) => void;
   /** Màu hiển thị khi value = '' (vd màu nhiệm vụ cha). */
   inheritHex?: string;
   inheritLabel?: string;
   size?: 'sm' | 'md';
+  /** 'dot' = chấm tròn nhỏ (thẻ, bảng); 'chip' = nút ô màu + ▾ (hộp sửa). */
+  variant?: 'dot' | 'chip';
+  heading?: string;
   title?: string;
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const shown = value ? FOCUS_COLORS[value].hex : inheritHex;
+  const name = value ? FOCUS_COLORS[value].label : inheritLabel;
+  const pick = (c: FocusColor) => { onChange(c); setAnchor(null); };
   return (
     <>
-      <button type="button" className={`fc-dot-btn ${size}${value ? '' : ' inherit'}`} style={shown ? colorVar(shown) : undefined}
-        title={title ?? `Màu: ${value ? FOCUS_COLORS[value].label : inheritLabel}`}
-        aria-label="Chọn màu"
+      <button type="button"
+        className={variant === 'chip' ? `fc-color-chip${value ? '' : ' inherit'}${anchor ? ' open' : ''}` : `fc-dot-btn dot-${size}${value ? '' : ' inherit'}`}
+        style={shown ? colorVar(shown) : undefined}
+        title={title ?? `Màu: ${name} — bấm để đổi`}
+        aria-label={`Màu: ${name}`} aria-haspopup="dialog" aria-expanded={!!anchor}
+        draggable={false}
         onClick={(e) => { e.stopPropagation(); setAnchor(anchor ? null : e.currentTarget); }}
-        onMouseDown={(e) => e.stopPropagation()} />
+        onMouseDown={(e) => e.stopPropagation()}>
+        {variant === 'chip' && <><i aria-hidden /><span aria-hidden>▾</span></>}
+      </button>
       {anchor && (
         <Pop anchor={anchor} onClose={() => setAnchor(null)}>
-          <div className="fc-swatches">
-            <button type="button" className={`fc-swatch none${value === '' ? ' on' : ''}`} title={inheritLabel}
-              style={inheritHex ? colorVar(inheritHex) : undefined}
-              onClick={() => { onChange(''); setAnchor(null); }} />
-            {FOCUS_COLOR_KEYS.map((k) => (
-              <button key={k} type="button" className={`fc-swatch${value === k ? ' on' : ''}`} title={FOCUS_COLORS[k].label}
-                style={colorVar(FOCUS_COLORS[k].hex)} onClick={() => { onChange(k); setAnchor(null); }} />
-            ))}
+          <div className="fc-cpop">
+            <div className="fc-cpop-head">{heading}<span className="fc-cpop-cur">{name}</span></div>
+            <div className="fc-swatches">
+              {FOCUS_COLOR_KEYS.map((k) => (
+                <button key={k} type="button" className={`fc-swatch${value === k ? ' on' : ''}`} title={FOCUS_COLORS[k].label}
+                  aria-label={FOCUS_COLORS[k].label} aria-pressed={value === k}
+                  style={colorVar(FOCUS_COLORS[k].hex)} onClick={() => pick(k)}>{value === k ? '✓' : ''}</button>
+              ))}
+            </div>
+            <button type="button" className={`fc-cpop-inherit${value === '' ? ' on' : ''}`} onClick={() => pick('')}
+              style={inheritHex ? colorVar(inheritHex) : undefined}>
+              <i aria-hidden />{inheritLabel}{value === '' && <b aria-hidden>✓</b>}
+            </button>
           </div>
         </Pop>
       )}
@@ -115,7 +143,7 @@ export function ColorRow({ value, onChange }: { value: FocusColor; onChange: (c:
         title="Mặc định (màu theme)" onClick={() => onChange('')} />
       {FOCUS_COLOR_KEYS.map((k) => (
         <button key={k} type="button" role="radio" aria-checked={value === k} className={`fc-swatch${value === k ? ' on' : ''}`}
-          title={FOCUS_COLORS[k].label} style={colorVar(FOCUS_COLORS[k].hex)} onClick={() => onChange(k)} />
+          title={FOCUS_COLORS[k].label} style={colorVar(FOCUS_COLORS[k].hex)} onClick={() => onChange(k)}>{value === k ? '✓' : ''}</button>
       ))}
     </div>
   );
@@ -206,6 +234,10 @@ export function SubList({ subs, parentHex, onChange, onAdd, onOpen, limit = true
           <StatusPicker compact value={s.status} onChange={(st) => onChange(s.id, { status: st, done: st === 'done' })} />
           <span className="fc-subit-text" title={s.note || s.text}>{s.text}</span>
           {s.note && <span className="fc-subit-note" title={s.note} aria-label="Có ghi chú">≡</span>}
+          <span className="fc-subit-color">
+            <ColorPicker size="sm" value={s.color} inheritHex={parentHex} inheritLabel="Theo màu nhiệm vụ" heading="Màu việc con"
+              onChange={(color) => onChange(s.id, { color })} />
+          </span>
         </div>
       ))}
       {limit && ordered.length > SHOW_MAX && (

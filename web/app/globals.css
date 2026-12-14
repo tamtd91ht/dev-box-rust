@@ -10505,6 +10505,31 @@ select.input.api-m--get, select.input.api-m--post, select.input.api-m--put, sele
 .fc-title-in { font-size: 15px; font-weight: 600; border-left: 4px solid var(--fc-c, var(--accent)); }
 .fc-foot { display: flex; align-items: center; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
 
+/* ── Gỡ style `button` chung (nền gradient, bóng phát sáng, nhảy lên khi hover) cho
+   các nút nhỏ của Nhiệm vụ trọng tâm. Popover render qua portal ra <body> nên không
+   đặt dưới .fc được — nhắm thẳng theo class. Specificity button.x:hover:not(:disabled)
+   (0,3,1) thắng button:hover:not(:disabled) (0,2,1). ── */
+button.fc-dot-btn, button.fc-swatch, button.fc-st, button.fc-more, button.fc-close-hint, button.fc-menu-it,
+button.fc-cpop-inherit, button.fc-color-chip, button.fc-caret, button.fc-th, button.fc-link, button.fc-tag {
+  box-shadow: none; transform: none; font-family: inherit; line-height: 1.2;
+}
+button.fc-dot-btn, button.fc-swatch { padding: 0; min-width: 0;
+}
+button.fc-more:hover:not(:disabled), button.fc-close-hint:hover:not(:disabled), button.fc-menu-it:hover:not(:disabled),
+button.fc-cpop-inherit:hover:not(:disabled), button.fc-color-chip:hover:not(:disabled), button.fc-caret:hover:not(:disabled),
+button.fc-th:hover:not(:disabled), button.fc-link:hover:not(:disabled), button.fc-tag:hover:not(:disabled),
+button.fc-st:hover:not(:disabled) { box-shadow: none; transform: none; }
+button.fc-dot-btn:hover:not(:disabled) { box-shadow: 0 0 0 3px color-mix(in srgb, var(--fc-c) 30%, transparent); transform: scale(1.15); }
+button.fc-swatch:hover:not(:disabled) { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .15), 0 0 0 3px color-mix(in srgb, var(--fc-c) 35%, transparent); transform: scale(1.1); }
+button.fc-swatch.on, button.fc-swatch.on:hover:not(:disabled) { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--fc-c); }
+button.fc-swatch.none.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--muted); }
+button.fc-icon { min-width: 28px; height: 28px; padding: 0 6px; display: inline-grid; place-items: center; }
+.fc-sub-row .fc-st:not(.compact) { height: 26px; min-width: 106px; }
+/* textarea chung có min-height 130px + font mono — ô việc con phải gọn như input. */
+.fc-sub-row.add textarea.fc-sub-text { min-height: 0; height: 34px; font-family: inherit; overflow: hidden; padding-top: 7px; }
+textarea.fc-sub-note { min-height: 0; font-family: inherit; }
+.fc-sub-row.add { gap: 6px; padding: 2px 0 0 9px; }
+
 /* ── Trạng thái (nhiệm vụ + việc con) ── */
 :root, :root[data-theme='dark'] { --fc-todo: #94a3b8; --fc-doing: #60a5fa; --fc-done: #34d399; --fc-dropped: #6b7280; }
 :root[data-theme='light'] { --fc-todo: #64748b; --fc-doing: #2563eb; --fc-done: #059669; --fc-dropped: #9ca3af; }
@@ -10537,13 +10562,15 @@ select.input.api-m--get, select.input.api-m--post, select.input.api-m--put, sele
 }
 .fc-menu-it:hover { background: color-mix(in srgb, var(--st) 16%, transparent); }
 .fc-menu-it.on { background: color-mix(in srgb, var(--st) 22%, transparent); font-weight: 600; }
-.fc-swatches { display: grid; grid-template-columns: repeat(7, 22px); gap: 6px; }
+.fc-swatches { display: grid; grid-template-columns: repeat(6, 26px); gap: 7px; }
 .fc-swatches.row { display: flex; flex-wrap: wrap; gap: 7px; }
 .fc-swatch {
-  --fc-c: var(--accent); width: 22px; height: 22px; padding: 0; border-radius: 50%; cursor: pointer;
+  --fc-c: var(--accent); width: 26px; height: 26px; padding: 0; border-radius: 50%; cursor: pointer;
   border: 2px solid transparent; background: var(--fc-c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .15);
-  transition: transform .1s;
+  display: grid; place-items: center; color: #fff; font-size: 12px; font-weight: 800; line-height: 1;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .45); transition: transform .1s;
 }
+.fc-swatches.row .fc-swatch { width: 24px; height: 24px; }
 .fc-swatch:hover { transform: scale(1.12); }
 .fc-swatch.on { border-color: var(--panel); box-shadow: 0 0 0 2px var(--fc-c); }
 .fc-swatch.none { background: repeating-linear-gradient(45deg, var(--glass-2) 0 4px, transparent 4px 8px); border: 1px dashed var(--muted); }
@@ -10552,9 +10579,32 @@ select.input.api-m--get, select.input.api-m--post, select.input.api-m--put, sele
   --fc-c: var(--accent); flex: none; width: 14px; height: 14px; padding: 0; border-radius: 50%; cursor: pointer;
   border: 2px solid color-mix(in srgb, var(--fc-c) 40%, var(--panel)); background: var(--fc-c); margin-top: 2px;
 }
-.fc-dot-btn.sm { width: 12px; height: 12px; }
+.fc-dot-btn.dot-sm { width: 13px; height: 13px; }
+.fc-card-top .fc-dot-btn { margin-top: 3px; }
 .fc-dot-btn.inherit { background: transparent; border: 2px dashed var(--fc-c); opacity: .7; }
 .fc-dot-btn:hover { transform: scale(1.2); }
+
+/* Nút màu dạng ô (hộp sửa): ô màu + ▾, rõ là bấm được. */
+.fc-color-chip {
+  --fc-c: var(--accent); flex: none; display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 5px 0 4px;
+  border-radius: 7px; border: 1px solid var(--glass-brd); background: var(--glass-bg); color: var(--muted); cursor: pointer;
+}
+.fc-color-chip > i { display: block; width: 16px; height: 16px; border-radius: 5px; background: var(--fc-c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .18); }
+.fc-color-chip.inherit > i { background: transparent; border: 2px dashed var(--fc-c); }
+.fc-color-chip > span { font-size: 9px; }
+.fc-color-chip:hover, .fc-color-chip.open { border-color: var(--fc-c); color: var(--text); background: color-mix(in srgb, var(--fc-c) 12%, transparent); }
+
+/* Popover chọn màu */
+.fc-cpop { display: flex; flex-direction: column; gap: 8px; }
+.fc-cpop-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.fc-cpop-cur { text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--text); font-size: 12px; }
+.fc-cpop-inherit {
+  --fc-c: var(--accent); display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border-radius: 7px;
+  border: 1px solid var(--glass-brd); background: none; color: var(--text); font-size: 12px; cursor: pointer; text-align: left;
+}
+.fc-cpop-inherit > i { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px dashed var(--fc-c); }
+.fc-cpop-inherit > b { margin-left: auto; color: var(--accent); }
+.fc-cpop-inherit:hover, .fc-cpop-inherit.on { background: var(--glass-2); }
 
 /* ── Tiến độ việc con (chia đoạn) ── */
 .fc-seg { display: flex; height: 5px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--fc-todo) 25%, transparent); }
@@ -10576,6 +10626,10 @@ select.input.api-m--get, select.input.api-m--post, select.input.api-m--put, sele
 .fc-subit.st-dropped { opacity: .6; }
 .fc-subit.st-doing .fc-subit-text { font-weight: 600; }
 .fc-subit-note { color: var(--muted); font-size: 11px; }
+/* Chấm màu của việc con: chỉ hiện khi rê chuột lên dòng (hoặc đang có màu riêng). */
+.fc-subit-color { flex: none; display: inline-flex; opacity: 0; transition: opacity .12s; }
+.fc-subit:hover .fc-subit-color, .fc-subit-color:focus-within { opacity: 1; }
+.fc-subit-color .fc-dot-btn { margin-top: 0; }
 .fc-subit .fc-st.compact { width: 18px; height: 18px; }
 .fc-subit .fc-st.compact > i { width: 16px; height: 16px; }
 .fc-more { align-self: flex-start; border: none; background: none; padding: 2px 4px; font-size: 11.5px; color: var(--muted); cursor: pointer; border-radius: 6px; }
