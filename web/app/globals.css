@@ -10438,7 +10438,27 @@ select.input.api-m--get, select.input.api-m--post, select.input.api-m--put, sele
   border-color: color-mix(in srgb, var(--fc-c) 45%, var(--glass-brd)); border-left-color: var(--fc-c);
   box-shadow: 0 4px 14px color-mix(in srgb, var(--fc-c) 18%, transparent); transform: translateY(-1px);
 }
-.fc-card.dragging { opacity: .45; }
+.fc-card.dragging { opacity: .35; border-style: dashed; transform: none; box-shadow: none; }
+/* Kéo thả bằng pointer events (FocusPanel): bóng thẻ bay theo chuột. */
+.fc-card.fc-ghost {
+  position: fixed; left: 0; top: 0; z-index: 10060; margin: 0; pointer-events: none; opacity: .96;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, .45), 0 0 0 2px color-mix(in srgb, var(--fc-c) 55%, transparent);
+  transition: none; will-change: transform;
+}
+body.fc-dragging, body.fc-dragging * { cursor: grabbing !important; user-select: none !important; }
+.fc-card { touch-action: none; }
+.fc-card:active { cursor: grabbing; }
+.fc-col.droppable .fc-col-body { transition: background .12s; }
+.fc-col.over {
+  border-color: var(--st, var(--accent)); border-style: dashed;
+  background: color-mix(in srgb, var(--st, var(--accent)) 10%, transparent);
+}
+.fc-drop-hint {
+  margin: 0; padding: 10px; border-radius: 9px; text-align: center; font-size: 12px; font-weight: 600;
+  color: var(--st, var(--accent)); border: 1px dashed var(--st, var(--accent));
+  background: color-mix(in srgb, var(--st, var(--accent)) 8%, transparent);
+}
+.fc-card-top .fc-st.compact { margin-top: -1px; }
 .fc-card.st-done .fc-card-title, .fc-card.st-dropped .fc-card-title { text-decoration: line-through; color: var(--muted); font-weight: 500; }
 .fc-card.st-dropped { opacity: .65; }
 .fc-card-top { display: flex; align-items: flex-start; gap: 6px; }

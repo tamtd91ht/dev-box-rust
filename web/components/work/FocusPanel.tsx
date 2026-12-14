@@ -6,7 +6,10 @@
 //   · Mỗi nhiệm vụ có màu, deadline (mặc định cuối kỳ), ưu tiên, dự án, tag, ghi chú
 //     và nhiều VIỆC CON — mỗi việc con có trạng thái riêng + màu, đổi trạng thái / thêm
 //     ngay trên thẻ (không cần mở hộp sửa). Quá deadline mà chưa xong thì tô đỏ.
-//   · Hai cách xem: KANBAN (4 cột theo trạng thái, kéo thả thẻ để đổi trạng thái) và
+//   · Hai cách xem: KANBAN (4 cột theo trạng thái, kéo thả thẻ để đổi trạng thái — kéo
+//     bằng POINTER EVENTS, không dùng HTML5 drag&drop: cửa sổ Tauri bật bộ bắt kéo-thả
+//     file (main.rs, WindowEvent::DragDrop) nên WebView2 không đưa dragover/drop cho
+//     trang trên Windows) và
 //     BẢNG (sắp xếp theo cột, đổi trạng thái ngay trên dòng). Lọc chung cho cả hai:
 //     từ khoá (không dấu), tag (nhiều tag = phải có đủ), dự án.
 //   · Việc chưa xong có thể "chuyển sang kỳ sau" (deadline dời theo, đếm số lần dời).
@@ -15,13 +18,13 @@
 // tự chọn (lib/workFocus). Nhãn kho + nút cấu hình/đưa dữ liệu local lên Mongo ở
 // thanh trên cùng.
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import {
   FOCUS_STATUSES, dstr, keyOf, shiftKey, periodLabel, periodEnd, parseDate, patchItem, subProgress,
   type FocusColor, type FocusItem, type FocusPeriod, type FocusPriority, type FocusStatus, type FocusSub,
 } from '@/lib/workFocusCore';
 import FocusModal, { STATUS_META, PRIORITY_META, blankDraft, draftOf, type FocusDraft } from './FocusModal';
-import { ColorPicker, SubBar, SubList, colorHex, colorVar } from './FocusBits';
+import { ColorPicker, StatusPicker, SubBar, SubList, colorHex, colorVar } from './FocusBits';
 
 interface Storage { mode: 'mongo' | 'local'; label: string }
 interface ListResult { items: FocusItem[]; storage: Storage; localPending: number }
@@ -96,6 +99,13 @@ export default function FocusPanel({ action, onConfigureMongo }: {
   const [modalErr, setModalErr] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<FocusStatus | null>(null);
+  /** Phiên kéo đang diễn ra (không để trong state: cập nhật mỗi lần chuột nhích). */
+  const dragRef = useRef<{
+    id: string; sx: number; sy: number; offX: number; offY: number;
+    el: HTMLElement; ghost: HTMLElement | null; over: FocusStatus | null;
+  } | null>(null);
+  /** Vừa thả xong → bỏ qua cú click đi kèm (không mở hộp sửa). */
+  const suppressClick = useRef(false);
   /** Dòng bảng đang mở danh sách việc con. */
   const [openRows, setOpenRows] = useState<Set<string>>(() => new Set());
 
@@ -208,6 +218,92 @@ export default function FocusPanel({ action, onConfigureMongo }: {
   };
   const openEdit = (it: FocusItem) => { setModalErr(null); setModal({ item: it }); };
 
+  // ── Kéo thả thẻ Kanban (pointer events) ────────────────────────────────────
+  // Listener gắn MỘT lần ở window; đọc danh sách / hàm đổi trạng thái mới nhất qua ref.
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const setStatusRef = useRef(setStatus);
+  setStatusRef.current = setStatus;
+
+  useEffect(() => {
+    const colAt = (x: number, y: number): FocusStatus | null => {
+      const el = document.elementFromPoint(x, y) as HTMLElement | null;
+      const c = el?.closest<HTMLElement>('[data-fc-col]');
+      return (c?.dataset.fcCol as FocusStatus | undefined) ?? null;
+    };
+    const end = (commit: boolean) => {
+      const d = dragRef.current;
+      dragRef.current = null;
+      if (!d?.ghost) return; // chưa nhích đủ xa → là cú click thường
+      d.ghost.remove();
+      d.el.classList.remove('dragging');
+      document.body.classList.remove('fc-dragging');
+      suppressClick.current = true;
+      setTimeout(() => { suppressClick.current = false; }, 0);
+      setDragId(null);
+      setDragOver(null);
+      if (commit && d.over) {
+        const it = itemsRef.current.find((x) => x.id === d.id);
+        if (it) setStatusRef.current(it, d.over);
+      }
+    };
+    const move = (e: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      if (!d.ghost) {
+        if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 6) return;
+        // Bắt đầu kéo: "bóng" là bản sao của thẻ bay theo chuột, thẻ gốc mờ đi giữ chỗ.
+        const r = d.el.getBoundingClientRect();
+        const g = d.el.cloneNode(true) as HTMLElement;
+        g.classList.add('fc-ghost');
+        g.classList.remove('dragging');
+        g.style.width = `${r.width}px`;
+        document.body.appendChild(g);
+        d.ghost = g;
+        d.el.classList.add('dragging');
+        document.body.classList.add('fc-dragging');
+        window.getSelection()?.removeAllRanges();
+        setDragId(d.id);
+      }
+      d.ghost.style.transform = `translate(${e.clientX - d.offX}px, ${e.clientY - d.offY}px) rotate(2deg)`;
+      const over = colAt(e.clientX, e.clientY);
+      if (over !== d.over) { d.over = over; setDragOver(over); }
+      // Gần mép trên/dưới cột đang trỏ → cuộn cột để thả được vào chỗ khuất.
+      const body = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>('.fc-col-body');
+      if (body) {
+        const br = body.getBoundingClientRect();
+        if (e.clientY < br.top + 40) body.scrollTop -= 14;
+        else if (e.clientY > br.bottom - 40) body.scrollTop += 14;
+      }
+    };
+    const up = () => end(true);
+    const cancel = () => end(false);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && dragRef.current?.ghost) { e.preventDefault(); e.stopPropagation(); end(false); }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('blur', cancel);
+    window.addEventListener('keydown', key, true);
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('keydown', key, true);
+      end(false);
+    };
+  }, []);
+
+  const onCardPointerDown = (e: RPointerEvent<HTMLDivElement>, it: FocusItem) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    // Bấm vào nút / ô nhập trên thẻ (đổi trạng thái, màu, thêm việc con…) thì không kéo.
+    if ((e.target as HTMLElement).closest('button, input, textarea, select, a, label')) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    dragRef.current = { id: it.id, sx: e.clientX, sy: e.clientY, offX: e.clientX - r.left, offY: e.clientY - r.top, el: e.currentTarget, ghost: null, over: null };
+  };
+
   const carry = (it: FocusItem) => {
     void run(async () => {
       await patch(it.id, { periodKey: shiftKey(it.period, it.periodKey, 1) });
@@ -276,20 +372,12 @@ export default function FocusPanel({ action, onConfigureMongo }: {
         key={it.id}
         className={`fc-card st-${it.status}${it.color ? ' tinted' : ''}${dragId === it.id ? ' dragging' : ''}`}
         style={colorVar(hex)}
-        draggable
-        onDragStart={(e) => {
-          // Đang gõ trong ô thêm việc con thì kéo là bôi chữ, không phải kéo thẻ.
-          if ((e.target as HTMLElement).closest?.('input, textarea')) { e.preventDefault(); return; }
-          setDragId(it.id); e.dataTransfer.setData('text/plain', it.id); e.dataTransfer.effectAllowed = 'move';
-        }}
-        onDragEnd={() => { setDragId(null); setDragOver(null); }}
-        onClick={() => openEdit(it)}
-        title="Bấm để sửa · kéo sang cột khác để đổi trạng thái"
+        onPointerDown={(e) => onCardPointerDown(e, it)}
+        onClick={() => { if (!suppressClick.current) openEdit(it); }}
+        title="Bấm để sửa · giữ chuột kéo sang cột khác để đổi trạng thái"
       >
         <div className="fc-card-top">
-          <input type="checkbox" checked={it.status === 'done'} title={it.status === 'done' ? 'Mở lại' : 'Đánh dấu hoàn thành'}
-            onClick={(e) => e.stopPropagation()}
-            onChange={() => setStatus(it, it.status === 'done' ? 'todo' : 'done')} />
+          <StatusPicker compact value={it.status} onChange={(st) => setStatus(it, st)} />
           <b className="fc-card-title">{it.title}</b>
           {it.priority !== 'normal' && <span className={`fc-pri ${PRIORITY_META[it.priority].cls}`}>{PRIORITY_META[it.priority].label}</span>}
           <ColorPicker size="sm" value={it.color} onChange={(c) => setColor(it, c)} inheritHex={hex} inheritLabel="Màu mặc định" heading="Màu nhiệm vụ" />
@@ -318,16 +406,8 @@ export default function FocusPanel({ action, onConfigureMongo }: {
         return (
           <section
             key={st}
-            className={`fc-col st-${st}${dragOver === st ? ' over' : ''}`}
-            onDragOver={(e) => { if (dragId) { e.preventDefault(); setDragOver(st); } }}
-            onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(null); }}
-            onDrop={(e) => {
-              e.preventDefault();
-              const id = e.dataTransfer.getData('text/plain') || dragId;
-              const it = items.find((x) => x.id === id);
-              setDragId(null); setDragOver(null);
-              if (it) setStatus(it, st);
-            }}
+            data-fc-col={st}
+            className={`fc-col st-${st}${dragOver === st ? ' over' : ''}${dragId ? ' droppable' : ''}`}
           >
             <header className="fc-col-head">
               <span>{STATUS_META[st].icon} {STATUS_META[st].label}</span>
@@ -336,6 +416,9 @@ export default function FocusPanel({ action, onConfigureMongo }: {
             <div className="fc-col-body">
               {list.map(card)}
               {list.length === 0 && <p className="fc-empty">{dragId ? 'Thả vào đây' : 'Trống'}</p>}
+              {dragId && list.length > 0 && dragOver === st && !list.some((x) => x.id === dragId) && (
+                <p className="fc-drop-hint">Thả để chuyển sang “{STATUS_META[st].label}”</p>
+              )}
             </div>
           </section>
         );

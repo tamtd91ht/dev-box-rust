@@ -39,6 +39,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     con được ngay trên thẻ (chấm hiện khi rê chuột).
     _Đã kiểm:_ trang xem thử với dữ liệu giả, bấm thật qua Chrome headless (CDP): popover nằm ở `<body>`, đổi màu nhiệm
     vụ / việc con trên thẻ, màu và trạng thái việc con trong hộp sửa, chế độ Bảng. _Chưa kiểm:_ trong app thật.
+  - Sửa: Kanban không kéo thẻ được. Cửa sổ Tauri bật bộ bắt kéo-thả file (`WindowEvent::DragDrop` cho "thả file từ
+    Explorer") nên WebView2 không đưa `dragover` / `drop` của HTML5 cho trang. Kéo thẻ nay dùng pointer events: giữ chuột
+    kéo, bóng thẻ bay theo, cột đích viền nét đứt màu trạng thái + dòng "Thả để chuyển sang …", gần mép cột thì tự cuộn,
+    Esc huỷ. Thêm nút trạng thái tròn ở đầu thẻ (thay ô tick) để đổi trạng thái bằng menu, không phải mở hộp sửa.
+    _Đã kiểm:_ kéo thật qua Chrome headless (CDP): Chưa làm → Hoàn thành, Chưa làm → Đang làm, Đang làm → Chưa làm, Esc
+    giữa chừng giữ nguyên, thả xong không mở hộp sửa, bấm thường vẫn mở hộp sửa, menu trạng thái trên thẻ. _Chưa kiểm:_
+    trong app thật (WebView2).
 
 - **Elastic / Mongo: chuột phải trong ô query → "🕘 Chèn thời gian…" (Alt+T).** Đang gõ `"range": {"createdDate": `
   thì khỏi phải đi nơi khác đổi `10:00:00 20/11/2026` ra epoch.
