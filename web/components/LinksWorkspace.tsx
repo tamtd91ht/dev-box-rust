@@ -21,6 +21,7 @@ import PasswordManager from './PasswordManager';
 import PasswordInput from './PasswordInput';
 import DupTabDialog, { tabUrlKey } from './DupTabDialog';
 import { usePopupOverWebview } from '@/lib/useOverWebview';
+import { confirmDialog } from '@/lib/dialog';
 
 /** Một TAB viewer đang mở. Kèm metadata đang gõ dở ở "＋ chi tiết" (nếu có)
  *  — để bấm 💾 TRONG viewer vẫn lưu đủ dự án/tags, không chỉ tên + profile.
@@ -267,7 +268,7 @@ export default function LinksWorkspace() {
   };
 
   const remove = async (l: SavedLink) => {
-    if (!window.confirm(`Xóa link "${l.name}" khỏi danh sách đã lưu?`)) return;
+    if (!(await confirmDialog(`Xóa link "${l.name}" khỏi danh sách đã lưu?`, { danger: true }))) return;
     try { setLinks(await lRemove(l.id)); } catch (e) { setErr((e as Error).message); }
   };
 

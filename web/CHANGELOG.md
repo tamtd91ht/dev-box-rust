@@ -269,6 +269,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Mọi hộp thoại hỏi/báo/nhập của app không còn bị webview đè và làm treo app.** Tiếp nối bản sửa "gỡ tài khoản
+  Workspace": 80+ chỗ còn lại dùng `window.confirm` / `alert` / `prompt` (xoá dấu trang, hồ sơ Browser, branch Git,
+  document Mongo, dòng Postgres, object MinIO, đóng tab chưa lưu ở Code/Sheet/Word/Office, gỡ tài khoản Mail/Zalo
+  API…) đều là hộp thoại native, nằm dưới các WebView2 con (Zalo, Browser, Links…) nên có thể bị che, mất input
+  và treo app như lỗi cũ. Nay đi qua `lib/dialog.ts` (`confirmDialog` / `alertDialog` / `promptDialog`, trả
+  Promise) và `components/DialogHost.tsx` (gắn một lần trong `app/layout.tsx`): hộp thoại HTML portal ra `body`,
+  bật `useModalOverWebview` + `focusHost` trong lúc hiện, nhiều lời gọi thì xếp hàng. Giữ nguyên câu chữ và cách xử
+  lý khi bấm Huỷ; Enter = OK như hộp thoại gốc, Esc / bấm ra ngoài = Huỷ; đóng xong focus trở về chỗ cũ; phím gõ
+  trong hộp thoại không lọt ra phím tắt của tab bên dưới. Thao tác xoá / ghi đè có nút OK màu đỏ.
+  Hai chỗ dùng `prompt` (nhập link trong soạn mail, gõ lại tên index Mongo để xoá) trước đây trả `null` im lặng
+  trên Electron — nay dùng được; soạn mail giữ lại vùng bôi đen để bọc link đúng chỗ.
+  _Đã kiểm:_ `tsc`; grep không còn `window.confirm/alert/prompt` trong `web/` (ngoài chú thích).
+  _Chưa kiểm:_ bấm thử trong app thật (hộp thoại hiện trên tab có webview, Enter/Esc, focus quay lại, xoá dòng/cột
+  Sheet, nhập link trong mail, xoá index Mongo); `next build`.
+
 - **Workspace: gỡ một tài khoản (vd. 1 trong 4 tài khoản Facebook) làm treo cả app.** Nút × hỏi lại bằng
   `window.confirm`. Ở v2 mỗi tài khoản là một WebView2 con do Rust đặt ĐÈ lên khung (`src-tauri/shim/webview.js`,
   `guests.rs`), nằm trên trang chính ở tầng native: hộp thoại native của trang chính bị guest (Zalo…) vẽ đè lên, guest

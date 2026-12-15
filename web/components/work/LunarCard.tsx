@@ -10,6 +10,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { canChiYear, lunarInfo, lunarOf, lunarShort, lunarHoliday } from '@/lib/lunar';
 import { alertText, repeatText, type LunarReminder } from '@/lib/lunarReminderCore';
+import { confirmDialog } from '@/lib/dialog';
 
 export interface LunarHover { date: string; rect: DOMRect }
 
@@ -215,7 +216,7 @@ export function LunarReminderForm({ date, initial, busy, err, onSave, onRemove, 
         <div className="status-line" style={{ marginTop: 12, gap: 8 }}>
           {initial && (
             <button className="ghost sm wk-lunar-del" disabled={busy}
-              onClick={() => { if (window.confirm(`Xoá "${initial.title}"?`)) onRemove(initial); }}>🗑 Xoá</button>
+              onClick={async () => { if (await confirmDialog(`Xoá "${initial.title}"?`, { danger: true })) onRemove(initial); }}>🗑 Xoá</button>
           )}
           <span style={{ flex: 1 }} />
           <button className="ghost sm" onClick={onClose} disabled={busy}>Huỷ</button>

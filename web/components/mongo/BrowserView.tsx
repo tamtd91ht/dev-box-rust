@@ -72,6 +72,7 @@ import QueryTabBar from '../QueryTabBar';
 import { useQueryTabs } from '@/lib/queryTabs';
 import { useTextareaTimeInsert } from '@/components/TimeInsert';
 import ResultBox, { ExpandButton, useResultExpand } from '../ResultBox';
+import { alertDialog, confirmDialog, promptDialog } from '@/lib/dialog';
 
 export interface BrowserViewProps {
   connectionId: string;
@@ -498,18 +499,20 @@ function BrowserViewInner({
     const sel = tabsRef.current.find((t) => t.id === activeId)?.state.selected;
     if (!sel) return;
     // Gõ lại đúng tên index mới xoá — xoá nhầm index trên production là query chậm ngay lập tức.
-    const typed = window.prompt(
+    const typed = await promptDialog(
       `XOÁ index "${name}" ${keyJson} khỏi ${sel.db}.${sel.coll}?\n\n` +
       'Query đang dựa vào index này sẽ chậm ngay; tạo lại phải build từ đầu.\nGõ lại tên index để xác nhận:',
+      '',
+      { danger: true },
     );
     if (typed === null) return;
-    if (typed.trim() !== name) { window.alert('Tên không khớp — không xoá gì.'); return; }
+    if (typed.trim() !== name) { void alertDialog('Tên không khớp — không xoá gì.'); return; }
     setDroppingIndex(name);
     try {
       const r = await dropMongoIndex(connectionId, sel.db, sel.coll, name);
       flash(`Đã xoá index ${r.name} · ${r.tookMs}ms`);
     } catch (e) {
-      window.alert(`Không xoá được index:\n${(e as Error).message}`);
+      void alertDialog(`Không xoá được index:\n${(e as Error).message}`);
     } finally {
       setDroppingIndex(null);
       void loadIndexes(activeId);
@@ -729,9 +732,9 @@ function BrowserViewInner({
 
   /** Quên MỌI tab của connection này + dọn màn hình về trạng thái vừa mở. */
   const resetTabs = tabs.reset;
-  const resetSession = useCallback(() => {
+  const resetSession = useCallback(async () => {
     if (tabs.tabs.length > 1
-      && !window.confirm(`Đóng cả ${tabs.tabs.length} tab query và bắt đầu lại từ trạng thái trống?`)) return;
+      && !(await confirmDialog(`Đóng cả ${tabs.tabs.length} tab query và bắt đầu lại từ trạng thái trống?`))) return;
     autoRan.current = {};
     setRuntime({});
     setJsonError(null);
@@ -1393,7 +1396,7 @@ function DocCard({ json, truncated, index, tree, highlight, activeHit, hitOffset
       setEditing({ id: docId, original: r.json, text: r.json, busy: false, err: null });
       setOpen(true);
     } catch (e) {
-      window.alert(`Không mở được document để sửa:\n${(e as Error).message}`);
+      void alertDialog(`Không mở được document để sửa:\n${(e as Error).message}`);
     } finally {
       setLoadingEdit(false);
     }
@@ -1411,7 +1414,7 @@ function DocCard({ json, truncated, index, tree, highlight, activeHit, hitOffset
       setEditing({ ...editing, err: 'Chưa sửa gì cả.' });
       return;
     }
-    if (!window.confirm(`Ghi đè document _id=${editing.id} trong ${edit.db}.${edit.coll}?\n\nThao tác này ghi thẳng vào database, không hoàn tác được.`)) return;
+    if (!(await confirmDialog(`Ghi đè document _id=${editing.id} trong ${edit.db}.${edit.coll}?\n\nThao tác này ghi thẳng vào database, không hoàn tác được.`, { danger: true }))) return;
     setEditing({ ...editing, busy: true, err: null });
     try {
       const r = await replaceMongoDoc(edit.connectionId, edit.db, edit.coll, {
@@ -1428,7 +1431,7 @@ function DocCard({ json, truncated, index, tree, highlight, activeHit, hitOffset
 
   const deleteDoc = async () => {
     if (!edit || !docId || deleting) return;
-    if (!window.confirm(`XOÁ document _id=${docId} khỏi ${edit.db}.${edit.coll}?\n\nThao tác này ghi thẳng vào database, không hoàn tác được.`)) return;
+    if (!(await confirmDialog(`XOÁ document _id=${docId} khỏi ${edit.db}.${edit.coll}?\n\nThao tác này ghi thẳng vào database, không hoàn tác được.`, { danger: true }))) return;
     setDeleting(true);
     try {
       const r = await deleteMongoDoc(edit.connectionId, edit.db, edit.coll, docId);
@@ -1437,7 +1440,7 @@ function DocCard({ json, truncated, index, tree, highlight, activeHit, hitOffset
         ? 'Không xoá gì — document không còn tồn tại.'
         : `Đã xoá document _id=${docId} · ${r.tookMs}ms`);
     } catch (e) {
-      window.alert(`Không xoá được document:\n${(e as Error).message}`);
+      void alertDialog(`Không xoá được document:\n${(e as Error).message}`);
     } finally {
       setDeleting(false);
     }

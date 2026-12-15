@@ -20,6 +20,7 @@ import { useClientValue } from '@/lib/useClientValue';
 // đọc/ghi đĩa, bundle vào browser sẽ lỗi "Can't resolve 'fs'".
 import { KIND_META, REMOTE_KINDS } from '@/lib/remoteHostTypes';
 import PasswordInput from './PasswordInput';
+import { confirmDialog } from '@/lib/dialog';
 
 const EMPTY: HostForm = { name: '', kind: 'ultraviewer', address: '' };
 
@@ -151,7 +152,7 @@ export default function RemoteWorkspace() {
   };
 
   const del = async (h: RemoteHost) => {
-    if (!window.confirm(`Xoá "${h.name}" khỏi danh sách?`)) return;
+    if (!(await confirmDialog(`Xoá "${h.name}" khỏi danh sách?`))) return;
     setErr('');
     try {
       setHosts(await removeHost(h.id));

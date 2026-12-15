@@ -35,6 +35,7 @@ import GoogleAuthWindow from './GoogleAuthWindow';
 import { useSplit } from '@/lib/useSplit';
 import Splitter from './Splitter';
 import { useRailCollapse, CollapsedRail, RailHideButton } from './RailCollapse';
+import { confirmDialog } from '@/lib/dialog';
 
 /**
  * Liên kết Google chết được PHÁT HIỆN ở tầng sâu (một lệnh browse/list bất kỳ
@@ -443,7 +444,7 @@ function ProjectsView({ accountId, accountEmail, canWrite, onGrantWrite, onOpen,
   };
 
   const remove = async (r: GRoot) => {
-    if (!window.confirm(`Bỏ lối tắt "${r.name}"? (không đụng gì tới Drive)`)) return;
+    if (!(await confirmDialog(`Bỏ lối tắt "${r.name}"? (không đụng gì tới Drive)`))) return;
     try {
       await gRootRemove(r.id);
       setRoots(await gRoots(accountId));
@@ -686,8 +687,8 @@ function SharedView({ accountId, onOpen }: { accountId: string; onOpen: OpenFile
     try { setLinks(await fn()); } catch (e) { setErr(gErrText(e)); }
   };
 
-  const remove = (l: GDocLink) => {
-    if (!window.confirm(`Bỏ "${l.name}" khỏi danh sách? (không đụng gì tới Drive)`)) return;
+  const remove = async (l: GDocLink) => {
+    if (!(await confirmDialog(`Bỏ "${l.name}" khỏi danh sách? (không đụng gì tới Drive)`))) return;
     void act(() => gDocLinkRemove(l.id));
   };
 
@@ -1085,7 +1086,7 @@ export default function GoogleWorkspace() {
   };
 
   const removeAccount = async (a: GoogleAccount) => {
-    if (!window.confirm(`Đăng xuất ${a.email ?? a.id}? (revoke + xóa token trên máy này)`)) return;
+    if (!(await confirmDialog(`Đăng xuất ${a.email ?? a.id}? (revoke + xóa token trên máy này)`))) return;
     try {
       await gLogout(a.id);
       await refreshStatus();

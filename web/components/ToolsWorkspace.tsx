@@ -54,6 +54,7 @@ import { useSplit } from '@/lib/useSplit';
 import Splitter from './Splitter';
 import { useRailCollapse, CollapsedRail, RailHideButton } from './RailCollapse';
 import { classifyFile, droppedFiles, isFileDrag as isFileDragDt, requestOpenPath } from '@/lib/fileDrop';
+import { confirmDialog } from '@/lib/dialog';
 
 const KINDS: { key: FormatKind; label: string }[] = [
   { key: 'json', label: 'JSON' },
@@ -718,7 +719,7 @@ export default function ToolsWorkspace({ onReady }: ToolsWorkspaceProps = {}) {
   };
 
   const removeDoc = async (d: SavedDoc) => {
-    if (!window.confirm(`Xóa "${d.name}"?`)) return;
+    if (!(await confirmDialog(`Xóa "${d.name}"?`, { danger: true }))) return;
     try {
       setDocs(await dRemove(d.id));
       // Tab con nào đang mở snippet này thì thành tài liệu chưa có đích lưu.

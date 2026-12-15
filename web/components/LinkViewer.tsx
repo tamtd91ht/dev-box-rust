@@ -19,6 +19,7 @@ import { historyVisit, historyTitle } from '@/lib/browserHistory';
 import { stepZoom } from '@/lib/browserKeys';
 import { faviconOf, rememberFavicon, rememberZoom, zoomOf } from '@/lib/browserSiteData';
 import AddressSuggest, { useAddressSuggest } from './AddressSuggest';
+import { alertDialog, confirmDialog } from '@/lib/dialog';
 
 // Nhiều trang (Google sign-in, một số SSO) chặn "embedded browser" bằng cách
 // sniff UA có token Electron/app-name — trình mình đúng là Chrome bên dưới.
@@ -602,7 +603,7 @@ export default function LinkViewer({
   const logout = useCallback(async () => {
     if (!window.workspace) return;
     const prof = partition.replace(/^persist:links-/, '');
-    if (!window.confirm(`Đăng xuất phiên "${prof}" trên máy này? (xóa cookie/storage của các link dùng profile này)`)) return;
+    if (!(await confirmDialog(`Đăng xuất phiên "${prof}" trên máy này? (xóa cookie/storage của các link dùng profile này)`))) return;
     const res = await window.workspace.clearSession(partition);
     if (res.ok) {
       setStatus('loading');
@@ -632,7 +633,7 @@ export default function LinkViewer({
       setTimeout(() => setSaveState('idle'), 2500);
     } catch (e) {
       setSaveState('idle');
-      window.alert((e as Error).message);
+      void alertDialog((e as Error).message);
     }
   }, [onSaveLink, url, name]);
 
@@ -1047,12 +1048,12 @@ export default function LinkViewer({
     // Bấm tay = cơ hội cập nhật badge, kể cả khi chưa sự kiện nào chạy.
     setMatchCount(all.length);
     if (all.length === 0) {
-      window.alert('Chưa có mật khẩu nào lưu cho trang này.\n\nĐăng nhập một lần rồi bấm "Lưu" ở thanh hỏi mật khẩu, hoặc gán user/pass cho link trong danh sách.');
+      void alertDialog('Chưa có mật khẩu nào lưu cho trang này.\n\nĐăng nhập một lần rồi bấm "Lưu" ở thanh hỏi mật khẩu, hoặc gán user/pass cho link trong danh sách.');
       return;
     }
     const best = all[0];
     const r = await injectFill(best.username, best.password, true);
-    if (r === 'no-form') window.alert('Không thấy ô password trên trang này — mở đúng trang login rồi bấm 🔑 lại.');
+    if (r === 'no-form') void alertDialog('Không thấy ô password trên trang này — mở đúng trang login rồi bấm 🔑 lại.');
     else if (best.id) void pwTouch(best.id); // id rỗng = creds của link, không có gì để touch
   }, [resolveCreds, injectFill]);
 
@@ -1066,7 +1067,7 @@ export default function LinkViewer({
       setMatchCount((n) => (offer.update ? n : n + 1));
       setTimeout(() => setSavedNote(null), 3000);
     } catch (e) {
-      window.alert('Không lưu được: ' + (e as Error).message);
+      void alertDialog('Không lưu được: ' + (e as Error).message);
     }
   }, [offer, profile]);
 

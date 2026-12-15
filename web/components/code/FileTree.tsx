@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cTree, cCreate, cRename, cRemove, fileIcon, type TreeEntry } from '@/lib/code';
 import { RailHideButton } from '../RailCollapse';
+import { confirmDialog } from '@/lib/dialog';
 
 interface Props {
   projectId: string;
@@ -160,7 +161,7 @@ export default function FileTree({ projectId, projectName, onOpenFile, onTermina
   const doDelete = async () => {
     if (!menu?.entry) return;
     const cur = menu.entry;
-    if (!window.confirm(`Xóa ${cur.type === 'dir' ? 'thư mục' : 'file'} "${cur.name}"? (xóa thật trên đĩa)`)) return;
+    if (!(await confirmDialog(`Xóa ${cur.type === 'dir' ? 'thư mục' : 'file'} "${cur.name}"? (xóa thật trên đĩa)`, { danger: true }))) return;
     try {
       await cRemove(projectId, cur.rel);
       await loadDir(parentOf(cur.rel));

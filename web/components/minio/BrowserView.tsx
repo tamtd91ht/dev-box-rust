@@ -26,6 +26,7 @@ import {
   type MinioObjectInfo,
   type MinioObjectStat,
 } from '@/lib/minio';
+import { confirmDialog } from '@/lib/dialog';
 
 export interface BrowserViewProps {
   connectionId: string;
@@ -151,7 +152,7 @@ export default function BrowserView({ connectionId, readOnly, allowWrite, initia
   }
 
   async function deleteObject(o: MinioObjectInfo) {
-    if (!window.confirm(`Xoá object "${o.name}"?\nKhông khôi phục được (trừ khi bucket bật versioning).`)) return;
+    if (!(await confirmDialog(`Xoá object "${o.name}"?\nKhông khôi phục được (trừ khi bucket bật versioning).`, { danger: true }))) return;
     setBusy(true);
     try {
       await minioRemoveObject(connectionId, bucket, o.name);

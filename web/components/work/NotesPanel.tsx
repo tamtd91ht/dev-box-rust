@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useImageAttach, ImageBar, ImageThumbs } from './WorkImages';
 import { imageRefs, fileRefs, stripImages } from '@/lib/workImageCore';
+import { confirmDialog } from '@/lib/dialog';
 
 export interface WorkNote {
   id: string;
@@ -115,8 +116,8 @@ export default function NotesPanel({ action }: {
   }, [draft, base]);
 
   /** Mở một bản nháp khác — hỏi trước nếu bản đang mở còn thay đổi chưa lưu. */
-  const openDraft = (next: Draft | null, focusName = false) => {
-    if (dirty && !window.confirm('Ghi chú đang mở có thay đổi chưa lưu. Bỏ thay đổi đó?')) return;
+  const openDraft = async (next: Draft | null, focusName = false) => {
+    if (dirty && !(await confirmDialog('Ghi chú đang mở có thay đổi chưa lưu. Bỏ thay đổi đó?'))) return;
     setDraft(next);
     setBase(next && next.id ? next : null);
     setTagInput('');
@@ -153,7 +154,7 @@ export default function NotesPanel({ action }: {
   };
 
   const remove = async (n: WorkNote) => {
-    if (!window.confirm(`Xóa ghi chú "${n.name}"?`)) return;
+    if (!(await confirmDialog(`Xóa ghi chú "${n.name}"?`, { danger: true }))) return;
     setBusy(true);
     try {
       await action('note-remove', { id: n.id });

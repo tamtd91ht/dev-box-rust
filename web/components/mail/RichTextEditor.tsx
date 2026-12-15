@@ -17,6 +17,7 @@
 // từ ngoài chỉ ghi vào khi KHÁC nội dung đang có (nạp draft lần đầu).
 
 import { useCallback, useEffect, useRef } from 'react';
+import { alertDialog, promptDialog } from '@/lib/dialog';
 
 export interface RichTextEditorProps {
   value: string;
@@ -116,18 +117,27 @@ export default function RichTextEditor({
   }, [emit]);
 
   /** Chèn link: hỏi URL rồi bọc phần đang bôi đen (không bôi thì chèn chính URL). */
-  const addLink = useCallback(() => {
+  const addLink = useCallback(async () => {
     const el = ref.current;
     if (!el) return;
     el.focus();
     const sel = window.getSelection();
     const selected = sel?.toString() ?? '';
-    const url = window.prompt('Địa chỉ liên kết:', 'https://');
+    // Hộp nhập URL lấy focus → vùng bôi đen trong ô soạn mất. Giữ lại để bọc link
+    // đúng chỗ sau khi hỏi xong.
+    const range = sel && sel.rangeCount && el.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+    const url = await promptDialog('Địa chỉ liên kết:', 'https://');
     if (!url || url === 'https://') return;
     // Chỉ nhận http(s)/mailto — javascript: trong mail là cờ đỏ với mọi bộ lọc spam.
     if (!/^(https?:|mailto:)/i.test(url)) {
-      window.alert('Chỉ nhận liên kết http(s):// hoặc mailto:');
+      void alertDialog('Chỉ nhận liên kết http(s):// hoặc mailto:');
       return;
+    }
+    el.focus();
+    if (range) {
+      const s = window.getSelection();
+      s?.removeAllRanges();
+      s?.addRange(range);
     }
     if (selected) exec('createLink', url);
     else exec('insertHTML', `<a href="${url.replace(/"/g, '&quot;')}">${url.replace(/</g, '&lt;')}</a>`);

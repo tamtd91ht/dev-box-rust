@@ -38,6 +38,7 @@ import { useSplit } from '@/lib/useSplit';
 import { useComposeSize } from '@/lib/useComposeSize';
 import Splitter from './Splitter';
 import { useRailCollapse, CollapsedRail, RailHideButton } from './RailCollapse';
+import { confirmDialog } from '@/lib/dialog';
 
 /** Báo cho MailWatchHost đếm lại số mail chưa đọc NGAY (badge tab Mail). */
 function pingMailWatch() {
@@ -1221,7 +1222,7 @@ function MailboxView({ account, onCompose, onReadLocal, onAccountChanged }: {
     const q = inTrash
       ? `Xóa VĨNH VIỄN ${label}? (đang ở Thùng rác — không khôi phục được)`
       : `Xóa ${label}? Mail sẽ được chuyển vào Thùng rác.`;
-    if (!window.confirm(q)) return;
+    if (!(await confirmDialog(q, { danger: true }))) return;
     setDeleting(m.uid); clearErr();
     try {
       await mDelete(account.id, path, m.uid);
@@ -1627,7 +1628,7 @@ function SignatureModal({ account, onDone, onCancel }: {
     // Lưu ô trống ĐÈ LÊN chữ ký đang có = xoá mất, mà lại im lặng. Hỏi lại một
     // nhịp; nút "Xoá chữ ký" thì đi thẳng (force) vì đó là ý định rõ ràng.
     if (!opts.force && htmlToText(next).trim() === '' && account.signature) {
-      const ok = window.confirm(
+      const ok = await confirmDialog(
         'Ô chữ ký đang trống — lưu sẽ XOÁ chữ ký hiện có của hòm thư này.\n\n'
         + 'Muốn lấy lại bản trên webmail thì bấm "⇩ Lấy từ webmail" trước.',
       );
@@ -1725,8 +1726,8 @@ function SignatureModal({ account, onDone, onCancel }: {
           {account.signature && (
             <button className="ghost" disabled={busy}
               title="Xoá hẳn chữ ký của hòm thư này"
-              onClick={() => {
-                if (!window.confirm(`Xoá chữ ký của ${account.email}?`)) return;
+              onClick={async () => {
+                if (!(await confirmDialog(`Xoá chữ ký của ${account.email}?`, { danger: true }))) return;
                 // Xoá là LƯU luôn state rỗng, không chỉ dọn ô soạn — trước đây
                 // chỉ setHtml('') nên phải bấm thêm Lưu mới thật sự xoá, dễ
                 // tưởng đã xong rồi đóng modal.
@@ -1839,7 +1840,7 @@ export default function MailWorkspace() {
     const note = a.auth === 'oauth'
       ? 'Chỉ gỡ hòm thư khỏi tab Mail. Phiên đăng nhập Google vẫn giữ (tab Google dùng chung) — muốn thu hồi hẳn thì đăng xuất ở tab Google.'
       : 'Chỉ xóa credentials trên máy này.';
-    if (!window.confirm(`Gỡ tài khoản ${a.email} khỏi DevBox?\n\n${note}`)) return;
+    if (!(await confirmDialog(`Gỡ tài khoản ${a.email} khỏi DevBox?\n\n${note}`))) return;
     try {
       onAccountsChanged(await mAccountRemove(a.id));
       // Dọn cờ ẩn của hòm thư vừa gỡ, đừng để lại rác trong localStorage — id

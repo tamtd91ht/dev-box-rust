@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WebviewElement } from '@/lib/workspace/types';
+import { alertDialog, confirmDialog } from '@/lib/dialog';
 
 /** Everything Google opened in-app shares this login session. */
 const PARTITION = 'persist:ws-google-viewer';
@@ -157,13 +158,13 @@ export default function GoogleDocViewer({ name, url, active = true, onClose, onS
       setTimeout(() => setSaveState('idle'), 2500);
     } catch (e) {
       setSaveState('idle');
-      window.alert((e as Error).message);
+      void alertDialog((e as Error).message);
     }
   }, [onSaveLink, url, name]);
 
   const logout = useCallback(async () => {
     if (!window.workspace) return;
-    if (!window.confirm('Đăng xuất phiên Google nhúng trên máy này? (không đụng token API)')) return;
+    if (!(await confirmDialog('Đăng xuất phiên Google nhúng trên máy này? (không đụng token API)'))) return;
     const res = await window.workspace.clearSession(PARTITION);
     if (res.ok) {
       setStatus('loading');

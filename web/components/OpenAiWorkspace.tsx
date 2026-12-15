@@ -28,6 +28,7 @@ import {
   CLAUDE_DEFAULT_BASE, CLAUDE_DEFAULT_MAX_TOKENS, CLAUDE_EFFORTS, OPENAI_DEFAULT_BASE, OPENAI_FILE_EXTS, OPENAI_LIMITS,
   type OpenAiFormat, type OpenAiPoll, type OpenAiTokenEstimate, type OpenAiPreset, type OpenAiProfile, type OpenAiProfiles, type OpenAiUsage,
 } from '@/lib/openai';
+import { alertDialog, confirmDialog } from '@/lib/dialog';
 
 // Khoá localStorage theo nhà cung cấp: "openai.tab", "claude.tab"…
 const TAB_KEY = 'tab';
@@ -255,12 +256,11 @@ function reclaimFocus(target?: HTMLElement | null): void {
   void Promise.resolve(bridge()).catch(() => {}).finally(() => target?.focus());
 }
 
-/** Hỏi xác nhận bằng hộp thoại của trình duyệt, rồi trả focus về trang (hộp thoại gốc của Electron
- *  cũng có lúc để ô nhập "chết" sau khi đóng). */
-function ask(message: string): boolean {
-  const ok = window.confirm(message);
-  reclaimFocus();
-  return ok;
+/** Hỏi xác nhận bằng hộp thoại trong app (lib/dialog.ts) — không dùng window.confirm: guest
+ *  <webview> vẽ đè lên hộp thoại native và giữ input, cả app như treo. DialogHost tự kéo focus về
+ *  trang chính và trả focus về ô cũ khi đóng. */
+function ask(message: string): Promise<boolean> {
+  return confirmDialog(message);
 }
 
 function toBase64(f: File): Promise<string> {
@@ -441,8 +441,7 @@ function Workspace() {
   const openTab = useCallback((d: Draft = EMPTY_DRAFT, run?: Run) => {
     setTab('request');
     if (reqTabs.length >= OPENAI_LIMITS.maxTabs) {
-      window.alert(`Đã mở ${OPENAI_LIMITS.maxTabs} tab — đóng bớt trước.`);
-      reclaimFocus();
+      void alertDialog(`Đã mở ${OPENAI_LIMITS.maxTabs} tab — đóng bớt trước.`);
       return;
     }
     const t = newReqTab(d, run);
@@ -842,7 +841,7 @@ const RequestPane = memo(function RequestPane({
   /** Lệnh cURL tương đương (server dựng từ đúng body sẽ gửi) để chạy lại ở Postman / terminal. */
   const copyCurl = async () => {
     if (!filled) return;
-    if (curlKey && !ask('Lệnh cURL sẽ chứa KHOÁ API THẬT — chỉ dán vào nơi an toàn (đừng gửi qua chat, đừng commit). Tiếp tục?')) return;
+    if (curlKey && !(await ask('Lệnh cURL sẽ chứa KHOÁ API THẬT — chỉ dán vào nơi an toàn (đừng gửi qua chat, đừng commit). Tiếp tục?'))) return;
     setMsg(null);
     try {
       const r = await call<{ curl: string; hasKey: boolean }>('curl', { request: buildRequest(), withKey: curlKey });
@@ -983,7 +982,7 @@ const RequestPane = memo(function RequestPane({
 
   const removePreset = async () => {
     const p = presets.find((x) => x.id === presetId);
-    if (!p || !ask(`Xoá prompt mẫu "${p.name}"?`)) return;
+    if (!p || !(await ask(`Xoá prompt mẫu "${p.name}"?`))) return;
     try {
       setPresets(await call<OpenAiPreset[]>('presets.remove', { id: p.id }));
       setPresetId('');
@@ -1407,16 +1406,16 @@ function ConfigPane({ store, choicesFor, onSaved, onModels }: {
     setMsg({ kind: 'ok', text: isNew ? `Đã thêm cấu hình "${name.trim()}".` : 'Đã lưu cấu hình.' });
   });
 
-  const clearKey = () => {
-    if (!current || !ask(`Xoá khoá API của cấu hình "${current.name}"?`)) return;
+  const clearKey = async () => {
+    if (!current || !(await ask(`Xoá khoá API của cấu hình "${current.name}"?`))) return;
     void run('other', async () => {
       onSaved(await call<OpenAiProfiles>('profiles.save', { profile: { id: current.id, clearKey: true } }), current.id);
       setMsg({ kind: 'ok', text: 'Đã xoá khoá API.' });
     });
   };
 
-  const remove = () => {
-    if (!current || !ask(`Xoá cấu hình "${current.name}"? Khoá API của nó cũng bị xoá khỏi máy.`)) return;
+  const remove = async () => {
+    if (!current || !(await ask(`Xoá cấu hình "${current.name}"? Khoá API của nó cũng bị xoá khỏi máy.`))) return;
     void run('other', async () => {
       const s = await call<OpenAiProfiles>('profiles.remove', { id: current.id });
       onSaved(s, current.id);

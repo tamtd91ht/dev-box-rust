@@ -36,6 +36,7 @@ import {
   buildOutline, buildPrintHtml, docStats, findAll, replaceInRuns,
   type SearchOptions,
 } from '@/lib/wordDocUtils';
+import { confirmDialog } from '@/lib/dialog';
 
 const RECENT_KEY = 'word.recent';
 /** Trần số bước hoàn tác giữ trong bộ nhớ. */
@@ -338,24 +339,24 @@ export default function WordWorkspace({ initialPath, onDocState, active = true }
     }
   }, [applyOpen, flash]);
 
-  const confirmDiscard = useCallback((what: string) => (
-    dirtyCount === 0 || window.confirm(`Đang có ${dirtyCount} thay đổi chưa lưu — ${what} sẽ mất hết. Tiếp tục?`)
+  const confirmDiscard = useCallback(async (what: string) => (
+    dirtyCount === 0 || confirmDialog(`Đang có ${dirtyCount} thay đổi chưa lưu — ${what} sẽ mất hết. Tiếp tục?`)
   ), [dirtyCount]);
 
-  const openCreate = useCallback(() => {
-    if (!confirmDiscard('tạo file mới')) return;
+  const openCreate = useCallback(async () => {
+    if (!(await confirmDiscard('tạo file mới'))) return;
     setErr(null); setCreateOpen(true);
   }, [confirmDiscard]);
 
-  const reload = useCallback(() => {
-    if (!file || !confirmDiscard('tải lại')) return;
+  const reload = useCallback(async () => {
+    if (!file || !(await confirmDiscard('tải lại'))) return;
     setExtChanged(false);
     void openPath(file.path);
   }, [file, confirmDiscard, openPath]);
 
   /** .doc → bản .docx cạnh nó (file .doc giữ nguyên), rồi làm việc trên bản .docx. */
   const convertToDocx = useCallback(async () => {
-    if (!file || !confirmDiscard('chuyển sang .docx')) return;
+    if (!file || !(await confirmDiscard('chuyển sang .docx'))) return;
     setBusy(true); setErr(null);
     try {
       const res = await convertDocFile(file.path);
@@ -381,9 +382,9 @@ export default function WordWorkspace({ initialPath, onDocState, active = true }
 
   const openExternally = useCallback(async () => {
     if (!file) return;
-    if (dirtyCount > 0 && !window.confirm(
+    if (dirtyCount > 0 && !(await confirmDialog(
       `Có ${dirtyCount} thay đổi chưa lưu trong app — Word sẽ mở bản trên đĩa, KHÔNG có các thay đổi này.\n\nBấm OK để vẫn mở (nên Lưu trước), Hủy để quay lại.`,
-    )) return;
+    ))) return;
     try {
       await openWordExternal(file.path);
       flash('Đã mở bằng ứng dụng mặc định. Sửa xong, Lưu bên đó rồi quay lại đây — app tự nạp lại.');
@@ -1366,7 +1367,7 @@ export default function WordWorkspace({ initialPath, onDocState, active = true }
         <FolderPicker
           title="Chọn file Word (.docx / .doc)"
           fileExts={['docx', 'doc']}
-          onPickFile={(p) => { if (confirmDiscard('mở file khác')) void openPath(p); }}
+          onPickFile={async (p) => { if (await confirmDiscard('mở file khác')) void openPath(p); }}
           onPick={() => {}}
           onClose={() => setPickerOpen(false)}
         />

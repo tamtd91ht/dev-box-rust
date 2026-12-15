@@ -19,6 +19,7 @@ import {
   fmtCount,
   type IndexBuildsResult,
 } from '@/lib/mongo';
+import { confirmDialog } from '@/lib/dialog';
 
 interface IndexShape {
   label: string;
@@ -145,10 +146,10 @@ export default function IndexBuildPanel({ connectionId, db, coll, writeArmed, lo
     if (name.trim()) opts.name = name.trim();
     opts.background = background;
     const optsJson = JSON.stringify(opts);
-    if (!window.confirm(
+    if (!(await confirmDialog(
       `Tạo index trên ${db}.${coll}?\n\nKhoá: ${keys.trim()}\nOptions: ${optsJson}\n\n` +
       'Build chạy nền trên server — collection lớn có thể mất nhiều phút và tốn CPU/IO.',
-    )) return;
+    ))) return;
     setSubmitting(true);
     setErr(null);
     try {

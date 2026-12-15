@@ -77,6 +77,7 @@ import {
   type WireMerge,
   type WireStyle,
 } from '@/lib/sheet';
+import { confirmDialog } from '@/lib/dialog';
 
 const RECENT_KEY = 'sheet.recent';
 // Cuộn ảo theo dòng: chỉ vẽ các dòng quanh khung nhìn (DOM mới là nút thắt,
@@ -580,8 +581,8 @@ export default function SheetWorkspace({ initialPath, onDocState }: SheetWorkspa
     }
   }, [applyOpen, flash]);
 
-  const openCreate = useCallback(() => {
-    if (unsaved > 0 && !window.confirm(`Đang có ${unsaved} thay đổi chưa lưu — tạo file mới sẽ mất hết. Tiếp tục?`)) return;
+  const openCreate = useCallback(async () => {
+    if (unsaved > 0 && !(await confirmDialog(`Đang có ${unsaved} thay đổi chưa lưu — tạo file mới sẽ mất hết. Tiếp tục?`))) return;
     setErr(null); setCreateOpen(true);
   }, [unsaved]);
 
@@ -590,9 +591,9 @@ export default function SheetWorkspace({ initialPath, onDocState }: SheetWorkspa
     resetView();
   }, [resetView]);
 
-  const reload = useCallback(() => {
+  const reload = useCallback(async () => {
     if (!file) return;
-    if (unsaved > 0 && !window.confirm(`Đang có ${unsaved} thay đổi chưa lưu — tải lại sẽ mất hết. Tiếp tục?`)) return;
+    if (unsaved > 0 && !(await confirmDialog(`Đang có ${unsaved} thay đổi chưa lưu — tải lại sẽ mất hết. Tiếp tục?`))) return;
     setExtChanged(false);
     setUniverDirty(0);
     void openPath(file.path);
@@ -613,11 +614,11 @@ export default function SheetWorkspace({ initialPath, onDocState }: SheetWorkspa
   useEffect(() => {
     try { if (localStorage.getItem('sheet.engine') === 'univer') setUniverOn(true); } catch { /* bỏ qua */ }
   }, []);
-  const toggleUniver = useCallback((on: boolean) => {
+  const toggleUniver = useCallback(async (on: boolean) => {
     // Hai giao diện không chia sẻ thay đổi chưa lưu — chuyển qua lại là bỏ phần đang dở.
-    if (unsaved > 0 && !window.confirm(
+    if (unsaved > 0 && !(await confirmDialog(
       `Đang có ${unsaved} thay đổi chưa lưu ở ${on ? 'lưới cũ' : 'giao diện mới'} — chuyển sang ${on ? 'giao diện mới' : 'lưới cũ'} sẽ mất chúng (hai bên không dùng chung). Vẫn chuyển?`,
-    )) return;
+    ))) return;
     setUniverDirty(0);
     setUniverOn(on);
     try { localStorage.setItem('sheet.engine', on ? 'univer' : 'classic'); } catch { /* bỏ qua */ }
@@ -627,9 +628,9 @@ export default function SheetWorkspace({ initialPath, onDocState }: SheetWorkspa
 
   const openExternally = useCallback(async () => {
     if (!file) return;
-    if (unsaved > 0 && !window.confirm(
+    if (unsaved > 0 && !(await confirmDialog(
       `Có ${unsaved} thay đổi chưa lưu trong app — Excel sẽ mở bản trên đĩa, KHÔNG có các thay đổi này.\n\nBấm OK để vẫn mở (nên Lưu trước), Hủy để quay lại.`,
-    )) return;
+    ))) return;
     try {
       await openSheetExternal(file.path);
       flash('Đã mở bằng ứng dụng mặc định. Sửa xong, Lưu bên đó rồi quay lại đây — app tự nạp lại.');
@@ -1059,11 +1060,11 @@ export default function SheetWorkspace({ initialPath, onDocState }: SheetWorkspa
     setEditing(null);
   }, [active, sel, pushOps, clampStep, shiftSizes, pushHistory]);
 
-  const deleteRowAt = useCallback((at: number, howMany = 1) => {
+  const deleteRowAt = useCallback(async (at: number, howMany = 1) => {
     const count = clampStep(howMany, 'dòng');
     const hasData = Array.from({ length: count }, (_, k) => grid[at - 1 + k]).some((row) => row?.some((c) => c.v !== ''));
     const what = count > 1 ? `${count} dòng từ dòng ${at}` : `dòng ${at}`;
-    if (hasData && !window.confirm(`Xóa ${what} (đang có dữ liệu)?`)) return;
+    if (hasData && !(await confirmDialog(`Xóa ${what} (đang có dữ liệu)?`, { danger: true }))) return;
     pushHistory(); // sau confirm: bấm Huỷ thì đừng ghi một bước undo rỗng
     setGrids((gs) => gs.map((g, i) => {
       if (i !== active) return g;
@@ -1097,13 +1098,13 @@ export default function SheetWorkspace({ initialPath, onDocState }: SheetWorkspa
     setEditing(null);
   }, [active, sel, pushOps, clampStep, shiftSizes, pushHistory]);
 
-  const deleteColAt = useCallback((at: number, howMany = 1) => {
+  const deleteColAt = useCallback(async (at: number, howMany = 1) => {
     const count = clampStep(howMany, 'cột');
     const hasData = grid.some((row) => row.slice(at - 1, at - 1 + count).some((c) => (c?.v ?? '') !== ''));
     const what = count > 1
       ? `${count} cột từ cột ${colLetter(at - 1)}`
       : `cột ${colLetter(at - 1)}`;
-    if (hasData && !window.confirm(`Xóa ${what} (đang có dữ liệu)?`)) return;
+    if (hasData && !(await confirmDialog(`Xóa ${what} (đang có dữ liệu)?`, { danger: true }))) return;
     pushHistory(); // sau confirm — xem ghi chú ở deleteRowAt
     setGrids((gs) => gs.map((g, i) => {
       if (i !== active) return g;
@@ -1326,7 +1327,7 @@ export default function SheetWorkspace({ initialPath, onDocState }: SheetWorkspa
   }, [fmtRange, file, active, internStyle, pushHistory]);
 
   /** Trộn vùng chọn thành một ô + căn giữa (như nút Merge & Center của Excel). */
-  const doMerge = useCallback(() => {
+  const doMerge = useCallback(async () => {
     const rg = selRange;
     if (!rg || (rg.r1 === rg.r2 && rg.c1 === rg.c2)) {
       flash('Quét chọn từ 2 ô trở lên rồi mới trộn được.');
@@ -1338,7 +1339,7 @@ export default function SheetWorkspace({ initialPath, onDocState }: SheetWorkspa
         if ((r !== rg.r1 || c !== rg.c1) && (grid[r - 1]?.[c - 1]?.v ?? '') !== '') { lost = true; break; }
       }
     }
-    if (lost && !window.confirm('Trộn ô chỉ giữ nội dung ô trên-trái, dữ liệu các ô còn lại sẽ bị xóa. Tiếp tục?')) return;
+    if (lost && !(await confirmDialog('Trộn ô chỉ giữ nội dung ô trên-trái, dữ liệu các ô còn lại sẽ bị xóa. Tiếp tục?'))) return;
     pushHistory();
     setGrids((gs) => gs.map((g, i) => {
       if (i !== active) return g;
@@ -2830,8 +2831,8 @@ export default function SheetWorkspace({ initialPath, onDocState }: SheetWorkspa
         <FolderPicker
           title="Chọn file .xlsx / .csv"
           fileExts={['xlsx', 'csv']}
-          onPickFile={(p) => {
-            if (unsaved > 0 && !window.confirm(`Đang có ${unsaved} thay đổi chưa lưu — mở file khác sẽ mất hết. Tiếp tục?`)) return;
+          onPickFile={async (p) => {
+            if (unsaved > 0 && !(await confirmDialog(`Đang có ${unsaved} thay đổi chưa lưu — mở file khác sẽ mất hết. Tiếp tục?`))) return;
             void openPath(p);
           }}
           onPick={() => {}}

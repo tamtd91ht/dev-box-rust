@@ -25,6 +25,7 @@ import {
 } from '@/lib/workFocusCore';
 import FocusModal, { STATUS_META, PRIORITY_META, blankDraft, draftOf, type FocusDraft } from './FocusModal';
 import { ColorPicker, StatusPicker, SubBar, SubList, colorHex, colorVar } from './FocusBits';
+import { confirmDialog } from '@/lib/dialog';
 
 interface Storage { mode: 'mongo' | 'local'; label: string }
 interface ListResult { items: FocusItem[]; storage: Storage; localPending: number }
@@ -312,8 +313,8 @@ export default function FocusPanel({ action, onConfigureMongo }: {
     });
   };
 
-  const remove = (it: FocusItem) => {
-    if (!window.confirm(`Xóa nhiệm vụ "${it.title}"?`)) return;
+  const remove = async (it: FocusItem) => {
+    if (!(await confirmDialog(`Xóa nhiệm vụ "${it.title}"?`, { danger: true }))) return;
     void run(async () => {
       await action('focus-remove', { id: it.id });
       setItems((xs) => xs.filter((x) => x.id !== it.id));
@@ -333,8 +334,8 @@ export default function FocusPanel({ action, onConfigureMongo }: {
     } catch (e) { setModalErr((e as Error).message); } finally { setBusy(false); }
   };
 
-  const importLocal = () => {
-    if (!window.confirm(`Đưa ${localPending} nhiệm vụ đang lưu trên máy này lên Mongo?\nSau khi đưa xong, bản trong file local sẽ được xóa.`)) return;
+  const importLocal = async () => {
+    if (!(await confirmDialog(`Đưa ${localPending} nhiệm vụ đang lưu trên máy này lên Mongo?\nSau khi đưa xong, bản trong file local sẽ được xóa.`))) return;
     void run(async () => {
       const r = await action<{ imported: number }>('focus-import-local');
       setNote(`Đã đưa ${r.imported} nhiệm vụ lên Mongo.`);

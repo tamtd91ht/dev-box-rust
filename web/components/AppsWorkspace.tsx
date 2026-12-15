@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { fmtRel } from '@/lib/google';
 import { keepIfSame } from '@/lib/sameData';
 import FolderPicker from './FolderPicker';
+import { confirmDialog } from '@/lib/dialog';
 
 interface AppEntry {
   id: string; name: string; root: string; cmd: string; port?: number;
@@ -349,8 +350,8 @@ export default function AppsWorkspace({ visible = true }: { visible?: boolean })
                     if (editId === a.id) setEditId(null);
                     else { setEditId(a.id); setEditDraft({ name: a.name, root: a.root, cmd: a.cmd, port: a.port ? String(a.port) : '', project: a.project ?? '', description: a.description ?? '', tagsText: (a.tags ?? []).join(', ') }); }
                   }} title="Sửa cấu hình">✎</button>
-                  <button className="ghost sm" onClick={() => {
-                    if (window.confirm(`Bỏ app "${a.name}" khỏi danh sách? (không đụng tới project)`)) void act('remove', { id: a.id });
+                  <button className="ghost sm" onClick={async () => {
+                    if (await confirmDialog(`Bỏ app "${a.name}" khỏi danh sách? (không đụng tới project)`)) void act('remove', { id: a.id });
                   }} title="Bỏ khỏi danh sách">✕</button>
                 </div>
                 {editId === a.id && (

@@ -46,6 +46,7 @@ import { useRailCollapse, CollapsedRail, RailHideButton } from './RailCollapse';
 import DiffView from './git/DiffView';
 import GroupCloneModal, { type GroupCloneDone } from './git/GroupCloneModal';
 import { layoutGraph, GRAPH_COLORS } from '@/lib/gitGraph';
+import { confirmDialog } from '@/lib/dialog';
 
 const LAST_REPO_KEY = 'git.lastRepo';
 const LAST_PROJECT_KEY = 'git.lastProject';
@@ -520,7 +521,7 @@ export default function GitWorkspace() {
 
   async function discardFiles(files: string[]) {
     if (!files.length) return;
-    if (!window.confirm(`Bỏ thay đổi ở ${files.length} file? Không khôi phục được.`)) return;
+    if (!(await confirmDialog(`Bỏ thay đổi ở ${files.length} file? Không khôi phục được.`, { danger: true }))) return;
     await run('Discard', () => gitAction('discard', { repo, files }));
     setSelected(null);
   }
@@ -528,7 +529,7 @@ export default function GitWorkspace() {
   // Staged file → unstage + revert its working-tree changes back to HEAD.
   async function discardStagedFiles(files: string[]) {
     if (!files.length) return;
-    if (!window.confirm(`Bỏ thay đổi (đã stage) ở ${files.length} file? Không khôi phục được.`)) return;
+    if (!(await confirmDialog(`Bỏ thay đổi (đã stage) ở ${files.length} file? Không khôi phục được.`, { danger: true }))) return;
     await run('Discard', () => gitAction('discard-staged', { repo, files }));
     setSelected(null);
   }
@@ -536,7 +537,7 @@ export default function GitWorkspace() {
   // Untracked file → delete it from disk (git clean). Nothing to restore from.
   async function removeUntrackedFiles(files: string[]) {
     if (!files.length) return;
-    if (!window.confirm(`Xóa ${files.length} file chưa theo dõi khỏi đĩa? Không khôi phục được.`)) return;
+    if (!(await confirmDialog(`Xóa ${files.length} file chưa theo dõi khỏi đĩa? Không khôi phục được.`, { danger: true }))) return;
     await run('Remove', () => gitAction('clean', { repo, files }));
     setSelected(null);
   }
@@ -555,7 +556,7 @@ export default function GitWorkspace() {
     ];
     if (untracked.length) lines.push(`• ${untracked.length} file chưa theo dõi bị XÓA khỏi đĩa`);
     lines.push('• file trong .gitignore (node_modules, .env…) được giữ nguyên', '', 'Không khôi phục được.');
-    if (!window.confirm(lines.join('\n'))) return;
+    if (!(await confirmDialog(lines.join('\n'), { danger: true }))) return;
     await run('Bỏ tất cả', async () => {
       const res = await gitAction<DiscardAllResult>('discard-all', { repo });
       const parts = [`${res.reverted} file về HEAD`];
@@ -703,12 +704,12 @@ export default function GitWorkspace() {
   }
 
   async function menuDelete(name: string) {
-    if (!window.confirm(`Xoá branch local "${name}"?`)) return;
+    if (!(await confirmDialog(`Xoá branch local "${name}"?`, { danger: true }))) return;
     await branchOp('Xoá branch', 'delete-branch', { branch: name });
   }
 
   async function menuRevertHead() {
-    if (!window.confirm(`Revert commit mới nhất của "${curBranch}"?\nSẽ tạo thêm một commit đảo ngược, không viết lại lịch sử.`)) return;
+    if (!(await confirmDialog(`Revert commit mới nhất của "${curBranch}"?\nSẽ tạo thêm một commit đảo ngược, không viết lại lịch sử.`))) return;
     await branchOp('Revert', 'revert-head', {});
     if (view === 'history') void loadLog(repo);
   }
@@ -719,11 +720,11 @@ export default function GitWorkspace() {
     if (!name) return;
     const a = nameAsk;
     if (a.kind === 'create') {
-      if (!window.confirm(`Tạo branch mới "${name}" từ "${a.branch}" và chuyển sang nó?`)) return;
+      if (!(await confirmDialog(`Tạo branch mới "${name}" từ "${a.branch}" và chuyển sang nó?`))) return;
       setNameAsk(null);
       doCheckout(name, true, a.branch).catch((e) => setError(`Checkout failed: ${(e as Error).message}`));
     } else {
-      if (!window.confirm(`Đổi tên branch "${a.branch}" thành "${name}"?`)) return;
+      if (!(await confirmDialog(`Đổi tên branch "${a.branch}" thành "${name}"?`))) return;
       setNameAsk(null);
       await branchOp('Đổi tên branch', 'rename-branch', { branch: a.branch, newName: name });
     }
@@ -747,7 +748,7 @@ export default function GitWorkspace() {
         : '• Fast-forward nếu có thể, ngược lại tạo merge commit',
       '• Nếu conflict: merge được giữ lại để bạn xử lý thủ công',
     ];
-    if (!window.confirm(summary.join('\n'))) return;
+    if (!(await confirmDialog(summary.join('\n')))) return;
 
     setBusy(true);
     setError(null);
@@ -789,7 +790,7 @@ export default function GitWorkspace() {
   /** Abort the in-progress merge, restoring the pre-merge state. */
   async function doAbortMerge() {
     if (!repo || busy) return;
-    if (!window.confirm('Hủy merge đang dở dang và quay lại trạng thái trước khi merge?')) return;
+    if (!(await confirmDialog('Hủy merge đang dở dang và quay lại trạng thái trước khi merge?'))) return;
     await run('Hủy merge', async () => {
       const res = await gitAction<{ output: string; status: RepoStatus; branches: BranchInfo }>(
         'abort-merge',
@@ -843,9 +844,9 @@ export default function GitWorkspace() {
     setMrModalOpen(true);
   }, []);
 
-  function doScanSecurity() {
+  async function doScanSecurity() {
     if (commandRunning || !repo) return;
-    if (!window.confirm(`Chạy /scan-security trên repo ${repoName} (branch đang checkout)?`)) return;
+    if (!(await confirmDialog(`Chạy /scan-security trên repo ${repoName} (branch đang checkout)?`))) return;
     void runCommand('scan', 'Scan Security', 'scan-security', {});
   }
 
@@ -1187,10 +1188,10 @@ export default function GitWorkspace() {
               type="text"
               value={newBranch}
               onChange={(e) => setNewBranch(e.target.value)}
-              onKeyDown={(e) => {
+              onKeyDown={async (e) => {
                 if (e.key !== 'Enter' || !newBranch.trim()) return;
                 const name = newBranch.trim();
-                if (!window.confirm(`Tạo branch mới "${name}" từ "${curBranch || 'HEAD'}" và chuyển sang nó?`)) return;
+                if (!(await confirmDialog(`Tạo branch mới "${name}" từ "${curBranch || 'HEAD'}" và chuyển sang nó?`))) return;
                 doCheckoutInline(name, true);
               }}
               placeholder="+ branch mới (Enter)"
@@ -2611,7 +2612,7 @@ function MergeRequestsModal({ repo, repoName, highlightBranch, onClose, onMerged
   const doMerge = useCallback(
     async (mr: MergeRequestSummary) => {
       if (mergingIid) return;
-      if (!window.confirm(`Merge MR !${mr.iid} "${mr.title}"\n(${mr.sourceBranch} → ${mr.targetBranch}) vào dev?`)) return;
+      if (!(await confirmDialog(`Merge MR !${mr.iid} "${mr.title}"\n(${mr.sourceBranch} → ${mr.targetBranch}) vào dev?`))) return;
       setMergingIid(mr.iid);
       setErr(null);
       try {
@@ -2830,7 +2831,7 @@ function GitLabTokenModal({ repo, host, onClose, onSaved }: GitLabTokenModalProp
 
   const remove = useCallback(async () => {
     if (!status?.host || busy) return;
-    if (!window.confirm(`Xoá token GitLab đã lưu cho ${status.host}?`)) return;
+    if (!(await confirmDialog(`Xoá token GitLab đã lưu cho ${status.host}?`, { danger: true }))) return;
     setBusy(true);
     setErr(null);
     try {
@@ -2974,7 +2975,7 @@ function ProjectTabs({
         ? 'Bỏ thư mục tự nhận diện khỏi tab Git?\n\nTab Git sẽ trống cho tới khi bạn thêm project. '
           + 'Không xóa gì trên đĩa.'
         : 'Xóa project này khỏi danh sách? (không xóa thư mục trên đĩa)';
-      if (!window.confirm(msg)) return;
+      if (!(await confirmDialog(msg))) return;
       setBusy(true);
       setErr(null);
       try {

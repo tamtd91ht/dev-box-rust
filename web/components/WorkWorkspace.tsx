@@ -54,6 +54,7 @@ import { listKeyDown, toggleBullets } from './work/listText';
 import { LunarTag, LunarCard, LunarReminderForm, useLunarHover, type LunarReminderInput } from './work/LunarCard';
 import { occursOn, alertText, repeatText, type LunarReminder } from '@/lib/lunarReminderCore';
 import type { PublicMongoConnection } from '@/lib/mongo';
+import { confirmDialog } from '@/lib/dialog';
 
 // ── Types (khớp lib/workTasks) ───────────────────────────────────────────────
 
@@ -1285,7 +1286,7 @@ export default function WorkWorkspace() {
   };
 
   const remove = async (t: WorkTask) => {
-    if (!window.confirm(`Xóa ${t.kind === 'event' ? 'ghi chú sự kiện' : 'công việc'} "${t.name}"?`)) return;
+    if (!(await confirmDialog(`Xóa ${t.kind === 'event' ? 'ghi chú sự kiện' : 'công việc'} "${t.name}"?`, { danger: true }))) return;
     try {
       await workAction('remove', { id: t.id });
       await loadTasks();

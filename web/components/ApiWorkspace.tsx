@@ -48,6 +48,7 @@ import SendOptsPopover from './api/SendOptsPopover';
 import CollectionRail, { allFolderPaths } from './api/CollectionRail';
 import ApiTransferModal from './api/ApiTransferModal';
 import { automation } from '@/lib/automation/runtime';
+import { confirmDialog } from '@/lib/dialog';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 /** Draft rỗng — hàm chứ không phải hằng dùng chung: mỗi tab phải có mảng
@@ -616,7 +617,7 @@ export default function ApiWorkspace() {
    *  chỉ bỏ id — thứ đang gõ dở không việc gì phải biến mất theo, 💾 sẽ hỏi
    *  tên lại như một request mới. */
   const removeRequest = async (r: ApiRequest) => {
-    if (!window.confirm(`Xóa request "${r.name}"?`)) return;
+    if (!(await confirmDialog(`Xóa request "${r.name}"?`, { danger: true }))) return;
     try {
       const d = await apiRemoveRequest(r.id);
       setData(d);

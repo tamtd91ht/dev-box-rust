@@ -36,6 +36,7 @@ import { onInfraFocus } from '@/lib/infraFocus';
 import { useSplit } from '@/lib/useSplit';
 import Splitter from './Splitter';
 import { useConnRailCollapse, CollapsedConnRail, RailHideButton } from './ConnRailCollapse';
+import { confirmDialog } from '@/lib/dialog';
 
 const LAST_CONN_KEY = 'redis.lastConn';
 /** Keys fetched per SCAN round. */
@@ -316,7 +317,7 @@ export default function RedisWorkspace() {
   const deleteConnection = useCallback(
     async (c: PublicRedisConnection) => {
       setMenuId(null);
-      if (!window.confirm(`Xoá kết nối "${c.name}" khỏi danh sách? (không tác động tới Redis)`)) return;
+      if (!(await confirmDialog(`Xoá kết nối "${c.name}" khỏi danh sách? (không tác động tới Redis)`))) return;
       try {
         const next = await mutateRedisConnection('DELETE', { id: c.id });
         setConnections(next);

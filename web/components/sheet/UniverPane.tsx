@@ -17,6 +17,7 @@ import { openUniverSheet, saveUniverSheet, fmtBytes, type UniverOpened } from '@
 import type { DiffResult } from '@/lib/sheetUniverDiff';
 import type { UniverHandle } from './UniverSheet';
 import ExcelRibbon from './ExcelRibbon';
+import { confirmDialog } from '@/lib/dialog';
 
 // Univer chạm DOM/canvas ngay lúc import → chỉ nạp ở client, và chỉ khi thật sự cần
 // (người dùng bật chế độ này) để không tăng dung lượng tải của các tab khác.
@@ -108,7 +109,7 @@ export default function UniverPane({
       ...(csv ? ['CSV không có định dạng/công thức: công thức được lưu thành giá trị đang hiển thị.'] : []),
       ...d.warnings,
     ];
-    if (!window.confirm(lines.join('\n\n'))) return;
+    if (!(await confirmDialog(lines.join('\n\n'), { danger: true }))) return;
     setSaving(true); setErr(null); setNote(null);
     try {
       const r = await saveUniverSheet(path, mtime.current, csv ? { grid: h.grid() } : { patch: d.patch });

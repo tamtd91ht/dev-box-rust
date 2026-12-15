@@ -39,6 +39,7 @@ import {
   type BrowserProfile,
 } from '@/lib/browserProfiles';
 import { ProfileButton, ProfileDot, ProfileManager, ProfileSelect } from './BrowserProfiles';
+import { confirmDialog } from '@/lib/dialog';
 
 interface Tab {
   id: string; name: string; url: string; profile?: string; partition: string;
@@ -418,15 +419,15 @@ export default function BrowserTabWorkspace({ visible = true }: {
     if (res && !res.ok) setErr(`Không xoá được phiên "${p.name}": ${res.error ?? 'lỗi không rõ'}`);
   }, [profiles]);
 
-  const signOutProfile = (p: BrowserProfile) => {
-    if (!window.confirm(`Đăng xuất hồ sơ "${p.name}"? Xoá cookie/dữ liệu trang của hồ sơ này và đóng các tab đang dùng nó.`)) return;
+  const signOutProfile = async (p: BrowserProfile) => {
+    if (!(await confirmDialog(`Đăng xuất hồ sơ "${p.name}"? Xoá cookie/dữ liệu trang của hồ sơ này và đóng các tab đang dùng nó.`, { danger: true }))) return;
     clearLastPages(p.id);
     void wipeProfile(p);
   };
 
   const deleteProfile = async (p: BrowserProfile) => {
     if (p.id === DEFAULT_PROFILE_ID) return;
-    if (!window.confirm(`Xoá hồ sơ "${p.name}"? Toàn bộ phiên đăng nhập của nó bị xoá và các tab đang dùng nó bị đóng. Dấu trang của hồ sơ này sẽ chuyển sang hồ sơ Mặc định.`)) return;
+    if (!(await confirmDialog(`Xoá hồ sơ "${p.name}"? Toàn bộ phiên đăng nhập của nó bị xoá và các tab đang dùng nó bị đóng. Dấu trang của hồ sơ này sẽ chuyển sang hồ sơ Mặc định.`, { danger: true }))) return;
     setProfiles((cur) => cur.filter((x) => x.id !== p.id));
     if (slugOf(profile) === p.id) setProfile('');
     // Bộ dấu trang của hồ sơ vừa xoá → gộp sang Mặc định (giữ nguyên cây thư
@@ -903,7 +904,7 @@ export default function BrowserTabWorkspace({ visible = true }: {
   };
 
   const removeBookmark = async (b: Bookmark) => {
-    if (!window.confirm(`Xóa dấu trang "${b.name}"?`)) return;
+    if (!(await confirmDialog(`Xóa dấu trang "${b.name}"?`, { danger: true }))) return;
     try { setBookmarks(await bmRemove(b.id)); } catch (e) { setErr((e as Error).message); }
   };
 
@@ -1911,10 +1912,10 @@ export default function BrowserTabWorkspace({ visible = true }: {
               {/* Như bong bóng ☆ của Chrome: lỡ tay lưu thì xoá ngay tại đây,
                   không cần confirm — dấu trang vừa thêm chưa có gì để mất. */}
               {edit.id && (
-                <button className="ghost danger" style={{ marginLeft: 'auto' }} onClick={() => {
+                <button className="ghost danger" style={{ marginLeft: 'auto' }} onClick={async () => {
                   const id = edit.id;
                   const quiet = justStarred;
-                  if (!quiet && !window.confirm(`Xóa dấu trang "${edit.name}"?`)) return;
+                  if (!quiet && !(await confirmDialog(`Xóa dấu trang "${edit.name}"?`, { danger: true }))) return;
                   setEdit(null);
                   bmRemove(id).then(setBookmarks).catch((e) => setErr((e as Error).message));
                 }}>🗑 Xoá</button>

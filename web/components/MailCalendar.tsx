@@ -19,6 +19,7 @@ import {
 import { useSplit } from '@/lib/useSplit';
 import Splitter from './Splitter';
 import { useRailCollapse, CollapsedRail, RailHideButton } from './RailCollapse';
+import { confirmDialog } from '@/lib/dialog';
 
 /** Màu của lịch, fallback theo màu nhấn của app. */
 const calColor = (c?: CalCollection) => c?.color || 'var(--acc, #4a9eff)';
@@ -83,7 +84,7 @@ function EventModal({ account, calendar, event, day, onClose, onSaved }: {
   const remove = async () => {
     if (!event) return;
     const extra = event.rrule ? '\n\nĐây là sự kiện LẶP — xóa sẽ xóa CẢ CHUỖI.' : '';
-    if (!window.confirm(`Xóa "${event.summary}"?${extra}`)) return;
+    if (!(await confirmDialog(`Xóa "${event.summary}"?${extra}`, { danger: true }))) return;
     setBusy(true); setErr(null);
     try {
       await cDelete(account.id, event.url);

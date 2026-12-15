@@ -47,6 +47,7 @@ import Splitter from '../Splitter';
 import QueryTabBar from '../QueryTabBar';
 import { useQueryTabs } from '@/lib/queryTabs';
 import ResultBox, { ExpandButton, FilterBar, FindButton, Hl, useResultExpand, useResultFilter } from '../ResultBox';
+import { alertDialog, confirmDialog } from '@/lib/dialog';
 
 export interface BrowserViewProps {
   connectionId: string;
@@ -386,9 +387,9 @@ function BrowserViewInner({
 
   /** Quên MỌI tab của connection này + dọn màn hình về trạng thái vừa mở. */
   const resetTabs = tabs.reset;
-  const resetSession = useCallback(() => {
+  const resetSession = useCallback(async () => {
     if (tabs.tabs.length > 1
-      && !window.confirm(`Đóng cả ${tabs.tabs.length} tab query và bắt đầu lại từ trạng thái trống?`)) return;
+      && !(await confirmDialog(`Đóng cả ${tabs.tabs.length} tab query và bắt đầu lại từ trạng thái trống?`))) return;
     autoRan.current = {};
     setRuntime({});
     setSelectedRow(null);
@@ -407,14 +408,14 @@ function BrowserViewInner({
     if (!selected || !row || deletingRow !== null) return;
     const key = Object.fromEntries(pkCols.map((c) => [c, row[c]]));
     const keyText = pkCols.map((c) => `${c} = ${JSON.stringify(row[c])}`).join(', ');
-    if (!window.confirm(`XOÁ dòng ${keyText} khỏi ${selected.db}.${selected.schema}.${selected.table}?\n\nGhi thẳng vào database, không hoàn tác được.`)) return;
+    if (!(await confirmDialog(`XOÁ dòng ${keyText} khỏi ${selected.db}.${selected.schema}.${selected.table}?\n\nGhi thẳng vào database, không hoàn tác được.`, { danger: true }))) return;
     setDeletingRow(i);
     try {
       const r = await pgDeleteRow(connectionId, selected.db, { schema: selected.schema, table: selected.table, key });
       flash(r.deleted ? `Đã xoá dòng ${keyText}` : 'Không xoá gì — dòng không còn tồn tại.');
       void runQuery();
     } catch (e) {
-      window.alert(`Không xoá được dòng:\n${(e as Error).message}`);
+      void alertDialog(`Không xoá được dòng:\n${(e as Error).message}`);
     } finally {
       setDeletingRow(null);
     }

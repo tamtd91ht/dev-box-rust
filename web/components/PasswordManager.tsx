@@ -13,6 +13,7 @@ import {
 } from '@/lib/passwords';
 import PasswordInput from './PasswordInput';
 import { useModalOverWebview } from '@/lib/useOverWebview';
+import { confirmDialog } from '@/lib/dialog';
 
 /** Form thêm/sửa. id rỗng = thêm mới. */
 interface Draft { id: string; origin: string; username: string; password: string; profile: string; label: string }
@@ -110,7 +111,7 @@ export default function PasswordManager({ onClose }: { onClose: () => void }) {
   };
 
   const remove = async (c: Credential) => {
-    if (!window.confirm(`Xóa mật khẩu đã lưu cho ${hostOfOrigin(c.origin)}${c.username ? ` · ${c.username}` : ''}?`)) return;
+    if (!(await confirmDialog(`Xóa mật khẩu đã lưu cho ${hostOfOrigin(c.origin)}${c.username ? ` · ${c.username}` : ''}?`, { danger: true }))) return;
     try { setItems(await pwRemove(c.id)); } catch (e) { setErr((e as Error).message); }
   };
 

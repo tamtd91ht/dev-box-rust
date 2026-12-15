@@ -26,6 +26,7 @@ import { registerUnloadBlocker } from '@/lib/unloadGuard';
 import { droppedFiles, isFileDrag, openDropped } from '@/lib/fileDrop';
 import SheetWorkspace from './SheetWorkspace';
 import WordWorkspace from './WordWorkspace';
+import { confirmDialog } from '@/lib/dialog';
 
 type Kind = 'sheet' | 'word';
 
@@ -176,7 +177,7 @@ export default function OfficeWorkspace({ onReady }: OfficeWorkspaceProps = {}) 
    * của setTabs: updater phải thuần (React gọi nó hai lần ở StrictMode), nếu
    * nhét window.confirm vào đó thì người dùng bị hỏi hai lần.
    */
-  const closeTab = useCallback((id: string) => {
+  const closeTab = useCallback(async (id: string) => {
     const i = tabs.findIndex((x) => x.id === id);
     if (i < 0) return;
     const t = tabs[i];
@@ -184,7 +185,7 @@ export default function OfficeWorkspace({ onReady }: OfficeWorkspaceProps = {}) 
     // đã có ở "tải lại" / "tạo file mới" trong hai editor.
     if (t.dirtyCount > 0) {
       const what = t.path ? `"${base(t.path)}"` : 'tài liệu này';
-      if (!window.confirm(`${what} đang có ${t.dirtyCount} thay đổi chưa lưu — đóng tab sẽ mất hết. Tiếp tục?`)) return;
+      if (!(await confirmDialog(`${what} đang có ${t.dirtyCount} thay đổi chưa lưu — đóng tab sẽ mất hết. Tiếp tục?`, { danger: true }))) return;
     }
     reportersRef.current.delete(id);
     if (id === activeId) {

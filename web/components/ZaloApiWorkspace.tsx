@@ -56,6 +56,7 @@ import { useChime } from './BrowserWorkspace';
 import ZaloChatPanel from './ZaloChatPanel';
 import ArchiveSettings from './zaloapi/ArchiveSettings';
 import { reactionEmoji } from '@/lib/zaloapi/reactions';
+import { confirmDialog } from '@/lib/dialog';
 
 const ZALO_URL = 'https://chat.zalo.me/';
 const POLL_MS = 2000;
@@ -671,7 +672,7 @@ export default function ZaloApiWorkspace({
     // Gỡ cái CUỐI thì rail trống trơn — nói thẳng kèm đường về, để không ai bấm
     // xong tưởng mất luôn không thêm lại được.
     const last = accounts.length <= 1;
-    if (!window.confirm(
+    if (!(await confirmDialog(
       last
         ? `Xoá "${acc.label}" và đăng xuất phiên này?
 
@@ -679,7 +680,8 @@ export default function ZaloApiWorkspace({
           + 'Đây là tài khoản cuối — gỡ xong danh sách Zalo API sẽ trống. '
           + 'Bấm "＋ Thêm tài khoản" là tạo lại được (phải quét QR đăng nhập lại).'
         : `Xoá "${acc.label}" và đăng xuất phiên này?`,
-    )) return;
+      { danger: true },
+    ))) return;
     // Xoá phiên server + xoá session webview trên máy.
     try { await zaloApiLogout(zaloApiAccountKey(id)); } catch { /* ignore */ }
     try { await window.workspace?.clearSession?.(zaloApiPartition(id)); } catch { /* ignore */ }

@@ -21,6 +21,7 @@ import SearchPalette from './code/SearchPalette';
 import type { OpenFile, RevealTarget } from './code/EditorPane';
 import { cProjects, cRead, cWrite, type CodeProject, type TreeEntry } from '@/lib/code';
 import { useRailCollapse, CollapsedRail } from './RailCollapse';
+import { confirmDialog } from '@/lib/dialog';
 
 // Monaco chỉ chạy client — tránh SSR đụng window.
 const EditorPane = dynamic(() => import('./code/EditorPane'), {
@@ -316,10 +317,10 @@ export default function CodeStudio() {
     setActiveId(id);
   };
 
-  const closeProject = (id: string) => {
+  const closeProject = async (id: string) => {
     const dirty = dirtyByProject[id] ?? 0;
     const name = projects.find((p) => p.id === id)?.name ?? id;
-    if (dirty > 0 && !window.confirm(`"${name}" còn ${dirty} file chưa lưu — đóng project và bỏ thay đổi?`)) return;
+    if (dirty > 0 && !(await confirmDialog(`"${name}" còn ${dirty} file chưa lưu — đóng project và bỏ thay đổi?`, { danger: true }))) return;
     setOpenIds((cur) => {
       const left = cur.filter((x) => x !== id);
       setActiveId((a) => (a === id ? (left[left.length - 1] ?? '') : a));

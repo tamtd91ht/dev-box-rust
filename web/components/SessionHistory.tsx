@@ -16,6 +16,7 @@ import {
   loadSessions, removeSession, clearSessionsFor, fmtSessionTime,
   type SessionScope, type WorkSession,
 } from '@/lib/sessionHistory';
+import { confirmDialog } from '@/lib/dialog';
 
 export default function SessionHistory({ scope, connectionId, onRestore, reloadKey, popover = false }: {
   scope: SessionScope;
@@ -58,8 +59,8 @@ export default function SessionHistory({ scope, connectionId, onRestore, reloadK
     setList(removeSession(scope, id));
   }, [scope]);
 
-  const clearAll = useCallback(() => {
-    if (!window.confirm(`Xóa toàn bộ ${mine.length} phiên gần đây của kết nối này?`)) return;
+  const clearAll = useCallback(async () => {
+    if (!(await confirmDialog(`Xóa toàn bộ ${mine.length} phiên gần đây của kết nối này?`, { danger: true }))) return;
     // Chỉ bỏ phiên của connection đang chọn — danh sách này đã lọc theo nó, xoá
     // lan sang cụm khác là phá dữ liệu người dùng không nhìn thấy.
     setList(clearSessionsFor(scope, connectionId));

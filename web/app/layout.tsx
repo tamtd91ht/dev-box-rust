@@ -3,6 +3,7 @@ import 'react-datepicker/dist/react-datepicker.css';
 import './globals.css';
 import ZaloChat from '@/components/ZaloChat';
 import SuppressAutofill from '@/components/SuppressAutofill';
+import DialogHost from '@/components/DialogHost';
 
 export const metadata: Metadata = {
   title: 'VHS DevBox',
@@ -22,6 +23,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {children}
         <SuppressAutofill />
         <ZaloChat />
+        <DialogHost />
       </body>
     </html>
   );

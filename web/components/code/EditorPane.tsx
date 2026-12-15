@@ -22,6 +22,7 @@ import {
   monacoLang, fileIcon, symbolIcon, cDefs, cUsages, cCallGraph, cCompletions,
   type SymbolKind, type TextHit,
 } from '@/lib/code';
+import { confirmDialog } from '@/lib/dialog';
 
 export interface OpenFile {
   rel: string;
@@ -331,8 +332,8 @@ export default function EditorPane({
             <button
               className="cs-tab-x"
               title="Đóng tab"
-              onClick={() => {
-                if (f.content !== f.savedContent && !window.confirm(`"${f.name}" chưa lưu — đóng và bỏ thay đổi?`)) return;
+              onClick={async () => {
+                if (f.content !== f.savedContent && !(await confirmDialog(`"${f.name}" chưa lưu — đóng và bỏ thay đổi?`, { danger: true }))) return;
                 onClose(f.rel);
               }}
             >
