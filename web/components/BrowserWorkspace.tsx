@@ -12,6 +12,7 @@
 // short "run the desktop app" explainer instead (the web build still compiles).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import BrandMark from './BrandMark';
 import WorkspaceView from './WorkspaceView';
 import { WORKSPACE_PLUGINS, getPlugin } from '@/lib/workspace/plugins';
@@ -32,6 +33,7 @@ import { socialEvent } from '@/lib/automation/sources/social';
 import { useSplit } from '@/lib/useSplit';
 import Splitter from './Splitter';
 import { useRailCollapse, CollapsedRail, RailHideButton } from './RailCollapse';
+import { useModalOverWebview } from '@/lib/useOverWebview';
 
 interface Props {
   /** Report the total unread across all workspaces (for the header tab badge). */
@@ -130,6 +132,20 @@ export default function BrowserWorkspace({ onUnread, visible = true }: Props) {
   const [editingKey, setEditingKey] = useState<string | null>(null);
   /** Tài khoản đã gỡ, đang chờ xoá phiên trên đĩa sau khi guest unmount. */
   const [pendingWipe, setPendingWipe] = useState<{ key: string; partition: string }[]>([]);
+  /**
+   * Tài khoản đang chờ người dùng xác nhận gỡ (hộp thoại trong app).
+   *
+   * KHÔNG dùng `window.confirm`: ở v2 mỗi tài khoản là một WebView2 con do Rust
+   * đặt đè lên khung (shim `<webview>`), nằm TRÊN trang chính ở tầng native.
+   * Hộp thoại native của trang chính bị guest (vd. Zalo) vẽ đè lên và guest giữ
+   * input, còn `confirm` chặn đồng bộ JS của trang → không thấy, không bấm được
+   * nút, cả app như treo. Hộp thoại HTML + `useModalOverWebview` đẩy pane
+   * Workspace (và mọi guest trong đó) ra khỏi màn hình trong lúc đang hỏi.
+   */
+  const [confirmRemove, setConfirmRemove] = useState<{ pluginId: string; instanceId: string } | null>(null);
+  // focusHost: guest đang giữ focus bàn phím ở tầng native → kéo về trang chính
+  // để Enter/Esc của hộp thoại ăn.
+  useModalOverWebview(!!confirmRemove, { focusHost: true });
   const [muted, setMuted] = useState(false);
   useEffect(() => {
     setMuted(typeof window !== 'undefined' && localStorage.getItem('ws:muted') === '1');
@@ -317,21 +333,6 @@ export default function BrowserWorkspace({ onUnread, visible = true }: Props) {
     (pluginId: string, instanceId: string) => {
       const plugin = getPlugin(pluginId);
       if (!plugin) return;
-      const list = accounts[pluginId] ?? [];
-      const label = list.find((a) => a.instanceId === instanceId)?.label ?? '';
-      // Gỡ cái CUỐI CÙNG là cả app biến khỏi rail — nói thẳng ra, kèm đường về,
-      // để không ai bấm xong rồi tưởng mất luôn không thêm lại được.
-      const last = list.length <= 1;
-      if (
-        !window.confirm(
-          last
-            ? `Gỡ "${label}" và đăng xuất phiên này trên máy?\n\n` +
-              `Đây là tài khoản cuối của ${plugin.name} — gỡ xong ${plugin.name} sẽ biến khỏi danh sách ` +
-              `Workspaces. Bấm "＋ ${plugin.name}" ở cuối rail là thêm lại được (phải đăng nhập lại).`
-            : `Xoá "${label}" và đăng xuất phiên này trên máy?`,
-        )
-      )
-        return;
       const key = accountKey(pluginId, instanceId);
       // THỨ TỰ QUAN TRỌNG: bỏ tài khoản khỏi state TRƯỚC, xoá phiên SAU.
       //
@@ -357,7 +358,7 @@ export default function BrowserWorkspace({ onUnread, visible = true }: Props) {
       });
       setActiveKey((cur) => (cur === key ? '' : cur));
     },
-    [accounts, cfg],
+    [cfg],
   );
 
   /**
@@ -571,7 +572,7 @@ export default function BrowserWorkspace({ onUnread, visible = true }: Props) {
                             title={list.length > 1 ? 'Gỡ tài khoản' : `Gỡ tài khoản — ${plugin.name} sẽ biến khỏi danh sách`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              removeAccount(plugin.id, acc.instanceId);
+                              setConfirmRemove({ pluginId: plugin.id, instanceId: acc.instanceId });
                             }}
                           >
                             ×
@@ -646,6 +647,94 @@ export default function BrowserWorkspace({ onUnread, visible = true }: Props) {
         })}
       </div>
       {!rail.collapsed && <Splitter {...railSplit.grip} />}
+      {confirmRemove && (
+        <RemoveAccountDialog
+          plugin={getPlugin(confirmRemove.pluginId)}
+          list={accounts[confirmRemove.pluginId] ?? []}
+          instanceId={confirmRemove.instanceId}
+          onCancel={() => setConfirmRemove(null)}
+          onConfirm={() => {
+            setConfirmRemove(null);
+            removeAccount(confirmRemove.pluginId, confirmRemove.instanceId);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * Hỏi lại trước khi gỡ một tài khoản — thay cho `window.confirm` (xem
+ * `confirmRemove` ở trên). PORTAL ra document.body: hộp thoại render trong pane
+ * Workspace, mà pane đó bị `useModalOverWebview` đẩy ra -200vw trong lúc hỏi —
+ * để trong pane thì hộp thoại bay theo.
+ */
+function RemoveAccountDialog({
+  plugin,
+  list,
+  instanceId,
+  onCancel,
+  onConfirm,
+}: {
+  plugin: WorkspacePlugin | undefined;
+  list: WorkspaceAccount[];
+  instanceId: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const acc = list.find((a) => a.instanceId === instanceId);
+  const gone = !plugin || !acc;
+  // Tài khoản đã biến mất trong lúc hỏi (gỡ ở chỗ khác) → đóng, không gỡ nhầm.
+  useEffect(() => {
+    if (gone) onCancel();
+  }, [gone, onCancel]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCancel]);
+  if (gone || typeof document === 'undefined') return null;
+
+  // Gỡ cái CUỐI CÙNG là cả app biến khỏi rail — nói thẳng ra, kèm đường về,
+  // để không ai bấm xong rồi tưởng mất luôn không thêm lại được.
+  const last = list.length <= 1;
+  return createPortal(
+    <div className="modal-backdrop" onClick={onCancel}>
+      <div
+        className="modal"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="ws-rm-title"
+        style={{ width: 440 }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 id="ws-rm-title" style={{ marginTop: 0 }}>
+          {last ? 'Gỡ' : 'Xoá'} &quot;{acc.label}&quot; và đăng xuất phiên này trên máy?
+        </h3>
+        {last && (
+          <p className="small" style={{ color: 'var(--muted)', marginTop: 0 }}>
+            Đây là tài khoản cuối của {plugin.name} — gỡ xong {plugin.name} sẽ biến khỏi danh sách Workspaces. Bấm
+            &quot;＋ {plugin.name}&quot; ở cuối rail là thêm lại được (phải đăng nhập lại).
+          </p>
+        )}
+        <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+          <button className="ghost" autoFocus onClick={onCancel}>
+            Huỷ
+          </button>
+          <button
+            style={{ background: 'var(--err)', borderColor: 'var(--err)', color: '#fff' }}
+            onClick={onConfirm}
+          >
+            {last ? 'Gỡ' : 'Xoá'} tài khoản
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }

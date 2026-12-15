@@ -245,6 +245,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Workspace: gỡ một tài khoản (vd. 1 trong 4 tài khoản Facebook) làm treo cả app.** Nút × hỏi lại bằng
+  `window.confirm`. Ở v2 mỗi tài khoản là một WebView2 con do Rust đặt ĐÈ lên khung (`src-tauri/shim/webview.js`,
+  `guests.rs`), nằm trên trang chính ở tầng native: hộp thoại native của trang chính bị guest (Zalo…) vẽ đè lên, guest
+  còn giữ input, trong khi `confirm` chặn đồng bộ JS của trang → không thấy/không bấm được nút, app như đơ. Giờ hỏi
+  bằng hộp thoại HTML trong app (`RemoveAccountDialog` trong `components/BrowserWorkspace.tsx`, portal ra `body`),
+  bật `useModalOverWebview` (+ `focusHost`) trong lúc hỏi để đẩy pane Workspace và mọi guest ra khỏi màn hình, đóng
+  là guest về chỗ cũ. Esc / bấm ra ngoài = Huỷ; tài khoản biến mất trong lúc hỏi thì hộp thoại tự đóng, không gỡ nhầm.
+  Thứ tự gỡ (bỏ khỏi state → guest unmount → xoá phiên) giữ nguyên.
+  _Đã kiểm:_ `tsc`. _Chưa kiểm:_ bấm thử trong app thật (gỡ tài khoản Facebook khi Zalo đang chạy nền, gỡ tài khoản
+  cuối, Esc/Huỷ rồi guest hiện lại đúng chỗ); `next build`.
+
 - **Xuất Excel có nối bảng: điều kiện lọc true/false báo "thiếu giá trị" dù màn hình ghi rõ `true`.** Chọn field kiểu
   boolean từ gợi ý (vd. `is_owner`) thì kiểu tự đổi thành true/false nhưng giá trị vẫn để trống; ô chọn lại HIỆN
   "true" (không có lựa chọn trống), còn bước kiểm tra đọc giá trị trống → "điều kiện lọc "is_owner": thiếu giá trị".
