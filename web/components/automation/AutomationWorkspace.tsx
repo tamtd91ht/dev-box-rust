@@ -5,6 +5,7 @@
 //   ┌ safety strip — the switches that decide what the engine may touch
 //   ├ Quy tắc          rules, grouped by feature (social · infra · system)
 //   ├ Theo dõi hạ tầng watches that turn a metric into an event
+//   ├ Lịch kiểm tra    scheduled read-only ES/PG/Mongo queries → rules → events
 //   ├ Hoạt động        what the engine did, with skip reasons
 //   ├ Log & báo cáo    where history is kept, and what you can ask of it
 //   └ Thử              hand-written events, dry or live
@@ -20,17 +21,19 @@ import { GROUPS } from '@/lib/automation/catalog';
 import ActivityPanel from './ActivityPanel';
 import CapturePanel from './CapturePanel';
 import ChannelsPanel from './ChannelsPanel';
+import ChecksPanel from './ChecksPanel';
 import LogPanel from './LogPanel';
 import RulesPanel from './RulesPanel';
 import TestPanel from './TestPanel';
 import WatchesPanel from './WatchesPanel';
 import { Toggle } from './parts';
 
-type Tab = 'rules' | 'watches' | 'channels' | 'activity' | 'logs' | 'capture' | 'test';
+type Tab = 'rules' | 'watches' | 'checks' | 'channels' | 'activity' | 'logs' | 'capture' | 'test';
 
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: 'rules', label: 'Quy tắc', icon: '⚙' },
   { key: 'watches', label: 'Theo dõi hạ tầng', icon: '📡' },
+  { key: 'checks', label: 'Lịch kiểm tra', icon: '🗓' },
   { key: 'channels', label: 'Kênh gửi', icon: '📮' },
   { key: 'activity', label: 'Hoạt động', icon: '🕓' },
   { key: 'logs', label: 'Log & báo cáo', icon: '🗄' },
@@ -196,6 +199,7 @@ export default function AutomationWorkspace() {
             <span aria-hidden>{t.icon}</span> {t.label}
             {t.key === 'rules' ? <span className="auto-count">{cfg.rules.length}</span> : null}
             {t.key === 'watches' ? <span className="auto-count">{cfg.watches.length}</span> : null}
+            {t.key === 'checks' && cfg.checks?.length ? <span className="auto-count">{cfg.checks.length}</span> : null}
             {t.key === 'channels' && snap.channels.some((h) => h.down) ? (
               <span className="auto-count" style={{ color: 'var(--err)' }} title="Có kênh gửi đang hỏng">
                 {snap.channels.filter((h) => h.down).length}
@@ -214,6 +218,7 @@ export default function AutomationWorkspace() {
           onFocusHandled={() => setFocusWatchId(null)}
         />
       ) : null}
+      {tab === 'checks' ? <ChecksPanel config={cfg} onChange={edit} /> : null}
       {tab === 'channels' ? <ChannelsPanel config={cfg} channels={snap.channels} onChange={edit} /> : null}
       {tab === 'activity' ? <ActivityPanel activity={snap.activity} /> : null}
       {tab === 'logs' ? <LogPanel config={cfg} onChange={edit} /> : null}

@@ -35,6 +35,7 @@
     "check:kafka-stall": "tsx scripts/check-kafka-stall.ts",
     "check:channel-health": "tsx scripts/check-channel-health.ts",
     "check:incidents": "tsx scripts/check-incidents.ts",
+    "check:checks": "tsx scripts/check-checks.ts",
     "check:es-diagnose": "tsx scripts/check-es-diagnose.ts",
     "check:zalo": "tsx scripts/check-zalo-extract.ts",
     "check:json-edit": "tsx scripts/check-json-edit.ts",

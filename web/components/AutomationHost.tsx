@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { automation, type AutomationToast } from '@/lib/automation/runtime';
 import { watcher } from '@/lib/automation/watcher';
+import { checkRunner } from '@/lib/automation/checkRunner';
 
 /** Auto-dismiss delay per level. Urgent stays until clicked. */
 const LIFETIME: Record<AutomationToast['level'], number> = {
@@ -38,6 +39,7 @@ export default function AutomationHost() {
 
   useEffect(() => {
     watcher.start();
+    checkRunner.start();
     return automation.onToast((t) => {
       // Toast hỏi quyết định không bị đẩy rơi bởi toast thường mới tới.
       setToasts((list) => {

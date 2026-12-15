@@ -8,6 +8,18 @@
 import { DEFAULT_CHANNEL_DOWN_AFTER, FALLBACK_TYPES } from './channelHealth';
 import { DEFAULT_NO_DATA_ALERT_MIN } from './rate';
 import {
+  CHECK_MAX_SOURCES,
+  CHECK_MIN_EVERY_SEC,
+  CHECK_SOURCE_KINDS,
+  DEFAULT_CHECK,
+  RULE_MAX,
+  checkTypeDef,
+  type Check,
+  type CheckRule,
+  type CheckSource,
+  type RuleAction,
+} from './checks';
+import {
   DEFAULT_AUTOMATION_CONFIG,
   DEFAULT_LOG_STORE,
   DEFAULT_MIN_SAMPLES,
@@ -501,6 +513,108 @@ function normMentionAssignment(raw: unknown, index: number): MentionAssignment |
 }
 
 /** Merge anything into a valid AutomationConfig. Never throws. */
+// ── Lịch kiểm tra ────────────────────────────────────────────────────────────
+
+const clampInt = (v: unknown, def: number, min: number, max: number): number => {
+  if (v === undefined || v === null || v === '') return def;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def;
+};
+
+function normCheckAction(raw: unknown): RuleAction {
+  const a = (raw ?? {}) as Record<string, unknown>;
+  if (a.action === 'event') {
+    return {
+      action: 'event',
+      severity: SEVERITIES.includes(a.severity as WatchSeverity) ? (a.severity as WatchSeverity) : 'warning',
+      title: str(a.title).slice(0, 300),
+    };
+  }
+  return { action: 'ignore' };
+}
+
+function normCheckSource(raw: unknown, i: number): CheckSource | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const s = raw as Record<string, unknown>;
+  const kind = CHECK_SOURCE_KINDS.includes(s.kind as CheckSource['kind']) ? (s.kind as CheckSource['kind']) : 'es';
+  return {
+    name: str(s.name, `src${i + 1}`).trim().slice(0, 40) || `src${i + 1}`,
+    connectionId: str(s.connectionId),
+    kind,
+    ...(kind === 'es' ? { index: str(s.index).trim(), esMode: s.esMode === 'aggs' ? ('aggs' as const) : ('hits' as const) } : {}),
+    query: str(s.query).slice(0, 50_000),
+    ...(kind !== 'es' ? { db: str(s.db).trim() } : {}),
+    ...(kind === 'mongo' ? { coll: str(s.coll).trim(), mongoOp: s.mongoOp === 'aggregate' ? ('aggregate' as const) : ('find' as const) } : {}),
+  };
+}
+
+/**
+ * Một Check từ JSON. Lỏng tay như phần còn lại của file: thiếu thì lấy mặc định, sai kiểu thì bỏ — KHÔNG kiểm luật
+ * (validateCheck trong checks.ts lo, để trình soạn hiện lỗi thay vì âm thầm xoá luật người dùng đang viết dở).
+ */
+export function normalizeCheck(raw: unknown, index = 0): Check | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const c = raw as Record<string, unknown>;
+  const d = DEFAULT_CHECK;
+  const type = checkTypeDef(str(c.type)) ? str(c.type) : d.type;
+  const def = checkTypeDef(type)!;
+  const rawParams = (c.params && typeof c.params === 'object' ? c.params : {}) as Record<string, unknown>;
+  const params: Record<string, unknown> = {};
+  for (const p of def.params) {
+    const v = rawParams[p.key];
+    if (v === undefined || v === null) params[p.key] = p.default;
+    else if (p.kind === 'number') params[p.key] = Number.isFinite(Number(v)) && v !== '' ? Number(v) : p.default;
+    else if (p.kind === 'boolean') params[p.key] = v === true || v === 'true';
+    else if (p.kind === 'string[]') params[p.key] = (Array.isArray(v) ? v.map(String) : String(v).split(/[\n,]/)).map((x) => x.trim()).filter(Boolean).slice(0, 1000);
+    else params[p.key] = String(v).slice(0, 300);
+  }
+  const sch = (c.schedule ?? {}) as Record<string, unknown>;
+  const w = (c.window ?? {}) as Record<string, unknown>;
+  return {
+    id: str(c.id) || `chk_${index + 1}`,
+    name: str(c.name).slice(0, 120),
+    enabled: bool(c.enabled, d.enabled),
+    tags: strArr(c.tags).map((t) => t.trim()).filter(Boolean).slice(0, 20),
+    note: str(c.note).slice(0, 1000),
+    type,
+    params,
+    sources: (Array.isArray(c.sources) ? c.sources : [])
+      .slice(0, CHECK_MAX_SOURCES)
+      .map(normCheckSource)
+      .filter((s): s is CheckSource => !!s),
+    rules: (Array.isArray(c.rules) ? c.rules : [])
+      .slice(0, RULE_MAX)
+      .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object')
+      .map((r, i) => ({
+        id: str(r.id) || `r${i + 1}`,
+        ...(str(r.label) ? { label: str(r.label).slice(0, 200) } : {}),
+        when: (r.when && typeof r.when === 'object' ? r.when : { all: [] }) as CheckRule['when'],
+        then: normCheckAction(r.then),
+      })),
+    otherwise: normCheckAction(c.otherwise),
+    schedule:
+      sch.kind === 'daily'
+        ? {
+            kind: 'daily',
+            at: str(sch.at, '08:00'),
+            days: (Array.isArray(sch.days) ? sch.days : []).map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x <= 6),
+          }
+        : { kind: 'every', everySec: clampInt(sch.everySec, 3600, CHECK_MIN_EVERY_SEC, 30 * 86400) },
+    window: {
+      mode: w.mode === 'sliding' ? 'sliding' : 'since-last',
+      slidingSec: clampInt(w.slidingSec, d.window.slidingSec, 60, 31 * 86400),
+      lagSec: clampInt(w.lagSec, d.window.lagSec, 0, 6 * 3600),
+      maxCatchupSec: clampInt(w.maxCatchupSec, d.window.maxCatchupSec, 60, 31 * 86400),
+    },
+    mode: c.mode === 'state' ? 'state' : 'event',
+    dedupSec: clampInt(c.dedupSec, d.dedupSec, 0, 90 * 86400),
+    groupBy: c.groupBy === 'key' ? 'key' : 'check',
+    recoverRuns: clampInt(c.recoverRuns, d.recoverRuns, 1, 100),
+    notifyRecovery: bool(c.notifyRecovery, d.notifyRecovery),
+    failAlertAfter: clampInt(c.failAlertAfter, d.failAlertAfter, 0, 100),
+  };
+}
+
 export function normalizeConfig(raw: unknown): AutomationConfig {
   const d = DEFAULT_AUTOMATION_CONFIG;
   if (!raw || typeof raw !== 'object') return { ...d, rules: [], watches: [] };
@@ -547,6 +661,10 @@ export function normalizeConfig(raw: unknown): AutomationConfig {
     })(),
     rules,
     watches,
+    checksEnabled: bool(c.checksEnabled, false),
+    checks: dedupeIds(
+      (Array.isArray(c.checks) ? c.checks : []).map((x, i) => normalizeCheck(x, i)).filter((x): x is Check => !!x),
+    ),
     mentionPeople: (Array.isArray(c.mentionPeople) ? c.mentionPeople : [])
       .map(normMentionPerson)
       .filter((p): p is ZaloMentionPerson => !!p),

@@ -8,6 +8,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Automation › Lịch kiểm tra** (port module "Lịch kiểm tra" của vhs-infrastructure-monitor): theo lịch chạy truy
+  vấn CHỈ ĐỌC trên Elasticsearch / PostgreSQL / MongoDB → hàm phân tích có sẵn trong mã nguồn (mỗi dòng một dữ kiện,
+  gom nhóm & đếm, IP đăng nhập nhiều tenant) → luật nếu/thì khớp đầu tiên + "ngược lại" → sự kiện.
+  - Sự kiện đi chung `infra.metric` / `infra.recovered` với watch (`watchId` = `chk:<id>`, thêm field `checkId`,
+    `checkType`, `checkKey`, `checkEvents`, `checkWindow`), nên quy tắc, kênh dự phòng, log và báo cáo Sự cố dùng lại
+    nguyên vẹn; mỗi sự cố có `incidentId` riêng (theo Check, theo key, hoặc lỗi chạy).
+  - Hai cách báo: **sự kiện** (mỗi key một lần trong khoảng chống trùng) và **trạng thái** (còn vi phạm là còn báo,
+    hết N lần chạy sạch thì hồi phục; gộp cả lịch hoặc mỗi key một sự cố). Lỗi chạy N lần liên tiếp → "lịch kiểm tra
+    KHÔNG chạy được" một lần mỗi đợt, chạy lại được thì báo.
+  - Cửa sổ quét "từ lần chạy trước" (không hở, không chồng; lần lỗi không tiến mốc; lỡ nhịp chạy bù có trần) hoặc
+    trượt N phút; lùi mốc cuối chờ dữ liệu trễ. Lịch: mỗi N phút hoặc giờ cố định theo thứ trong tuần.
+  - Đọc qua đúng các đường chỉ-đọc sẵn có: ES `search`/scroll (cấm script), PG transaction READ ONLY + chỉ nhận
+    SELECT/WITH bọc trong subselect LIMIT, Mongo find/aggregate (cấm `$where`/`$out`/`$merge`). Quá 50.000 dòng là
+    lỗi, không cắt bớt âm thầm. Biến `{{window.*}}`, `{{param.*}}`, `{{nguồnTrước.field}}` thay MỘT lượt (gồm bản
+    sửa fc9b145: dữ liệu đọc được chứa `{{…}}` không kéo thêm biến, không phá chuỗi JSON / literal SQL).
+  - Chỉ cửa sổ giữ lease runner mới chạy theo lịch; trạng thái (mốc, chống trùng, sự cố mở, 20 lần chạy gần nhất) ghi
+    ở `automation-checks-state.json` để sống qua mở lại app / đổi leader. Tắt mặc định (`checksEnabled`).
+  - Tab mới 🗓 Lịch kiểm tra: danh sách + trình soạn (nguồn, tham số, luật dạng form — nhóm lồng nhau sửa JSON —, lịch,
+    cách báo), **Thử chạy** bản nháp (không tiến mốc, không phát), **Chạy ngay** bản đã lưu, lịch sử chạy, quên mốc quét.
+  _Đã kiểm:_ `tsc`, `check:checks` (41 ca, mới: thay biến chống injection, luật, type phân tích, lịch/cửa sổ, máy trạng
+  thái event/state/lỗi, sự kiện Automation, normalize), `check:incidents`, `check:monitor`, `check:rate`,
+  `check:channel-health`, `check:kafka-stall`, `check:automation` (ngoài lỗi `minio.buckets` có sẵn).
+  _Chưa kiểm:_ chạy thật trên ES/PG/Mongo; giao diện tab mới (sáng/tối); `next build`.
+
 - **Log & báo cáo: đếm SỰ CỐ thay vì đếm dòng log + bỏ nhiễu lúc mở app** (port luật đếm của báo cáo sự cố bên
   vhs-infrastructure-monitor).
   - Trước đây báo cáo đếm dòng log: một sự cố kéo dài 2 giờ, nhắc mỗi 5 phút thành ~24 "lần", hai quy tắc cùng bắt

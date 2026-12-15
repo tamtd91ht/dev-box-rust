@@ -456,6 +456,12 @@ class InfraWatcher {
    * là leader mà demote vì một request rớt là tắt giám sát oan; đang standby mà
    * tự phong leader là tái diễn đúng cái lỗi hai-runner mà lease sinh ra để chặn.
    */
+  /** Lịch kiểm tra (checkRunner.ts) dùng chung lease: cửa sổ nào đo watch thì cửa sổ đó chạy Check. */
+  async ensureLeader(): Promise<boolean> {
+    await this.renewLease();
+    return this.leader;
+  }
+
   private async renewLease(): Promise<void> {
     try {
       const r = await fetch('/api/automation/runner', {

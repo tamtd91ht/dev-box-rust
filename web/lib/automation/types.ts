@@ -27,6 +27,8 @@
 //   client.ts     renderer-side load/save + action execution
 
 /** Feature group an event (and therefore a rule) belongs to. */
+import type { Check } from './checks';
+
 export type EventCategory = 'social' | 'infra' | 'system';
 
 /** Dotted trigger type. Rules subscribe to exactly one. */
@@ -775,6 +777,12 @@ export interface AutomationConfig {
   fallbackAction?: AutomationAction;
   rules: AutomationRule[];
   watches: InfraWatch[];
+  /**
+   * Lịch kiểm tra: chạy truy vấn ES / PG / Mongo theo lịch → luật → sự kiện infra.metric / infra.recovered
+   * (lib/automation/checks.ts). Tắt mặc định — không chạy truy vấn nền nào cho tới khi bật.
+   */
+  checksEnabled?: boolean;
+  checks?: Check[];
   /** Danh bạ mention Zalo (alias → tên + uid) — bảo trì uid MỘT chỗ. */
   mentionPeople: ZaloMentionPerson[];
   /** Bảng phân công tag — dữ liệu miền "ai phụ trách gì", dùng chung mọi rule. */
