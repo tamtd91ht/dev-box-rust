@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Kafka: "group đứng im" đo đúng hơn + báo group mất message do retention** (port từ vhs-infrastructure-monitor).
+  - Chỉ báo đứng im khi đã đọc được message thật đang chờ. Trước đây hết ngân sách Fetch của vòng quét hoặc không đọc
+    được thì lấy luôn "offset đứng yên bao lâu" — topic ít traffic có lag ảo bị báo "đứng 16 giờ".
+  - Kết quả đọc gắn với offset: đọc một lần, các vòng sau dùng lại timestamp (trước đây vòng nào cũng Fetch lại).
+    Lag ảo (chỉ control record) nhớ theo high-watermark, chỉ đọc lại khi có message mới.
+  - Tách hai con số: **offset không nhích bao lâu** (consumer ngừng commit) và **tuổi message đầu đang chờ** (gồm cả
+    thời gian nằm trong tồn đọng). Tin cảnh báo: `offset không nhích 10 phút · message đầu chờ 5 giờ tại t:3 …`.
+    Bảng Lag ở tab Kafka, Phân tích và chi tiết Monitor hiện cả hai.
+  - Offset commit nằm dưới log-start = message chưa đọc đã bị retention xoá → báo `MẤT N msg do retention`, chỉ số
+    watch mới `retentionLostGroups`, luật vàng ở Monitor. Trước đây ca này bị đọc lỗi rồi rơi về số của cửa lọc.
+  _Đã kiểm:_ `tsc`, `check:kafka-stall` (20 ca, mới), `check:monitor`, `check:kafka-diagnose`, `check:kafka-balance`,
+  `check:kafka-cluster`, `check:rate`. `check:automation` vẫn đỏ ở `minio.buckets` thiếu alertCode — lỗi có sẵn, không
+  thuộc thay đổi này.
+  _Chưa kiểm:_ chạy với cụm Kafka thật; xem bảng Lag / Monitor trong app thật.
+
 - **Mail: tìm thư (Zimbra và mọi hòm IMAP).**
   - Thanh tìm dưới tên thư mục: ô từ khoá (Enter để tìm, Esc để bỏ), chọn trường (Mọi trường / Tiêu đề / Người gửi /
     Người nhận / Nội dung), 📅 lọc khoảng ngày. Tìm bằng IMAP SEARCH trên server, nên ra cả thư cũ chưa tải về; kết

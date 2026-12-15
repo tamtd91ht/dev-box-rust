@@ -252,7 +252,8 @@ export default function MonitorDetail({ row, now, overrides, onClose, onRefresh,
                     <td className="r">{g.described ? g.members : '?'}</td>
                     <td className="r">{g.error ? '?' : fmtNum(g.lag)}</td>
                     <td>{g.worstTopic ? `${g.worstTopic} (${fmtNum(g.worstTopicLag)})` : '—'}
-                      {g.stalledSec ? <span className="mon-d-faint"> · đứng im {fmtDuration(g.stalledSec)}</span> : null}</td>
+                      {g.retentionLost ? <span className="esd-crit"> · mất {fmtNum(g.retentionLost)} msg do retention{g.retentionLostAt ? ` (${g.retentionLostAt})` : ''}</span> : null}
+                      {g.stalledSec ? <span className="mon-d-faint"> · {g.stalledIdleSec !== undefined ? `offset không nhích ${fmtDuration(g.stalledIdleSec)} · ` : ''}message đầu chờ {fmtDuration(g.stalledSec)}</span> : null}</td>
                   </tr>
                 ))}
               </tbody>

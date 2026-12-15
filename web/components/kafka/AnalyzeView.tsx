@@ -118,13 +118,19 @@ function LagPicker({ connectionId }: { connectionId: string }) {
                 <thead><tr><th>Group</th><th>Trạng thái</th><th className="r">Consumer</th><th className="r">Lag</th><th>Topic lag nhất</th><th className="r">Chờ lâu nhất</th><th /></tr></thead>
                 <tbody>
                   {shown.map((g) => (
-                    <tr key={g.groupId} className={g.error ? 'lv-down' : g.totalLag > 0 && (g.members === 0 || g.stalledSec) ? 'lv-warn' : ''}>
+                    <tr key={g.groupId} className={g.error ? 'lv-down' : g.retentionLost || (g.totalLag > 0 && (g.members === 0 || g.stalledSec)) ? 'lv-warn' : ''}>
                       <td><code>{g.groupId}</code></td>
                       <td>{g.error ? <span className="esd-crit" title={g.error}>lỗi</span> : g.described ? g.state : '?'}</td>
                       <td className="r">{g.described ? fmtN(g.members) : '?'}</td>
                       <td className="r">{fmtN(g.totalLag)}</td>
                       <td>{g.worstTopic ? <><code>{g.worstTopic}</code> <span className="mon-d-faint">({fmtN(g.worstTopicLag)})</span></> : '—'}</td>
-                      <td className="r">{g.stalledSec ? fmtSec(g.stalledSec) : '—'}</td>
+                      <td className="r">
+                        {g.retentionLost
+                          ? <span className="esd-crit" title={`Offset commit dưới log-start${g.retentionLostAt ? ` (${g.retentionLostAt})` : ''}: message chưa đọc đã bị retention xoá`}>mất {fmtN(g.retentionLost)} msg</span>
+                          : g.stalledSec
+                            ? <span title="Tuổi message đầu đang chờ · offset không nhích bao lâu">{fmtSec(g.stalledSec)}{g.stalledIdleSec !== undefined ? <span className="mon-d-faint"> · đứng {fmtSec(g.stalledIdleSec)}</span> : null}</span>
+                            : '—'}
+                      </td>
                       <td><button type="button" className="mon-btn" onClick={() => setGroup(g.groupId)} disabled={!!g.error}>🔍 Phân tích</button></td>
                     </tr>
                   ))}

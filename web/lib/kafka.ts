@@ -359,6 +359,11 @@ export interface GroupLagSummary {
   stalledLag?: number;
   /** Thời điểm message đang tắc được ghi vào log (epoch ms). */
   stalledSince?: number;
+  /** Offset commit của partition đang tắc không nhích bao lâu (giây) — khác `stalledSec` (tuổi message). */
+  stalledIdleSec?: number;
+  /** Message group chưa đọc đã bị retention xoá (offset commit < log-start). Vắng = không mất. */
+  retentionLost?: number;
+  retentionLostAt?: string;
   /** This group alone failed — its lag is UNKNOWN, not zero. */
   error?: string;
   /** Cân bằng consumer ↔ partition của mọi cặp group · topic (kèm lag theo topic). Vắng = không đánh giá được. */

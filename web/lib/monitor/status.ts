@@ -111,6 +111,7 @@ export const RULES: Record<InfraStack, Rule[]> = {
     { metric: 'pcUnderLagging', label: 'Topic thiếu consumer mà đang lag', unit: '', dir: 'gt', warn: 0, why: 'Số consumer < số partition và đang lag — mỗi consumer gánh nhiều partition nên không đuổi kịp. Tăng consumer (tối đa bằng số partition); xem tab Kafka → Consumer ↔ Partition.' },
     { metric: 'stalledGroups', label: 'Group đứng im', unit: '', dir: 'gt', warn: 0, why: 'Có message chờ lâu mà chưa được commit.' },
     { metric: 'maxStalledSec', label: 'Message chờ lâu nhất', unit: 's', dir: 'gt', warn: 300, crit: 1800 },
+    { metric: 'retentionLostGroups', label: 'Group mất message do retention', unit: '', dir: 'gt', warn: 0, why: 'Offset commit đã rơi dưới log-start — message chưa đọc bị Kafka xoá, không xử lý lại được. Thường do consumer đứng im lâu hơn retention của topic.' },
     { metric: 'lagGroupsUnknown', label: 'Group không đọc được lag', unit: '', dir: 'gt', warn: 0, why: 'fetchOffsets lỗi — lag của group này là ẩn số, không phải 0.' },
     { metric: 'hostsDown', label: 'Host broker mất exporter', unit: '', dir: 'gt', warn: 0, why: 'node_exporter không trả lời — không đo được đĩa/RAM/CPU.' },
     { metric: 'hostDiskUsedPct', label: 'Đĩa broker đầy nhất', unit: '%', dir: 'gt', warn: 80, crit: 90, why: 'Đĩa đầy là cách Kafka chết im lặng nhất — broker ngừng ghi.' },

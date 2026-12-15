@@ -874,6 +874,20 @@ async function partitionCounts(admin: Admin): Promise<Map<string, number> | null
 //
 // Theo partition chứ không gộp group vì group đọc 5 partition mà 1 cái treo thì
 // một dấu vân tay gộp vẫn đổi mỗi vòng (4 cái kia nhích) và che mất cái treo.
+//
+// LUẬT CHỐT (port từ vhs-infrastructure-monitor, scripts/check-kafka-stall.ts canh):
+//   · CHỈ báo khi đã đọc được message thật. Hết ngân sách Fetch / không đọc được
+//     → lượt này KHÔNG báo, không lấy số của cửa lọc (số đó làm topic ít traffic
+//     có lag ảo bị báo "đứng 16 giờ").
+//   · Kết quả đọc gắn với offset (message ở một offset là bất biến): đọc một lần,
+//     các vòng sau dùng lại timestamp; lag ảo nhớ theo high-watermark, chỉ đọc lại
+//     khi có message mới — ngân sách Fetch dành cho partition mới đứng.
+//   · Báo HAI con số khác nghĩa: `stalledSec` = tuổi message đầu đang chờ (gồm cả
+//     thời gian nằm trong tồn đọng), `stalledIdleSec` = offset không nhích bao lâu
+//     (từ lúc DevBox thấy — cận dưới sau khởi động lại).
+//   · Offset commit < log-start = message chưa đọc đã bị retention xoá → báo riêng
+//     `retentionLost` (mất dữ liệu), không Fetch partition đó (broker trả
+//     OFFSET_OUT_OF_RANGE).
 
 /** Groups whose offsets are fetched concurrently. Keeps the admin API sane. */
 const LAG_GROUP_CONCURRENCY = 8;
@@ -908,7 +922,7 @@ const STALL_FETCH_PARTITION_BYTES = 262_144;
  *
  * Timestamp trong record là CreateTime do PRODUCER đóng dấu, không phải broker.
  * Một producer lệch giờ vài năm sẽ biến message vừa đến thành "kẹt 3 năm" — quá
- * mốc này thì bỏ số đo đó, quay về đồng hồ offset-đứng-yên.
+ * mốc này thì bỏ số đo đó và không kết luận gì ở partition này.
  */
 const STALL_AGE_SANE_MAX_MS = 400 * 24 * 3600 * 1000;
 
@@ -953,6 +967,15 @@ export interface GroupLagSummary {
   stalledLag?: number;
   /** Thời điểm message đang tắc được ghi vào log (epoch ms) — có khi đo được tuổi thật. */
   stalledSince?: number;
+  /**
+   * Offset commit của partition đang tắc không nhích bao lâu (giây) — "consumer ngừng bao lâu". Khác `stalledSec`
+   * (tuổi message, gồm cả thời gian nằm trong tồn đọng). Tính từ lúc DevBox thấy: cận dưới sau khởi động lại.
+   */
+  stalledIdleSec?: number;
+  /** Số message group chưa đọc đã bị retention xoá (offset commit < log-start). Vắng = không mất. */
+  retentionLost?: number;
+  /** Partition mất nhiều nhất ("topic:partition"). */
+  retentionLostAt?: string;
   /** Set when this group alone failed; its lag is unknown, not zero. */
   error?: string;
   /**
@@ -988,25 +1011,64 @@ interface PartitionStall {
    * đầu chạy khi đã có message nằm chờ THẬT.
    */
   waitingSince: number | null;
+  /**
+   * Kết quả đọc message đầu ở CHÍNH `offset` (xoá khi offset nhích): `record` = message thật (timestamp bất biến),
+   * `none` = chỉ control record tới high-watermark `high` (lag ảo; high đổi → đọc lại).
+   */
+  seen?: { kind: 'record'; ts: number | null } | { kind: 'none'; high: number };
+}
+
+/**
+ * Cập nhật mốc của một partition sau vòng đọc offset. Trả mốc mới + thời gian offset đã đứng yên (null = không có
+ * gì chờ / vừa nhích / lag ảo đã xác minh ở cùng high-watermark).
+ */
+export function trackPartition(
+  prev: PartitionStall | undefined,
+  cur: number,
+  high: number,
+  at: number,
+): { next: PartitionStall; waited: number | null } {
+  // Hết lag = không có gì chờ — topic ít traffic có offset đứng yên hàng giờ là bình thường.
+  if (high - cur <= 0) return { next: { offset: cur, waitingSince: null }, waited: null };
+  // Offset vừa nhích (hoặc lần đầu thấy) → consumer CÓ tiến triển, tính lại từ đây.
+  if (!prev || prev.offset !== cur) return { next: { offset: cur, waitingSince: at }, waited: null };
+  // Lag ảo đã biết mà có message mới (high đổi) → quên, đọc lại.
+  const seen = prev.seen?.kind === 'none' && prev.seen.high !== high ? undefined : prev.seen;
+  const since = prev.waitingSince ?? at;
+  const next: PartitionStall = seen ? { offset: cur, waitingSince: since, seen } : { offset: cur, waitingSince: since };
+  if (seen?.kind === 'none') return { next, waited: null };
+  return { next, waited: at - since };
+}
+
+/** Số message group chưa đọc đã bị retention xoá: offset commit nằm dưới log-start. low không biết → 0. */
+export function retentionLostOf(cur: number, low: number | undefined): number {
+  return low !== undefined && Number.isFinite(low) && cur < low ? low - cur : 0;
 }
 
 /** Per-connection stall baseline: `groupId` → `topic:partition` → mốc. */
 const stallState = new Map<string, Map<string, Map<string, PartitionStall>>>();
 
 /** Partition đã qua cửa lọc offset-đứng-yên, đang chờ đo tuổi thật. */
-interface StallCandidate {
+export interface StallCandidate {
   topic: string;
   partition: number;
   /** Offset group đã commit = offset của message đầu tiên CHƯA xử lý. */
   offset: number;
   /** Lag của riêng partition này. */
   lag: number;
-  /** Số ms đồng hồ cửa lọc ghi nhận — dùng làm số dự phòng khi không đọc được record. */
+  /** Số ms offset đứng yên (đồng hồ cửa lọc) — `stalledIdleSec`, và cận dưới khi record không có timestamp. */
   coarseWaitMs: number;
+  /** High-watermark hiện tại — ghi vào `seen` khi xác minh lag ảo. */
+  high: number;
+  /** Mốc của partition — resolveStall ghi kết quả đọc vào đây để vòng sau dùng lại. */
+  state: PartitionStall;
 }
 
+/** Đọc message đầu chưa commit của một partition (tách ra để kiểm được bằng script). */
+export type PendingReader = (topic: string, partition: number, offset: number) => Promise<PendingProbe>;
+
 /** Kết quả đọc thẳng message đầu tiên chưa commit của một partition. */
-type PendingProbe =
+export type PendingProbe =
   /** Có message thật đang chờ; `timestamp` null = record không mang timestamp dùng được. */
   | { kind: 'record'; timestamp: number | null }
   /** Không có message thật nào ở đó — chỉ control record, hoặc broker không trả gì. */
@@ -1061,55 +1123,65 @@ export async function firstPendingRecord(
 }
 
 /** Kết luận đứng im của MỘT group sau khi đã đo tuổi thật. */
-interface StallVerdict {
+export interface StallVerdict {
+  /** Tuổi message đầu đang chờ (giây). */
   sec: number;
+  /** Offset commit không nhích bao lâu (giây). */
+  idleSec: number;
   at: string;
   lag: number;
+  /** Lúc message đang tắc được ghi (epoch ms) — có khi record mang timestamp. */
   since?: number;
 }
 
 /**
  * Chốt xem group có đứng im thật không, và lâu bao nhiêu.
  *
- * Ứng viên vào đây đều đã qua cửa lọc offset-đứng-yên, giờ mới tốn Fetch để lấy
- * TUỔI THẬT của message đang tắc. Ưu tiên đo cái mà cửa lọc thấy tệ nhất, và
- * cắt theo `budget` để một cụm hỏng diện rộng không kéo dài vòng quét.
- *
- * Ba ca khi đọc record:
- *   · đọc được, timestamp dùng được → tuổi thật (cái đáng tin nhất)
- *   · KHÔNG có message thật         → loại hẳn, đây là lag ảo (control record)
- *   · không đọc được / không có timestamp → dùng lại số của cửa lọc, thà báo
- *     hơi lệch còn hơn mù hẳn giữa lúc cụm đang có chuyện
+ * Ứng viên vào đây đều đã qua cửa lọc offset-đứng-yên. Đã đọc ở offset này (`state.seen`) → dùng lại, không tốn
+ * ngân sách; chưa đọc → Fetch nếu còn ngân sách, không thì lượt này bỏ qua (vòng sau đọc tiếp). CHỈ kết luận khi
+ * đã thấy message thật:
+ *   · message thật, timestamp dùng được → tuổi thật
+ *   · message thật, không có timestamp  → thời gian offset đứng yên (cận dưới)
+ *   · chỉ control record                → lag ảo, loại (nhớ theo high-watermark)
+ *   · không đọc được / hết ngân sách    → KHÔNG báo (không đoán bằng số của cửa lọc)
  */
-async function resolveStall(
-  conn: KafkaConnection,
+export async function resolveStall(
+  read: PendingReader,
   candidates: StallCandidate[],
   at: number,
   budget: { left: number },
+  stallMinMs: number = STALL_MIN_MS,
 ): Promise<StallVerdict | null> {
   if (candidates.length === 0) return null;
-  const ordered = [...candidates].sort((a, b) => b.coarseWaitMs - a.coarseWaitMs);
+  // Đã đọc trước (không tốn ngân sách) lên trước, rồi đứng lâu trước.
+  const ordered = [...candidates].sort((a, b) => Number(!!b.state.seen) - Number(!!a.state.seen) || b.coarseWaitMs - a.coarseWaitMs);
   let best: StallVerdict | null = null;
-  for (const c of ordered.slice(0, STALL_PROBE_MAX_PER_GROUP)) {
+  let fetched = 0;
+  for (const c of ordered) {
+    if (!c.state.seen) {
+      if (budget.left <= 0 || fetched >= STALL_PROBE_MAX_PER_GROUP) continue;
+      budget.left -= 1;
+      fetched += 1;
+      const r = await read(c.topic, c.partition, c.offset);
+      if (r.kind === 'unknown') continue; // không đọc được → không kết luận, vòng sau thử lại
+      c.state.seen = r.kind === 'none' ? { kind: 'none', high: c.high } : { kind: 'record', ts: r.timestamp };
+    }
+    const seen = c.state.seen as NonNullable<PartitionStall['seen']>;
+    if (seen.kind === 'none') continue; // lag ảo — chỉ còn control record
     let waitMs = c.coarseWaitMs;
     let since: number | undefined;
-    if (budget.left > 0) {
-      budget.left -= 1;
-      const probe = await firstPendingRecord(conn, c.topic, c.partition, c.offset);
-      if (probe.kind === 'none') continue; // lag ảo — không có gì thật đang chờ
-      if (probe.kind === 'record' && probe.timestamp !== null) {
-        const age = at - probe.timestamp;
-        // Đồng hồ producer lệch (âm, hoặc xa tới mức vô lý) thì bỏ số đo này.
-        if (age >= 0 && age <= STALL_AGE_SANE_MAX_MS) {
-          waitMs = age;
-          since = probe.timestamp;
-        }
-      }
+    if (seen.ts !== null) {
+      const age = at - seen.ts;
+      if (age < 0 || age > STALL_AGE_SANE_MAX_MS) continue; // đồng hồ producer lệch — không kết luận
+      waitMs = age;
+      since = seen.ts;
     }
-    if (waitMs < STALL_MIN_MS) continue;
-    if (!best || waitMs > best.sec * 1000) {
+    if (waitMs < stallMinMs) continue;
+    const sec = Math.round(waitMs / 1000);
+    if (!best || sec > best.sec) {
       best = {
-        sec: Math.round(waitMs / 1000),
+        sec,
+        idleSec: Math.round(c.coarseWaitMs / 1000),
         at: `${c.topic}:${c.partition}`,
         lag: c.lag,
         ...(since !== undefined ? { since } : {}),
@@ -1205,9 +1277,21 @@ export async function consumerLag(conn: KafkaConnection): Promise<KafkaConsumerL
     return p;
   };
 
+  // Log-start offset (low-watermark) mỗi topic, memo trong vòng — để phát hiện
+  // message bị retention xoá. Lỗi thì coi như không biết (không báo mất).
+  const lows = new Map<string, Promise<Map<number, number> | null>>();
+  const topicLows = (topic: string): Promise<Map<number, number> | null> => {
+    let p = lows.get(topic);
+    if (!p) {
+      p = topicLowWatermarks(conn, topic).catch(() => null);
+      lows.set(topic, p);
+    }
+    return p;
+  };
+
   // Ngân sách Fetch đo tuổi, dùng chung cho CẢ vòng quét. Cụm khoẻ không tiêu
-  // đồng nào; cụm hỏng diện rộng tiêu hết trần rồi các group còn lại quay về số
-  // của cửa lọc — vẫn báo, chỉ kém chính xác, thay vì kéo dài vòng quét vô hạn.
+  // đồng nào; partition đã đọc thì dùng lại kết quả, không tốn. Hết ngân sách thì
+  // group còn lại vòng này không báo (vòng sau đọc tiếp) — không đoán.
   const stallBudget = { left: STALL_PROBE_MAX_PER_SWEEP };
 
   const groups = await mapPool(take, LAG_GROUP_CONCURRENCY, async (g): Promise<GroupLagSummary> => {
@@ -1247,11 +1331,13 @@ export async function consumerLag(conn: KafkaConnection): Promise<KafkaConsumerL
     }
     /** Partition còn tồn tại trong vòng quét này — cái biến mất thì bỏ mốc. */
     const seen = new Set<string>();
-    /** Partition treo lâu nhất: bao nhiêu giây, và là partition nào. */
     /** Partition qua được cửa lọc, sẽ được đọc thẳng message để lấy tuổi thật. */
     const candidates: StallCandidate[] = [];
 
     const dropped: string[] = [];
+    let lost = 0;
+    let lostAt: string | null = null;
+    let lostWorst = 0;
     for (const t of committed) {
       let high: Map<number, number>;
       try {
@@ -1263,6 +1349,7 @@ export async function consumerLag(conn: KafkaConnection): Promise<KafkaConsumerL
         dropped.push(t.topic);
         continue;
       }
+      const low = await topicLows(t.topic);
       let topicLag = 0;
       for (const p of t.partitions) {
         const cur = Number(p.offset);
@@ -1286,23 +1373,21 @@ export async function consumerLag(conn: KafkaConnection): Promise<KafkaConsumerL
         // record ra xem". Kết luận thuộc về resolveStall.
         const key = `${t.topic}:${p.partition}`;
         seen.add(key);
-        const prev = pstalls.get(key);
-        if (lag <= 0) {
-          // Hết lag = không có gì chờ. Không phải đứng im, dù offset có đứng yên
-          // bao lâu đi nữa — đây là ca topic ít traffic.
-          pstalls.set(key, { offset: cur, waitingSince: null });
-        } else if (!prev || prev.offset !== cur) {
-          // Offset vừa nhích (hoặc lần đầu thấy) → consumer CÓ tiến triển.
-          // Bắt đầu tính lại từ đây: phần lag còn lại mới chỉ vừa được nhìn thấy.
-          pstalls.set(key, { offset: cur, waitingSince: at });
-        } else {
-          // Có lag, offset y nguyên → đáng nghi. Giữ mốc cũ và cộng dồn.
-          const since = prev.waitingSince ?? at;
-          pstalls.set(key, { offset: cur, waitingSince: since });
-          const waited = at - since;
-          if (waited >= STALL_MIN_MS) {
-            candidates.push({ topic: t.topic, partition: p.partition, offset: cur, lag, coarseWaitMs: waited });
+        const { next, waited } = trackPartition(pstalls.get(key), cur, hw, at);
+        pstalls.set(key, next);
+        const gone = retentionLostOf(cur, low?.get(p.partition));
+        if (gone > 0) {
+          lost += gone;
+          if (gone > lostWorst) {
+            lostWorst = gone;
+            lostAt = key;
           }
+          continue; // message ở offset này đã bị xoá — không có gì để đọc tuổi
+        }
+        // Đứng yên đủ lâu mới đáng đọc message; đã đọc ở offset này thì luôn đưa vào (tuổi thật có thể đã qua
+        // ngưỡng dù cửa lọc chưa).
+        if (waited !== null && (waited >= STALL_MIN_MS || next.seen)) {
+          candidates.push({ topic: t.topic, partition: p.partition, offset: cur, lag, high: hw, coarseWaitMs: waited, state: next });
         }
       }
       totalLag += topicLag;
@@ -1319,7 +1404,7 @@ export async function consumerLag(conn: KafkaConnection): Promise<KafkaConsumerL
 
     // Group treo bao lâu = message chờ LÂU NHẤT của nó, đọc thẳng từ log. Đây
     // là chỗ ứng viên của cửa lọc bị loại nếu hoá ra không có message thật.
-    const stall = await resolveStall(conn, candidates, at, stallBudget);
+    const stall = await resolveStall((topic, partition, offset) => firstPendingRecord(conn, topic, partition, offset), candidates, at, stallBudget);
     // Topic có offset commit thật → cặp "không có consumer" khi group 0 member.
     const balance = balanceFor(
       d,
@@ -1337,6 +1422,8 @@ export async function consumerLag(conn: KafkaConnection): Promise<KafkaConsumerL
       stalledSec: stall ? stall.sec : null,
       ...(stall ? { stalledAt: stall.at, stalledLag: stall.lag } : {}),
       ...(stall?.since !== undefined ? { stalledSince: stall.since } : {}),
+      ...(stall ? { stalledIdleSec: stall.idleSec } : {}),
+      ...(lost > 0 ? { retentionLost: lost, ...(lostAt ? { retentionLostAt: lostAt } : {}) } : {}),
       ...(dropped.length
         ? { error: `không đọc được high-watermark của: ${dropped.slice(0, 5).join(', ')}` }
         : {}),
@@ -1378,6 +1465,32 @@ export async function topicHighWatermarks(
     {
       topic,
       fromBeginning: false,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      partitions: meta.map((p: any) => ({ partition: p.partitionId })),
+    },
+  ]);
+  const m = new Map<number, number>();
+  for (const entry of res) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    for (const p of entry.partitions as any[]) m.set(p.partition, Number(p.offset));
+  }
+  return m;
+}
+
+/** Log-start offset (low-watermark) từng partition — dưới mốc này message đã bị retention xoá. */
+export async function topicLowWatermarks(
+  conn: KafkaConnection,
+  topic: string,
+): Promise<Map<number, number>> {
+  const cluster = await getRawCluster(conn);
+  await cluster.addTargetTopic(topic);
+  await cluster.refreshMetadataIfNecessary();
+  const meta = cluster.findTopicPartitionMetadata(topic);
+  // fromBeginning: true = timestamp -2 = EARLIEST (log-start offset).
+  const res = await cluster.fetchTopicsOffset([
+    {
+      topic,
+      fromBeginning: true,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       partitions: meta.map((p: any) => ({ partition: p.partitionId })),
     },

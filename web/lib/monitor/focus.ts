@@ -6,7 +6,7 @@
 import type { InfraFocus } from '../infraFocus';
 import type { Row } from './useMonitor';
 
-const KAFKA_GROUP_METRICS = new Set(['maxConsumerLag', 'deadLagGroups', 'stalledGroups', 'maxStalledSec', 'lagGroupsUnknown']);
+const KAFKA_GROUP_METRICS = new Set(['maxConsumerLag', 'deadLagGroups', 'stalledGroups', 'maxStalledSec', 'retentionLostGroups', 'lagGroupsUnknown']);
 const RABBIT_QUEUE_METRICS = new Set(['messagesReady', 'messagesUnacked']);
 
 export function focusFromRow(row: Row): InfraFocus {
@@ -28,6 +28,7 @@ export function focusFromRow(row: Row): InfraFocus {
       const pick =
         metric === 'deadLagGroups' ? groups.filter((g) => g.described && g.members === 0 && g.lag > 0).sort((a, b) => b.lag - a.lag)[0]
         : metric === 'stalledGroups' || metric === 'maxStalledSec' ? groups.filter((g) => g.stalledSec != null).sort((a, b) => (b.stalledSec ?? 0) - (a.stalledSec ?? 0))[0]
+        : metric === 'retentionLostGroups' ? groups.filter((g) => (g.retentionLost ?? 0) > 0).sort((a, b) => (b.retentionLost ?? 0) - (a.retentionLost ?? 0))[0]
         : metric === 'lagGroupsUnknown' ? undefined
         : [...groups].sort((a, b) => b.lag - a.lag)[0];
       return pick ? { ...base, view: 'groups', group: pick.groupId } : { ...base, view: 'lag' };

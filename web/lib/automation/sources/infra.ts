@@ -52,6 +52,11 @@ export interface KafkaGroupDetail {
   stalledLag?: number;
   /** Thời điểm message đang tắc được ghi vào log (epoch ms). */
   stalledSince?: number;
+  /** Offset commit không nhích bao lâu (giây) — khác `stalledSec` (tuổi message, gồm cả tồn đọng). */
+  stalledIdleSec?: number;
+  /** Message group chưa đọc đã bị retention xoá (offset commit < log-start) — mất dữ liệu. */
+  retentionLost?: number;
+  retentionLostAt?: string;
   /** true = lag KHÔNG đọc được (fetchOffsets lỗi) — khác với lag = 0. */
   error: boolean;
   /**
@@ -235,6 +240,7 @@ export const KAFKA_LAG_METRICS = new Set([
   'lagGroupsUnknown',
   'undescribedGroups',
   'maxStalledSec',
+  'retentionLostGroups',
   'groups',
   // Cân bằng consumer ↔ partition (lib/kafkaBalance) — tính cùng lượt quét lag.
   'pcUnderLagging',
@@ -427,6 +433,8 @@ async function probeKafka(id: string, metric?: string, opts?: ProbeOpts): Promis
         ...(g.stalledAt ? { stalledAt: g.stalledAt } : {}),
         ...(g.stalledLag !== undefined ? { stalledLag: g.stalledLag } : {}),
         ...(g.stalledSince !== undefined ? { stalledSince: g.stalledSince } : {}),
+        ...(g.stalledIdleSec !== undefined ? { stalledIdleSec: g.stalledIdleSec } : {}),
+        ...(g.retentionLost ? { retentionLost: g.retentionLost, ...(g.retentionLostAt ? { retentionLostAt: g.retentionLostAt } : {}) } : {}),
         error: !!g.error,
         ...(() => {
           const lop = (g.balance ?? []).filter((r) => r.status === 'under' || r.status === 'over').slice(0, BALANCE_ROWS_PER_GROUP);
@@ -446,6 +454,8 @@ async function probeKafka(id: string, metric?: string, opts?: ProbeOpts): Promis
       const stuck = ok.filter((g) => g.stalledSec !== null);
       put(m, 'stalledGroups', stuck.length);
       put(m, 'maxStalledSec', maxOf(stuck.map((g) => g.stalledSec)) ?? 0);
+      // Offset commit đã rơi dưới log-start: message chưa đọc bị Kafka xoá — mất, không chỉ chậm.
+      put(m, 'retentionLostGroups', ok.filter((g) => (g.retentionLost ?? 0) > 0).length);
       // A group with committed offsets but zero members has no consumer running.
       // `described` guards it: when describeGroups fails (routine mid-rebalance)
       // member counts are UNKNOWN, and treating unknown as zero would fire
@@ -754,6 +764,11 @@ export interface BreachingConsumer {
   stalledLag?: number;
   /** Message đang tắc được ghi lúc nào (epoch ms) — mốc thời gian đi tra log. */
   stalledSince?: number;
+  /** Offset commit không nhích bao lâu (giây) — "consumer ngừng bao lâu", khác tuổi message. */
+  stalledIdleSec?: number;
+  /** Message chưa đọc đã bị retention xoá — chỉ có ở ca mất message. */
+  retentionLost?: number;
+  retentionLostAt?: string;
   /** AKHQ vàng/xanh: true = còn consumer đang tiêu thụ (Stable + member). */
   active?: boolean;
   state?: string;
@@ -798,6 +813,11 @@ function renderConsumer(c: BreachingConsumer): string {
   // Ca đứng im nêu đích danh PARTITION đang tắc thay vì chỉ topic tệ nhất: đó là
   // chỗ người trực phải nhìn vào đầu tiên, và "topic X" không đủ khi topic có
   // vài chục partition mà chỉ một cái tắc.
+  // Mất message do retention: nặng hơn đứng im (không xử lý lại được nữa), nêu trước.
+  if (c.retentionLost !== undefined) {
+    const at = c.retentionLostAt ? ` tại ${c.retentionLostAt}` : topic;
+    return `${c.group}=MẤT ${c.retentionLost.toLocaleString('vi-VN')} msg do retention xoá trước khi đọc${at}${act}`;
+  }
   if (c.stalledSec !== undefined) {
     const at = c.stalledAt ? ` tại ${c.stalledAt}` : topic;
     // Lag phải là của ĐÚNG partition đang tắc. Nêu tổng của group ở đây đọc
@@ -811,7 +831,10 @@ function renderConsumer(c: BreachingConsumer): string {
           : ` · lag ${c.stalledLag.toLocaleString('vi-VN')} tại đó (cả group ${c.lag.toLocaleString('vi-VN')})`;
     // Message nằm đó từ bao giờ — người trực đối chiếu thẳng với log ứng dụng.
     const since = c.stalledSince ? `, từ ${new Date(c.stalledSince).toLocaleString('vi-VN')}` : '';
-    return `${c.group}=đứng im ${humanizeSec(c.stalledSec)}${at}${stuckLag}${since}${act}`;
+    // Hai con số khác nghĩa: offset không nhích bao lâu (consumer ngừng) và tuổi message đầu (gồm cả tồn đọng cũ).
+    // Chỉ nêu tuổi thì "đứng im 5 giờ" đọc như consumer chết 5 giờ, dù có khi nó mới ngừng 10 phút.
+    const idle = c.stalledIdleSec !== undefined ? `offset không nhích ${humanizeSec(c.stalledIdleSec)} · ` : '';
+    return `${c.group}=${idle}message đầu chờ ${humanizeSec(c.stalledSec)}${at}${stuckLag}${since}${act}`;
   }
   if (c.members !== undefined && c.active === undefined) return `${c.group} (${c.members} member${c.state ? `, ${c.state.toLowerCase()}` : ''})`;
   if (c.state !== undefined && c.active === undefined) return `${c.group} (${c.state})`;
@@ -1336,6 +1359,8 @@ function consumersLead(metric: string): string {
     case 'stalledGroups':
     case 'maxStalledSec':
       return 'Group đứng im';
+    case 'retentionLostGroups':
+      return 'Group mất message do retention';
     case 'deadLagGroups':
       return 'Group có lag nhưng không consumer';
     case 'emptyGroups':

@@ -1361,8 +1361,15 @@ export default function KafkaWorkspace() {
                                     ? <>{g.worstTopic} <span className="kafka-topic-meta">({fmtInt(g.worstTopicLag)})</span></>
                                     : '—'}
                                 </td>
-                                <td style={{ color: (g.stalledSec ?? 0) > 0 ? 'var(--warn)' : undefined }}>
-                                  {fmtStall(g.stalledSec)}
+                                <td
+                                  style={{ color: g.retentionLost ? 'var(--err)' : (g.stalledSec ?? 0) > 0 ? 'var(--warn)' : undefined }}
+                                  title={g.retentionLost
+                                    ? `Message chưa đọc đã bị retention xoá${g.retentionLostAt ? ` (${g.retentionLostAt})` : ''}`
+                                    : g.stalledSec ? 'Tuổi message đầu đang chờ · offset không nhích bao lâu' : undefined}
+                                >
+                                  {g.retentionLost
+                                    ? `mất ${fmtInt(g.retentionLost)} msg`
+                                    : `${fmtStall(g.stalledSec)}${g.stalledIdleSec !== undefined ? ` · đứng ${fmtStall(g.stalledIdleSec)}` : ''}`}
                                 </td>
                               </tr>
                             ))}

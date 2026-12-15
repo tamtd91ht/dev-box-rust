@@ -391,6 +391,11 @@ export interface AlertMetaConsumer {
   stalledLag?: number;
   /** Ca đứng im: message đang tắc được ghi lúc nào (epoch ms). */
   stalledSince?: number;
+  /** Ca đứng im: offset commit không nhích bao lâu (giây) — khác stalledSec (tuổi message). */
+  stalledIdleSec?: number;
+  /** Ca mất message: số message chưa đọc đã bị retention xoá, và partition mất nhiều nhất. */
+  retentionLost?: number;
+  retentionLostAt?: string;
   /** AKHQ vàng/xanh: true = còn consumer đang tiêu thụ (Stable + member). */
   active?: boolean;
   /** Ca rebalance / lag unknown / không active: trạng thái group. */
@@ -502,6 +507,9 @@ function parseConsumers(raw: string | number | undefined): AlertMetaConsumer[] {
         ...(c.stalledAt !== undefined ? { stalledAt: String(c.stalledAt) } : {}),
         ...(c.stalledLag !== undefined ? { stalledLag: Number(c.stalledLag) || 0 } : {}),
         ...(c.stalledSince !== undefined ? { stalledSince: Number(c.stalledSince) || 0 } : {}),
+        ...(c.stalledIdleSec !== undefined ? { stalledIdleSec: Number(c.stalledIdleSec) || 0 } : {}),
+        ...(c.retentionLost !== undefined ? { retentionLost: Number(c.retentionLost) || 0 } : {}),
+        ...(c.retentionLostAt !== undefined ? { retentionLostAt: String(c.retentionLostAt) } : {}),
         ...(typeof c.active === 'boolean' ? { active: c.active } : {}),
         ...(c.state !== undefined ? { state: String(c.state) } : {}),
         ...(c.members !== undefined ? { members: Number(c.members) || 0 } : {}),

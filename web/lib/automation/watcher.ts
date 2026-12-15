@@ -206,6 +206,7 @@ const KAFKA_GROUP_ALERT_METRICS = new Set([
   'totalConsumerLag',
   'stalledGroups',
   'maxStalledSec',
+  'retentionLostGroups',
   'deadLagGroups',
   'emptyGroups',
   'rebalancingGroups',
@@ -263,6 +264,7 @@ function offendingConsumers(watch: InfraWatch, res: ProbeResult): BreachingConsu
     // biệt "một message kẹt cứng" với "cả group đang tụt hậu".
     ...(g.stalledLag !== undefined ? { stalledLag: g.stalledLag } : {}),
     ...(g.stalledSince !== undefined ? { stalledSince: g.stalledSince } : {}),
+    ...(g.stalledIdleSec !== undefined ? { stalledIdleSec: g.stalledIdleSec } : {}),
     ...withTopic(g), ...act(g),
   });
 
@@ -284,6 +286,15 @@ function offendingConsumers(watch: InfraWatch, res: ProbeResult): BreachingConsu
         .filter((g) => !g.error && isStalled(g) && breaches(g.stalledSec ?? 0, watch.op, watch.threshold))
         .sort((a, b) => (b.stalledSec ?? 0) - (a.stalledSec ?? 0))
         .map(stalledItem);
+    case 'retentionLostGroups':
+      return groups
+        .filter((g) => !g.error && (g.retentionLost ?? 0) > 0)
+        .sort((a, b) => (b.retentionLost ?? 0) - (a.retentionLost ?? 0))
+        .map((g) => ({
+          group: g.groupId, lag: g.lag, retentionLost: g.retentionLost ?? 0,
+          ...(g.retentionLostAt ? { retentionLostAt: g.retentionLostAt } : {}),
+          ...withTopic(g), ...act(g),
+        }));
     case 'deadLagGroups':
       return groups
         .filter((g) => !g.error && g.described && g.members === 0 && g.lag > 0)
