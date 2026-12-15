@@ -24,16 +24,22 @@ import type { AutomationConfig, LogStoreConfig, LogTarget, TraceConfig } from '@
 import { formatTrace as fmtTrace, type TraceLine } from '@/lib/automation/trace';
 import { Empty, Field, Section, Toggle } from './parts';
 
-type ReportKind = 'noisiest' | 'byStack' | 'mttr' | 'timeline' | 'flapping';
+type ReportKind = 'incidents' | 'noisiest' | 'byStack' | 'mttr' | 'timeline' | 'flapping';
 
 const REPORTS: { kind: ReportKind; label: string; blurb: string }[] = [
   {
+    kind: 'incidents',
+    label: 'Sự cố',
+    blurb:
+      'Đếm SỰ CỐ chứ không đếm tin: 1 lần watch vượt ngưỡng = 1 sự cố, kéo dài bao lâu, bao nhiêu quy tắc cùng báo cũng vẫn là 1. Thời gian ảnh hưởng gộp theo sự cố. Sự cố bắt đầu và tự hết trong 5 phút đầu sau khi mở app là nhiễu khởi động — không tính. Dòng log cũ (trước khi có mã sự cố) vẫn đếm theo từng dòng.',
+  },
+  {
     kind: 'noisiest',
     label: 'Watch ồn nhất',
-    blurb: 'Watch nào bắn nhiều nhất — đọc đầu tiên: một hệ monitor chết vì bị phớt, và nó bị phớt vì vài watch chiếm hết lưu lượng.',
+    blurb: 'Đếm TIN cảnh báo đã ghi (không phải sự cố). Watch nào bắn nhiều nhất — đọc đầu tiên: một hệ monitor chết vì bị phớt, và nó bị phớt vì vài watch chiếm hết lưu lượng.',
   },
   { kind: 'byStack', label: 'Theo stack / cụm', blurb: 'Cảnh báo dồn ở stack và cụm nào.' },
-  { kind: 'mttr', label: 'Thời gian tồn tại sự cố', blurb: 'Từ lúc vượt ngưỡng đến lúc hồi phục, trung bình và lâu nhất.' },
+  { kind: 'mttr', label: 'Thời gian tồn tại sự cố', blurb: 'Từ lúc vượt ngưỡng đến lúc hồi phục, trung bình và lâu nhất — gộp theo sự cố, bỏ nhiễu khởi động.' },
   { kind: 'timeline', label: 'Diễn biến theo thời gian', blurb: 'Cảnh báo theo giờ (≤3 ngày) hoặc theo ngày — đang tốt lên hay xấu đi.' },
   {
     kind: 'flapping',
@@ -60,6 +66,9 @@ interface ReportRow {
   warning?: number;
   info?: number;
   recovered?: number;
+  notifications?: number;
+  open?: number;
+  totalSec?: number;
 }
 
 const fmtBytes = (n: number): string =>
@@ -104,10 +113,10 @@ export default function LogPanel({
   const setTrace = (p: Partial<TraceConfig>) => onChange({ ...config, trace: { ...trace, ...p } });
   const [traceLines, setTraceLines] = useState<TraceLine[] | null>(null);
 
-  const [report, setReport] = useState<ReportKind>('noisiest');
+  const [report, setReport] = useState<ReportKind>('incidents');
   const [rangeMs, setRangeMs] = useState(RANGES[1].ms);
   const [rows, setRows] = useState<ReportRow[] | null>(null);
-  const [reportMeta, setReportMeta] = useState<{ total: number } | null>(null);
+  const [reportMeta, setReportMeta] = useState<{ total: number; startupNoise?: number } | null>(null);
 
   useEffect(() => {
     void listConnections('mongo').then(setConns);
@@ -183,7 +192,7 @@ export default function LogPanel({
     );
     if (j) {
       setRows((j.rows as ReportRow[]) ?? []);
-      setReportMeta({ total: Number(j.total) || 0 });
+      setReportMeta({ total: Number(j.total) || 0, ...(j.startupNoise !== undefined ? { startupNoise: Number(j.startupNoise) || 0 } : {}) });
     }
   };
 
@@ -549,6 +558,7 @@ TTL:       ${mongo.ttlSeconds ? `${Math.round(mongo.ttlSeconds / 86400)} ngày` 
                 {reportMeta ? (
                   <div className="auto-wfilter-count">
                     {rows.length} dòng · tổng {reportMeta.total.toLocaleString()} bản ghi trong khoảng
+                    {reportMeta.startupNoise ? ` · đã bỏ ${reportMeta.startupNoise.toLocaleString()} sự cố là nhiễu lúc mở app` : ''}
                   </div>
                 ) : null}
                 <div className="auto-rpt-wrap">
@@ -557,12 +567,16 @@ TTL:       ${mongo.ttlSeconds ? `${Math.round(mongo.ttlSeconds / 86400)} ngày` 
                       <tr>
                         <th>{report === 'timeline' ? 'Thời điểm' : 'Watch / nhóm'}</th>
                         {report !== 'timeline' ? <th>Kết nối</th> : null}
-                        <th className="n">Số lần</th>
+                        <th className="n">{report === 'incidents' ? 'Sự cố' : report === 'mttr' || report === 'flapping' ? 'Lần hồi phục' : 'Số lần'}</th>
+                        {report === 'incidents' ? <th className="n" title="Số tin cảnh báo đã ghi cho các sự cố này">Tin</th> : null}
+                        {report === 'incidents' ? <th className="n" title="Tổng thời gian ảnh hưởng của các sự cố đã hồi phục">Ảnh hưởng</th> : null}
+                        {report === 'incidents' ? <th className="n">Lâu nhất</th> : null}
+                        {report === 'incidents' ? <th className="n" title="Có cảnh báo trong khoảng mà chưa thấy hồi phục">Chưa hồi phục</th> : null}
                         {report === 'mttr' || report === 'flapping' ? <th className="n">TB</th> : null}
                         {report === 'mttr' ? <th className="n">Lâu nhất</th> : null}
                         {report === 'noisiest' ? <th className="n">Giá trị TB</th> : null}
                         {report === 'noisiest' ? <th className="n">Đỉnh</th> : null}
-                        {report === 'byStack' || report === 'timeline' || report === 'flapping' ? (
+                        {report === 'byStack' || report === 'timeline' ? (
                           <th className="n">Hồi phục</th>
                         ) : null}
                         {report !== 'mttr' ? <th className="n">🔴/🟠/🔵</th> : null}
@@ -574,6 +588,10 @@ TTL:       ${mongo.ttlSeconds ? `${Math.round(mongo.ttlSeconds / 86400)} ngày` 
                           <td>{r.key || '—'}</td>
                           {report !== 'timeline' ? <td className="dim">{r.sub || '—'}</td> : null}
                           <td className="n">{r.count.toLocaleString()}</td>
+                          {report === 'incidents' ? <td className="n dim">{(r.notifications ?? 0).toLocaleString()}</td> : null}
+                          {report === 'incidents' ? <td className="n">{r.totalSec ? fmtDur(r.totalSec) : '—'}</td> : null}
+                          {report === 'incidents' ? <td className="n">{r.maxSec != null ? fmtDur(r.maxSec) : '—'}</td> : null}
+                          {report === 'incidents' ? <td className="n">{r.open ? r.open : '—'}</td> : null}
                           {report === 'mttr' || report === 'flapping' ? (
                             <td className="n">{r.avgSec != null ? fmtDur(r.avgSec) : '—'}</td>
                           ) : null}
@@ -582,7 +600,7 @@ TTL:       ${mongo.ttlSeconds ? `${Math.round(mongo.ttlSeconds / 86400)} ngày` 
                           ) : null}
                           {report === 'noisiest' ? <td className="n">{r.avgValue ?? '—'}</td> : null}
                           {report === 'noisiest' ? <td className="n">{r.maxValue ?? '—'}</td> : null}
-                          {report === 'byStack' || report === 'timeline' || report === 'flapping' ? (
+                          {report === 'byStack' || report === 'timeline' ? (
                             <td className="n">{r.recovered ?? 0}</td>
                           ) : null}
                           {report !== 'mttr' ? (

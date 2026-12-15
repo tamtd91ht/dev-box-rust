@@ -86,6 +86,8 @@ const INFRA_FIELDS: FieldDef[] = [
   { name: 'severityLabel', label: 'Mức độ (nhãn)', kind: 'text', sample: '🔴 NGHIÊM TRỌNG' },
   { name: 'tags', label: 'Tags', kind: 'text', hint: 'nối bằng dấu phẩy', sample: 'redis,omicrm' },
   { name: 'address', label: 'Địa chỉ', kind: 'text', hint: 'host:port của kết nối — rỗng khi chưa tải được danh sách kết nối', sample: '10.0.0.5:6379' },
+  { name: 'incidentId', label: 'Mã sự cố', kind: 'text', hint: 'chung cho mọi tin của CÙNG một lần vượt ngưỡng (watchId:lúc bắt đầu) — báo cáo đếm sự cố theo mã này; rỗng ở sự kiện không thuộc lần vượt ngưỡng nào', sample: 'w-redis-ram:1765790000000' },
+  { name: 'startupNoise', label: 'Nhiễu lúc khởi động', kind: 'number', hint: '1 = sự cố bắt đầu và tự hết trong 5 phút đầu sau khi watcher chạy — báo cáo không đếm', sample: 0 },
   { name: 'alertType', label: 'Mã cảnh báo', kind: 'text', hint: 'mã ổn định stack.mã.hướng — vd redis.ram.high, pg.down', sample: 'redis.ram.high' },
   { name: 'everySec', label: 'Chu kỳ đo (giây)', kind: 'number', sample: 30 },
   { name: 'forSec', label: 'Giữ ngưỡng (giây)', kind: 'number', hint: '0 = báo ngay khi chạm ngưỡng', sample: 120 },

@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Log & báo cáo: đếm SỰ CỐ thay vì đếm dòng log + bỏ nhiễu lúc mở app** (port luật đếm của báo cáo sự cố bên
+  vhs-infrastructure-monitor).
+  - Trước đây báo cáo đếm dòng log: một sự cố kéo dài 2 giờ, nhắc mỗi 5 phút thành ~24 "lần", hai quy tắc cùng bắt
+    một watch thì nhân đôi. Nay watcher gắn **mã sự cố** (`incidentId` = watch + lúc bắt đầu vượt ngưỡng, field mới
+    dùng được trong template) cho mọi tin của cùng một lần vượt ngưỡng; báo cáo gộp theo mã đó.
+  - Báo cáo mới **Sự cố** (mặc định): số sự cố, số tin, tổng thời gian ảnh hưởng, lâu nhất, chưa hồi phục, mức độ —
+    theo watch × kết nối. **Thời gian tồn tại sự cố** và **Watch nhảy liên tục** cũng gộp theo sự cố. "Watch ồn nhất"
+    giữ nguyên (đếm tin) và ghi rõ là đếm tin.
+  - Sự cố bắt đầu **và** tự hết trong 5 phút đầu sau khi watcher chạy (mở app) là nhiễu khởi động
+    (`startupNoise` = 1 trên tin hồi phục): không đếm, không tính thời gian; báo cáo ghi số đã bỏ. Còn lỗi sau 5 phút
+    thì vẫn là sự cố thật.
+  - Sự cố bắt đầu từ trước khoảng xem: không đếm là sự cố mới nhưng vẫn tính thời gian ảnh hưởng. Dòng log cũ chưa
+    có mã sự cố vẫn đếm theo từng dòng như trước.
+  _Đã kiểm:_ `tsc`, `check:incidents` (14 ca, mới), `check:automation` (catalog khớp emission, ngoài lỗi `minio.buckets`
+  có sẵn), `check:monitor`, `check:rate`, `check:channel-health`, `check:kafka-stall`.
+  _Chưa kiểm:_ chạy báo cáo trên MongoDB thật; giao diện bảng Sự cố; `next build`.
+
 - **Theo dõi hạ tầng: cảnh báo "không có số liệu" + mức gác cho watch tốc độ** (port từ vhs-infrastructure-monitor).
   - Watch không đọc được chỉ số trong khi kết nối vẫn trả lời (probe đổi định dạng, mất quyền đọc, exporter thôi trả
     chỉ số) trước đây chỉ im lặng — trông y hệt watch khoẻ. Nay quá N phút (mặc định 30, 0 = tắt; ô ở đầu danh sách

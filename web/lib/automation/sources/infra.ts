@@ -696,6 +696,13 @@ export function breaches(value: number, op: InfraWatch['op'], threshold: number)
 export interface InfraEventExtras {
   address?: string;
   /**
+   * Mã sự cố — chung cho mọi sự kiện của CÙNG một lần vượt ngưỡng (watchId + lúc bắt đầu vượt). Báo cáo đếm sự cố
+   * theo mã này thay vì đếm dòng log (lib/automation/incidents.ts).
+   */
+  incidentId?: string;
+  /** Sự kiện hồi phục của một sự cố bắt đầu và tự hết ngay lúc watcher vừa khởi động — báo cáo không đếm. */
+  startupNoise?: boolean;
+  /**
    * CHỈ rate watch: kết quả tính trên mọi cửa sổ.
    *
    * Cảnh báo tốc độ mà chỉ nói "vượt ngưỡng" thì vô dụng — người trực cần
@@ -1337,6 +1344,8 @@ function baseEvent(
       // ổn định, tham số đo, và mô tả cơ chế phát hiện tự sinh từ catalog —
       // đủ để một webhook/bot AI hiểu cảnh báo mà không mở DevBox.
       address: extras?.address ?? '',
+      incidentId: extras?.incidentId ?? '',
+      startupNoise: extras?.startupNoise ? 1 : 0,
       alertType: alertTypeOf(watch.stack, watch.metric, watch.op),
       everySec: watch.everySec,
       forSec: watch.forSec ?? 0,

@@ -35,7 +35,7 @@ import type { LogStoreConfig } from '@/lib/automation/types';
 
 export const runtime = 'nodejs';
 
-const REPORTS: ReportKind[] = ['noisiest', 'byStack', 'mttr', 'timeline', 'flapping'];
+const REPORTS: ReportKind[] = ['incidents', 'noisiest', 'byStack', 'mttr', 'timeline', 'flapping'];
 
 /** Reuse the config normalizer so this route can never see a shape the engine can't. */
 function readLogStore(raw: unknown): LogStoreConfig {

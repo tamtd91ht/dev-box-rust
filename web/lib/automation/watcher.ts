@@ -28,6 +28,7 @@ import { MIN_WATCH_INTERVAL_SEC } from './normalize';
 import { breaches, groupActive, infraBreachEvent, infraDataBackEvent, infraNoDataEvent, infraRecoveredEvent, infraRateStuckEvent, infraResetEvent, probeStack, type BreachingConsumer, type BreachingHost, type KafkaGroupDetail, type ProbeResult } from './sources/infra';
 import { DEFAULT_NO_DATA_ALERT_MIN, evaluateRate, floorReached, isRateWatch, maxWindowSec, noDataStep, pushSample, type RateOutcome, type RateSample } from './rate';
 import { loadHistory, saveHistory } from './rateStore';
+import { incidentIdOf, isStartupNoise } from './incidents';
 import { metricDef } from './catalog';
 import { trace } from './trace';
 import type { AutomationConfig, InfraWatch } from './types';
@@ -419,6 +420,8 @@ function leftOf(watch: InfraWatch, res: ProbeResult): { left?: number } {
 
 class InfraWatcher {
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Lúc cửa sổ này bắt đầu poll — mốc của cửa sổ "nhiễu lúc khởi động" (lib/automation/incidents.ts). */
+  private runnerStartedAt = 0;
   private states = new Map<string, WatchState>();
   private samples: Record<string, WatchSample> = {};
   private listeners = new Set<() => void>();
@@ -560,6 +563,7 @@ class InfraWatcher {
 
     if (live.length && !this.timer) {
       this.timer = setInterval(() => void this.tick(), TICK_MS);
+      this.runnerStartedAt = Date.now();
       this.emit();
       void this.tick(); // don't wait a full tick for the first probe
     } else if (!live.length && this.timer) {
@@ -758,6 +762,8 @@ class InfraWatcher {
           void automation.submit(
             infraBreachEvent(watch, value, now, {
               address: peekAddress(watch.stack, watch.connectionId),
+              // Mọi tin của CÙNG lần vượt ngưỡng chung một mã — báo cáo đếm sự cố, không đếm tin.
+              incidentId: incidentIdOf(watch.id, st.breachSince ?? now),
               // Cả MetricMap của CHÍNH lần đo này — cho fields tuyệt đối (absUsed…).
               metrics: res.metrics,
               // Rate watch: cửa sổ nào vượt, từ bao nhiêu lên bao nhiêu, còn
@@ -796,6 +802,8 @@ class InfraWatcher {
       }
     } else if (st.firing) {
       const downSec = Math.round((now - (st.breachSince ?? now)) / 1000);
+      const incidentId = incidentIdOf(watch.id, st.breachSince ?? now);
+      const startupNoise = isStartupNoise(this.runnerStartedAt, st.breachSince ?? now, now);
       // Watch này có TỪNG phát cảnh báo thật không? Cái bị che suốt thời gian
       // vượt ngưỡng thì chưa hề gửi tin nào — báo "đã hồi phục" cho một cảnh
       // báo chưa từng tồn tại là gây hoang mang, nên chỉ dọn state rồi thôi.
@@ -814,6 +822,8 @@ class InfraWatcher {
           void automation.submit(
             infraRecoveredEvent(watch, value, now, downSec, {
               address: peekAddress(watch.stack, watch.connectionId),
+              incidentId,
+              startupNoise,
               metrics: res.metrics,
               rate: rateOut ?? undefined,
             }),

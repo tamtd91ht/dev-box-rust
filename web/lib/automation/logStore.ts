@@ -26,6 +26,7 @@ import { getConnection } from '@/lib/mongoConnections';
 import { internalClient } from '@/lib/mongoClient';
 import { appendLocalLog } from './store';
 import type { LogStoreConfig } from './types';
+import { summarizeIncidents, type IncidentRow } from './incidents';
 
 export const DEFAULT_LOG_DB = 'devbox';
 export const DEFAULT_LOG_COLLECTION = 'automation_log';
@@ -84,6 +85,10 @@ export interface LogEntry {
   watch?: string;
   /** infra.recovered: how long the breach lasted. Powers MTTR. */
   downSec?: number;
+  /** Mã sự cố — chung cho mọi dòng của CÙNG một lần vượt ngưỡng (lib/automation/incidents.ts). */
+  incidentId?: string;
+  /** Sự kiện hồi phục của một sự cố là nhiễu lúc watcher khởi động — báo cáo không đếm. */
+  startupNoise?: boolean;
   tags?: string[];
 
   /** Everything else from the event, unmodelled. Reference, not report input. */
@@ -143,6 +148,8 @@ export function buildLogEntry(
     ...(strOrUndef(f.watchId) ? { watchId: strOrUndef(f.watchId) } : {}),
     ...(strOrUndef(f.watch) ? { watch: strOrUndef(f.watch) } : {}),
     ...(numOrUndef(f.downSec) !== undefined ? { downSec: numOrUndef(f.downSec) } : {}),
+    ...(strOrUndef(f.incidentId) ? { incidentId: strOrUndef(f.incidentId) } : {}),
+    ...(Number(f.startupNoise) === 1 ? { startupNoise: true } : {}),
     ...(tags ? { tags: tags.split(',').filter(Boolean) } : {}),
     fields: f,
   };
@@ -201,6 +208,8 @@ export async function ensureReportIndexes(cfg: LogStoreConfig): Promise<string[]
     // "Noisiest cluster", "alerts per stack".
     { key: { stack: 1, instanceId: 1, at: -1 }, name: 'rpt_stack_instance_at' },
     { key: { severity: 1, at: -1 }, name: 'rpt_severity_at' },
+    // Báo cáo Sự cố / MTTR / nhảy liên tục gộp theo mã sự cố.
+    { key: { kind: 1, type: 1, at: -1 }, name: 'rpt_kind_type_at' },
   ]);
 }
 
@@ -210,6 +219,7 @@ export async function ensureReportIndexes(cfg: LogStoreConfig): Promise<string[]
 // aggregation over the indexes above, and each EXCLUDES dry-run records — a
 // rehearsal is not an incident and must never pad the numbers.
 //
+//   0. incidents   sự cố theo watch (1 lần vượt ngưỡng = 1 sự cố, bỏ nhiễu khởi động) → đọc đầu tiên
 //   1. noisiest    which watches fire most        → what to re-tune or delete
 //   2. byStack     alerts per stack/cluster       → where the trouble lives
 //   3. mttr        breach → recovered, per watch  → how long problems last
@@ -219,7 +229,7 @@ export async function ensureReportIndexes(cfg: LogStoreConfig): Promise<string[]
 // `noisiest` is the one to read first: a monitoring setup fails by being ignored,
 // and it gets ignored because a handful of watches produce most of the volume.
 
-export type ReportKind = 'noisiest' | 'byStack' | 'mttr' | 'timeline' | 'flapping';
+export type ReportKind = 'incidents' | 'noisiest' | 'byStack' | 'mttr' | 'timeline' | 'flapping';
 
 export interface ReportRow {
   key: string;
@@ -235,6 +245,10 @@ export interface ReportRow {
   warning?: number;
   info?: number;
   recovered?: number;
+  /** incidents: số tin cảnh báo đã ghi (≥ số sự cố), sự cố chưa thấy hồi phục, tổng thời gian ảnh hưởng (giây). */
+  notifications?: number;
+  open?: number;
+  totalSec?: number;
 }
 
 export interface ReportResult {
@@ -244,7 +258,12 @@ export interface ReportResult {
   /** Total non-dry-run records in the window, so a row's share is readable. */
   total: number;
   rows: ReportRow[];
+  /** incidents / mttr / flapping: số sự cố đã bỏ vì là nhiễu lúc app khởi động. */
+  startupNoise?: number;
 }
+
+/** Trần số dòng log infra nạp vào RAM để gộp sự cố (30 ngày của một máy dev thừa sức nằm dưới mức này). */
+const INCIDENT_ROWS_MAX = 200_000;
 
 /** Only real firings count. A dry run is a rehearsal, not an incident. */
 const REAL = { dryRun: { $ne: true } };
@@ -263,6 +282,54 @@ export async function runReport(
 
   const total = await coll.countDocuments(base);
   let rows: ReportRow[] = [];
+
+  // Sự cố / MTTR / nhảy liên tục: gộp theo MÃ SỰ CỐ (lib/automation/incidents.ts), không đếm dòng — một sự cố kéo dài
+  // được ghi nhiều lần (mỗi lần quy tắc hết cooldown), và hai quy tắc cùng bắt một watch thì nhân đôi.
+  if (kind === 'incidents' || kind === 'mttr' || kind === 'flapping') {
+    const docs = (await coll
+      .find(
+        { ...base, kind: 'infra', type: { $in: ['infra.metric', 'infra.recovered'] } },
+        { projection: { at: 1, type: 1, watchId: 1, watch: 1, title: 1, instance: 1, severity: 1, incidentId: 1, downSec: 1, startupNoise: 1 } },
+      )
+      .sort({ at: 1 })
+      .limit(INCIDENT_ROWS_MAX)
+      .toArray()) as Document[];
+    const rep = summarizeIncidents(
+      docs.map((d) => ({
+        at: d.at instanceof Date ? d.at.getTime() : Number(d.at) || 0,
+        type: String(d.type ?? ''),
+        watchId: d.watchId ? String(d.watchId) : undefined,
+        watch: d.watch ? String(d.watch) : undefined,
+        title: d.title ? String(d.title) : undefined,
+        instance: d.instance ? String(d.instance) : undefined,
+        severity: d.severity as IncidentRow['severity'],
+        incidentId: d.incidentId ? String(d.incidentId) : undefined,
+        downSec: typeof d.downSec === 'number' ? d.downSec : undefined,
+        startupNoise: d.startupNoise === true,
+        rowKey: String(d._id),
+      })),
+    );
+    const pick =
+      kind === 'incidents'
+        ? rep.rows.filter((r) => r.incidents > 0 || r.recovered > 0)
+        : kind === 'mttr'
+          ? rep.rows.filter((r) => r.recovered > 0 && (r.maxSec ?? 0) > 0).sort((a, b) => (b.avgSec ?? 0) - (a.avgSec ?? 0))
+          : rep.rows.filter((r) => r.recovered >= 3).sort((a, b) => b.recovered - a.recovered);
+    rows = pick.slice(0, cap).map((r) => ({
+      key: r.key,
+      sub: r.sub,
+      count: kind === 'incidents' ? r.incidents : r.recovered,
+      ...(r.avgSec !== undefined ? { avgSec: r.avgSec, maxSec: r.maxSec } : {}),
+      critical: r.critical,
+      warning: r.warning,
+      info: r.info,
+      recovered: r.recovered,
+      notifications: r.notifications,
+      open: r.open,
+      totalSec: r.totalSec,
+    }));
+    return { kind, fromMs, toMs, total, rows, startupNoise: rep.startupNoise };
+  }
 
   if (kind === 'noisiest') {
     const raw = (await coll
@@ -320,31 +387,6 @@ export async function runReport(
       info: r.info as number,
       recovered: r.recovered as number,
     }));
-  } else if (kind === 'mttr') {
-    // downSec is carried by infra.recovered, so MTTR needs no join back to the
-    // breach — the watcher already measured the gap.
-    const raw = (await coll
-      .aggregate([
-        { $match: { ...base, type: 'infra.recovered', downSec: { $gt: 0 } } },
-        {
-          $group: {
-            _id: { watch: { $ifNull: ['$watch', '$title'] }, instance: '$instance' },
-            count: { $sum: 1 },
-            avgSec: { $avg: '$downSec' },
-            maxSec: { $max: '$downSec' },
-          },
-        },
-        { $sort: { avgSec: -1 } },
-        { $limit: cap },
-      ])
-      .toArray()) as Document[];
-    rows = raw.map((r) => ({
-      key: String((r._id as Document).watch ?? '—'),
-      sub: String((r._id as Document).instance ?? ''),
-      count: r.count as number,
-      avgSec: Math.round(r.avgSec as number),
-      maxSec: r.maxSec as number,
-    }));
   } else if (kind === 'timeline') {
     // Hourly buckets under ~3 days, daily above — an 8-week chart of hours is
     // unreadable, and a 6-hour chart of days is a single bar.
@@ -374,32 +416,6 @@ export async function runReport(
       warning: r.warning as number,
       info: r.info as number,
       recovered: r.recovered as number,
-    }));
-  } else {
-    // flapping: a watch that alerts AND recovers repeatedly is a threshold sitting
-    // right at the working range — the fix is the threshold, not the cluster.
-    const raw = (await coll
-      .aggregate([
-        { $match: { ...base, kind: 'infra' } },
-        {
-          $group: {
-            _id: { watch: { $ifNull: ['$watch', '$title'] }, instance: '$instance' },
-            count: { $sum: 1 },
-            recovered: { $sum: { $cond: [{ $eq: ['$type', 'infra.recovered'] }, 1, 0] } },
-            avgSec: { $avg: '$downSec' },
-          },
-        },
-        { $match: { recovered: { $gte: 3 } } },
-        { $sort: { recovered: -1 } },
-        { $limit: cap },
-      ])
-      .toArray()) as Document[];
-    rows = raw.map((r) => ({
-      key: String((r._id as Document).watch ?? '—'),
-      sub: String((r._id as Document).instance ?? ''),
-      count: r.count as number,
-      recovered: r.recovered as number,
-      avgSec: r.avgSec != null ? Math.round(r.avgSec as number) : undefined,
     }));
   }
 
