@@ -23,8 +23,20 @@ import { sendViaZaloApi } from './zaloApiSend';
 import { resolveMentions } from './mention';
 import { hasMark, stripMark } from './mark';
 import {
+  channelNoticeText,
+  channelOf,
+  countsForHealth,
+  DEFAULT_CHANNEL_DOWN_AFTER,
+  recordChannelResult,
+  rulesNeedingFallback,
+  withNoticeText,
+  type ChannelHealth,
+} from './channelHealth';
+import { templateVars } from './match';
+import {
   createEngineState,
   evaluate,
+  renderAction,
   isDuplicateEvent,
   mergeEngineState,
   snapshotEngineState,
@@ -50,6 +62,8 @@ export interface AutomationSnapshot {
   activity: ActivityEntry[];
   /** False until the on-disk config has been read once. */
   loaded: boolean;
+  /** Sức khoẻ các kênh gửi đã dùng trong phiên này (lib/automation/channelHealth). */
+  channels: ChannelHealth[];
   /** Bumped on every change so components re-render cheaply. */
   rev: number;
 }
@@ -87,11 +101,19 @@ class AutomationRuntime {
   private listeners = new Set<Listener>();
   private toastListeners = new Set<(t: AutomationToast) => void>();
   private loading: Promise<AutomationConfig> | null = null;
+  /** Kênh gửi → sức khoẻ (RAM, theo cửa sổ). */
+  private channels = new Map<string, ChannelHealth>();
 
   // ── store plumbing ───────────────────────────────────────────────────────
 
   private build(): AutomationSnapshot {
-    return { config: this.config, activity: this.activity, loaded: this.loaded, rev: this.rev };
+    return {
+      config: this.config,
+      activity: this.activity,
+      loaded: this.loaded,
+      rev: this.rev,
+      channels: [...(this.channels ?? new Map<string, ChannelHealth>()).values()],
+    };
   }
 
   private emit(): void {
@@ -366,20 +388,123 @@ class AutomationRuntime {
   private async execute(result: EvaluationResult): Promise<ActionOutcome[]> {
     const plans = result.plans;
     if (!plans.length) return [];
+    const ordered = await this.runPlans(result.event, plans);
+    const extra = await this.afterSend(result.event, plans, ordered);
+    return [...ordered, ...extra];
+  }
 
-    const local: ActionPlan[] = [];
-    const server: ActionPlan[] = [];
+  /** Chạy các plan; kết quả trả về THEO ĐÚNG thứ tự `plans` (để ghép plan ↔ kết quả khi chấm sức khoẻ kênh). */
+  private async runPlans(event: AutomationEvent, plans: ActionPlan[]): Promise<ActionOutcome[]> {
     const SERVER_SIDE: ActionPlan['action']['type'][] = ['webhook', 'telegram', 'log'];
-    for (const p of plans) {
-      if (SERVER_SIDE.includes(p.action.type)) server.push(p);
-      else local.push(p);
-    }
-
+    const localIdx: number[] = [];
+    const serverIdx: number[] = [];
+    plans.forEach((p, i) => (SERVER_SIDE.includes(p.action.type) ? serverIdx : localIdx).push(i));
     const [localOutcomes, serverOutcomes] = await Promise.all([
-      Promise.all(local.map((p) => this.runLocal(p, result.event))),
-      this.dispatch(result.event, server),
+      Promise.all(localIdx.map((i) => this.runLocal(plans[i], event))),
+      this.dispatch(event, serverIdx.map((i) => plans[i])),
     ]);
-    return [...localOutcomes, ...serverOutcomes];
+    const out: ActionOutcome[] = new Array(plans.length);
+    localIdx.forEach((i, k) => (out[i] = localOutcomes[k]));
+    // /dispatch trả kết quả theo thứ tự plan gửi lên; thiếu (server cũ / lỗi) thì báo lỗi chứ không lệch chỗ.
+    serverIdx.forEach((i, k) => {
+      out[i] = serverOutcomes[k] ?? { ruleId: plans[i].ruleId, ruleName: plans[i].ruleName, type: plans[i].action.type, status: 'error', detail: 'không có kết quả từ /api/automation/dispatch' };
+    });
+    return out;
+  }
+
+  // ── sức khoẻ kênh gửi + kênh dự phòng (lib/automation/channelHealth.ts) ─────
+
+  /**
+   * Sau một lượt gửi: ghi kết quả vào sức khoẻ từng kênh, báo kênh vừa hỏng / sống lại, và gửi sự kiện qua kênh dự
+   * phòng cho rule mà mọi hành động gửi đều lỗi. Trả kết quả của các lần gửi dự phòng (vào tab Hoạt động).
+   */
+  private async afterSend(event: AutomationEvent, plans: ActionPlan[], outcomes: ActionOutcome[]): Promise<ActionOutcome[]> {
+    const extra: ActionOutcome[] = [];
+    try {
+      plans.forEach((p, i) => {
+        const o = outcomes[i];
+        if (p.dryRun || !countsForHealth(o)) return;
+        const ch = channelOf(p.action);
+        if (ch) this.noteChannel(ch, p.action.type, o.status === 'ok', o.detail);
+      });
+
+      const fb = this.config.fallbackAction;
+      const failed = rulesNeedingFallback(plans, outcomes);
+      if (fb && failed.length) {
+        const vars = templateVars(event);
+        const action = renderAction(fb, vars);
+        const fbCh = channelOf(action);
+        for (const ruleId of failed) {
+          const own = plans.filter((p) => p.ruleId === ruleId);
+          // Rule đã gửi chính kênh dự phòng (và nó cũng lỗi) → gửi lại vô ích.
+          if (fbCh && own.some((p) => channelOf(p.action)?.key === fbCh.key)) continue;
+          const plan: ActionPlan = { ruleId, ruleName: `${own[0]?.ruleName ?? ruleId} · kênh dự phòng`, dryRun: false, action };
+          const [o] = await this.runPlans(event, [plan]);
+          extra.push({ ...o, detail: `gửi qua kênh dự phòng (mọi kênh của quy tắc đều lỗi)${o.detail ? ` · ${o.detail}` : ''}` });
+          if (fbCh && countsForHealth(o)) this.noteChannel(fbCh, action.type, o.status === 'ok', o.detail, false);
+        }
+      }
+    } catch {
+      /* sức khoẻ kênh không được làm hỏng lượt gửi chính */
+    }
+    if (this.channels.size) this.emit();
+    return extra;
+  }
+
+  /** Ghi một kết quả gửi; kênh vừa hỏng / sống lại → toast + tin báo qua kênh dự phòng. */
+  private noteChannel(ch: { key: string; label: string }, type: ActionPlan['action']['type'], ok: boolean, detail?: string, announce = true): void {
+    const change = recordChannelResult(this.channels, ch, type, { ok, error: detail }, this.config.channelDownAfter ?? DEFAULT_CHANNEL_DOWN_AFTER);
+    if (!change || !announce) return;
+    const h = this.channels.get(ch.key)!;
+    const text = channelNoticeText(change, h);
+    this.toast({
+      id: `ch-${change}-${ch.key}-${Date.now()}`,
+      level: change === 'down' ? 'urgent' : 'info',
+      title: change === 'down' ? `Kênh gửi hỏng: ${h.label}` : `Kênh gửi hoạt động lại: ${h.label}`,
+      body: text,
+      ruleName: 'Kênh gửi',
+      dryRun: false,
+      at: Date.now(),
+    });
+    if (change === 'down' && this.osAllowed('system')) this.osNotify(`Kênh gửi hỏng: ${h.label}`, text, true);
+    void this.sendChannelNotice(change, h, text);
+  }
+
+  /** Gửi tin báo kênh hỏng / sống lại qua kênh dự phòng (nếu có và không phải chính kênh đó). */
+  private async sendChannelNotice(change: 'down' | 'up', h: ChannelHealth, text: string): Promise<void> {
+    const fb = this.config.fallbackAction;
+    if (!fb) return;
+    const action = withNoticeText(fb, text, change === 'down' ? 'channel.down' : 'channel.up', h);
+    const fbCh = channelOf(action);
+    if (fbCh?.key === h.key) return; // chính kênh dự phòng hỏng — không gửi được qua nó
+    const event: AutomationEvent = {
+      id: `channel-${change}-${h.key}-${Date.now()}`,
+      ts: Date.now(),
+      category: 'system',
+      type: 'system.test',
+      sourceId: 'channels',
+      instanceId: h.key,
+      instanceLabel: h.label,
+      title: change === 'down' ? `Kênh gửi hỏng: ${h.label}` : `Kênh gửi hoạt động lại: ${h.label}`,
+      text,
+      fields: { channel: h.label },
+    };
+    const plan: ActionPlan = { ruleId: 'channel-health', ruleName: 'Kênh gửi · báo qua kênh dự phòng', dryRun: false, action };
+    try {
+      const [o] = await this.runPlans(event, [plan]);
+      if (fbCh && countsForHealth(o)) {
+        recordChannelResult(this.channels, fbCh, action.type, { ok: o.status === 'ok', error: o.detail }, this.config.channelDownAfter ?? DEFAULT_CHANNEL_DOWN_AFTER);
+      }
+      this.record({ event, decisions: [], outcomes: [o] });
+    } catch {
+      /* không gửi được tin báo — toast đã hiện */
+    }
+  }
+
+  /** Quên sức khoẻ các kênh (nút "Đặt lại" ở tab Kênh gửi). */
+  resetChannels(): void {
+    this.channels.clear();
+    this.emit();
   }
 
   private async dispatch(event: AutomationEvent, plans: ActionPlan[]): Promise<ActionOutcome[]> {

@@ -33,6 +33,7 @@
     "check:kafka-diagnose": "tsx scripts/check-kafka-diagnose.ts",
     "check:kafka-balance": "tsx scripts/check-kafka-balance.ts",
     "check:kafka-stall": "tsx scripts/check-kafka-stall.ts",
+    "check:channel-health": "tsx scripts/check-channel-health.ts",
     "check:es-diagnose": "tsx scripts/check-es-diagnose.ts",
     "check:zalo": "tsx scripts/check-zalo-extract.ts",
     "check:json-edit": "tsx scripts/check-json-edit.ts",

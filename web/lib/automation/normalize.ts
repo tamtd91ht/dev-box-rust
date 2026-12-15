@@ -5,6 +5,7 @@
 // half-written rule degrades (missing bits get defaults) instead of throwing
 // inside the event pipeline. Isomorphic — no Node imports, never throws.
 
+import { DEFAULT_CHANNEL_DOWN_AFTER, FALLBACK_TYPES } from './channelHealth';
 import {
   DEFAULT_AUTOMATION_CONFIG,
   DEFAULT_LOG_STORE,
@@ -527,6 +528,11 @@ export function normalizeConfig(raw: unknown): AutomationConfig {
     activityLimit: Math.min(2000, posInt(c.activityLimit) ?? d.activityLimit),
     logStore: normLogStore(c.logStore),
     trace: normTrace(c.trace),
+    channelDownAfter: Math.min(20, posInt(c.channelDownAfter) ?? DEFAULT_CHANNEL_DOWN_AFTER),
+    ...(() => {
+      const fb = normAction(c.fallbackAction);
+      return fb && FALLBACK_TYPES.includes(fb.type) ? { fallbackAction: fb } : {};
+    })(),
     rules,
     watches,
     mentionPeople: (Array.isArray(c.mentionPeople) ? c.mentionPeople : [])

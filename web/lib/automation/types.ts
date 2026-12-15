@@ -753,6 +753,15 @@ export interface AutomationConfig {
   logStore: LogStoreConfig;
   /** Trace of the watch runner (is the campaign running?). Off by default. */
   trace: TraceConfig;
+  /**
+   * Số lần gửi lỗi LIÊN TIẾP trước khi coi một kênh gửi là hỏng (lib/automation/channelHealth.ts). Vắng → 3.
+   */
+  channelDownAfter?: number;
+  /**
+   * Kênh dự phòng: một hành động gửi (telegram / webhook / zaloApiSend / wsSend). Dùng khi (1) một kênh vừa hỏng hoặc
+   * vừa sống lại — gửi tin báo; (2) mọi hành động gửi của một rule đều lỗi — gửi cùng sự kiện qua đây. Vắng = không có.
+   */
+  fallbackAction?: AutomationAction;
   rules: AutomationRule[];
   watches: InfraWatch[];
   /** Danh bạ mention Zalo (alias → tên + uid) — bảo trì uid MỘT chỗ. */

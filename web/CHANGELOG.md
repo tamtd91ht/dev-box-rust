@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Automation: sức khoẻ kênh gửi + kênh dự phòng** (port từ vhs-infrastructure-monitor). Trước đây kênh chết
+  (token Telegram bị thu hồi, Zalo mất phiên, webhook đổi địa chỉ) chỉ để lại dòng "error" trong tab Hoạt động, và mọi
+  cảnh báo qua nó âm thầm không tới ai.
+  - Mỗi lần gửi thật (Telegram, gọi API, Zalo DOM, Zalo API, Kafka) được ghi vào kênh của nó. Dry-run, bị công tắc
+    chặn hay chờ duyệt thì không tính. Lỗi liên tiếp ≥ N (mặc định 3) → kênh **hỏng**: toast khẩn (+ thông báo hệ điều
+    hành nếu nhóm Hệ thống đã bật) và tin báo qua **kênh dự phòng**; gửi được lại → báo đã hoạt động lại.
+  - Quy tắc có hành động gửi mà **mọi** hành động gửi đều lỗi → gửi cùng sự kiện qua kênh dự phòng (ghi vào tab Hoạt
+    động là "gửi qua kênh dự phòng").
+  - Tab mới **📮 Kênh gửi**: bảng tình trạng từng kênh (lỗi liên tiếp, lần gửi được cuối, lỗi gần nhất), số lần lỗi để
+    coi là hỏng, chọn kênh dự phòng (Telegram / gọi API / Zalo). Nhãn kênh không lộ query, mật khẩu hay token.
+  - Trạng thái nằm trong RAM của cửa sổ — mở lại app là đếm lại.
+  _Đã kiểm:_ `tsc`, `check:channel-health` (18 ca, mới), `check:monitor`, `check:kafka-stall`, `check:rate`.
+  _Chưa kiểm:_ gửi thật qua kênh hỏng / kênh dự phòng trong app; giao diện tab Kênh gửi; `next build`.
+
 - **Kafka: "group đứng im" đo đúng hơn + báo group mất message do retention** (port từ vhs-infrastructure-monitor).
   - Chỉ báo đứng im khi đã đọc được message thật đang chờ. Trước đây hết ngân sách Fetch của vòng quét hoặc không đọc
     được thì lấy luôn "offset đứng yên bao lâu" — topic ít traffic có lag ảo bị báo "đứng 16 giờ".

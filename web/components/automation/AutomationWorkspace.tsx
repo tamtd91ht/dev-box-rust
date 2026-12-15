@@ -19,17 +19,19 @@ import type { AutomationConfig } from '@/lib/automation/types';
 import { GROUPS } from '@/lib/automation/catalog';
 import ActivityPanel from './ActivityPanel';
 import CapturePanel from './CapturePanel';
+import ChannelsPanel from './ChannelsPanel';
 import LogPanel from './LogPanel';
 import RulesPanel from './RulesPanel';
 import TestPanel from './TestPanel';
 import WatchesPanel from './WatchesPanel';
 import { Toggle } from './parts';
 
-type Tab = 'rules' | 'watches' | 'activity' | 'logs' | 'capture' | 'test';
+type Tab = 'rules' | 'watches' | 'channels' | 'activity' | 'logs' | 'capture' | 'test';
 
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: 'rules', label: 'Quy tắc', icon: '⚙' },
   { key: 'watches', label: 'Theo dõi hạ tầng', icon: '📡' },
+  { key: 'channels', label: 'Kênh gửi', icon: '📮' },
   { key: 'activity', label: 'Hoạt động', icon: '🕓' },
   { key: 'logs', label: 'Log & báo cáo', icon: '🗄' },
   { key: 'capture', label: 'Thu tin', icon: '🔬' },
@@ -194,6 +196,11 @@ export default function AutomationWorkspace() {
             <span aria-hidden>{t.icon}</span> {t.label}
             {t.key === 'rules' ? <span className="auto-count">{cfg.rules.length}</span> : null}
             {t.key === 'watches' ? <span className="auto-count">{cfg.watches.length}</span> : null}
+            {t.key === 'channels' && snap.channels.some((h) => h.down) ? (
+              <span className="auto-count" style={{ color: 'var(--err)' }} title="Có kênh gửi đang hỏng">
+                {snap.channels.filter((h) => h.down).length}
+              </span>
+            ) : null}
           </button>
         ))}
       </div>
@@ -207,6 +214,7 @@ export default function AutomationWorkspace() {
           onFocusHandled={() => setFocusWatchId(null)}
         />
       ) : null}
+      {tab === 'channels' ? <ChannelsPanel config={cfg} channels={snap.channels} onChange={edit} /> : null}
       {tab === 'activity' ? <ActivityPanel activity={snap.activity} /> : null}
       {tab === 'logs' ? <LogPanel config={cfg} onChange={edit} /> : null}
       {tab === 'capture' ? <CapturePanel /> : null}
