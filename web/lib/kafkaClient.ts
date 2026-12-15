@@ -22,6 +22,9 @@
 //     is ever committed.
 
 import { createConnection, isIP } from 'net';
+import path from 'path';
+import { readFileSync, renameSync, writeFileSync } from 'fs';
+import { configPath } from '@/lib/configDir';
 import { fetchHostMetrics, type HostDiskMount, type HostMetrics } from '@/lib/hostMetrics';
 import { getServers, lookup as dnsLookup } from 'dns';
 // Resolver bản promise: hỏi THẲNG nameserver, không qua getaddrinfo/hosts file.
@@ -1045,8 +1048,93 @@ export function retentionLostOf(cur: number, low: number | undefined): number {
   return low !== undefined && Number.isFinite(low) && cur < low ? low - cur : 0;
 }
 
+/** `groupId` → `topic:partition` → mốc. */
+export type StallState = Map<string, Map<string, PartitionStall>>;
+
 /** Per-connection stall baseline: `groupId` → `topic:partition` → mốc. */
-const stallState = new Map<string, Map<string, Map<string, PartitionStall>>>();
+const stallState = new Map<string, StallState>();
+
+// Mốc "đứng yên từ lúc nào" phải sống qua lần ĐÓNG / MỞ LẠI app (cùng bản sửa với vhs-infrastructure-monitor). Nếu
+// chỉ nằm trong RAM thì sau khi mở lại, vòng quét đầu coi MỌI partition là "vừa thấy" → không group nào đứng im →
+// watch "đứng im" báo HỒI PHỤC giả, rồi vài phút sau (qua cửa lọc STALL_MIN_MS) lại báo cháy lại. Nên các mốc ĐÃ qua
+// cửa lọc được ghi ra configs/kafka-stall-state.json; mở lại mà offset commit vẫn y nguyên thì tính tiếp từ mốc cũ,
+// offset đã nhích thì trackPartition tự tính lại từ đầu như thường.
+const STALL_PERSIST_MAX = 2000;
+type PersistedStall = [offset: number, waitingSince: number, seen?: PartitionStall['seen']];
+export type PersistedStalls = Record<string, Record<string, PersistedStall>>;
+
+/** Các mốc đáng lưu: partition đang có lag, offset đứng yên đã qua cửa lọc `stallMinMs`. Đứng lâu nhất trước. */
+export function dumpStalls(stalls: StallState, at: number, stallMinMs: number): PersistedStalls {
+  const rows: [string, string, PartitionStall][] = [];
+  for (const [g, parts] of stalls) {
+    for (const [k, v] of parts) if (v.waitingSince !== null && at - v.waitingSince >= stallMinMs) rows.push([g, k, v]);
+  }
+  rows.sort((a, b) => (a[2].waitingSince as number) - (b[2].waitingSince as number) || a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+  const out: PersistedStalls = {};
+  for (const [g, k, v] of rows.slice(0, STALL_PERSIST_MAX)) {
+    (out[g] ??= {})[k] = v.seen ? [v.offset, v.waitingSince as number, v.seen] : [v.offset, v.waitingSince as number];
+  }
+  return out;
+}
+
+/** Dựng lại mốc từ bản đã lưu (phòng thủ: bản hỏng / sai kiểu / mốc ở tương lai thì bỏ dòng đó). */
+export function loadStalls(raw: unknown, now = Date.now()): StallState {
+  const out: StallState = new Map();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [g, parts] of Object.entries(raw as Record<string, unknown>)) {
+    if (!parts || typeof parts !== 'object' || Array.isArray(parts)) continue;
+    const m = new Map<string, PartitionStall>();
+    for (const [k, v] of Object.entries(parts as Record<string, unknown>)) {
+      if (!Array.isArray(v)) continue;
+      const [offset, since, seen] = v as [unknown, unknown, unknown];
+      if (typeof offset !== 'number' || !Number.isFinite(offset) || typeof since !== 'number' || !Number.isFinite(since) || since > now) continue;
+      const x = seen as { kind?: unknown; ts?: unknown; high?: unknown } | undefined;
+      const okSeen: PartitionStall['seen'] =
+        x?.kind === 'record' && (x.ts === null || (typeof x.ts === 'number' && Number.isFinite(x.ts)))
+          ? { kind: 'record', ts: x.ts as number | null }
+          : x?.kind === 'none' && typeof x.high === 'number' && Number.isFinite(x.high)
+            ? { kind: 'none', high: x.high }
+            : undefined;
+      m.set(k, okSeen ? { offset, waitingSince: since, seen: okSeen } : { offset, waitingSince: since });
+    }
+    if (m.size) out.set(g, m);
+  }
+  return out;
+}
+
+/** File mốc: { <connectionId>: PersistedStalls }. Đọc MỘT lần (lười — script kiểm import file này không đụng đĩa). */
+let stallFile: Record<string, unknown> | null = null;
+const stallFilePath = (): string =>
+  process.env.KAFKA_STALL_STATE_PATH ? path.resolve(process.cwd(), process.env.KAFKA_STALL_STATE_PATH) : configPath('kafka-stall-state.json');
+function stallFileData(): Record<string, unknown> {
+  if (stallFile) return stallFile;
+  try {
+    const raw = JSON.parse(readFileSync(stallFilePath(), 'utf8')) as unknown;
+    stallFile = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  } catch {
+    stallFile = {}; // thiếu / hỏng → coi như chưa có mốc
+  }
+  return stallFile;
+}
+/** JSON đã ghi gần nhất của từng kết nối — mốc đứng yên thì chuỗi này không đổi giữa các vòng, khỏi ghi đĩa. */
+const stallSaved = new Map<string, string>();
+function saveStalls(connectionId: string, stalls: StallState, at: number): void {
+  const dump = dumpStalls(stalls, at, STALL_MIN_MS);
+  const json = JSON.stringify(dump);
+  if (stallSaved.get(connectionId) === json) return;
+  const all = stallFileData();
+  if (Object.keys(dump).length) all[connectionId] = dump;
+  else delete all[connectionId];
+  try {
+    const file = stallFilePath();
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, JSON.stringify(all));
+    renameSync(tmp, file);
+    stallSaved.set(connectionId, json);
+  } catch {
+    /* không ghi được thì vòng sau thử lại — không làm hỏng vòng quét */
+  }
+}
 
 /** Partition đã qua cửa lọc offset-đứng-yên, đang chờ đo tuổi thật. */
 export interface StallCandidate {
@@ -1194,7 +1282,7 @@ export async function resolveStall(
 function stallMapFor(connectionId: string): Map<string, Map<string, PartitionStall>> {
   let m = stallState.get(connectionId);
   if (!m) {
-    m = new Map();
+    m = loadStalls(stallFileData()[connectionId]);
     stallState.set(connectionId, m);
   }
   return m;
@@ -1430,6 +1518,7 @@ export async function consumerLag(conn: KafkaConnection): Promise<KafkaConsumerL
     };
   });
 
+  saveStalls(conn.id, stalls, at);
   groups.sort((a, b) => b.totalLag - a.totalLag);
   return { at, groups, skippedGroups };
 }

@@ -8,7 +8,7 @@
 // vòng sau dùng lại, lag ảo chỉ đọc lại khi high-watermark đổi; báo riêng tuổi message và offset không nhích bao lâu;
 // offset commit dưới log-start = mất message do retention.
 
-import { resolveStall, retentionLostOf, trackPartition, type PendingProbe, type StallCandidate } from '../lib/kafkaClient';
+import { dumpStalls, loadStalls, resolveStall, retentionLostOf, trackPartition, type PendingProbe, type StallCandidate, type StallState } from '../lib/kafkaClient';
 
 type PartitionStall = Parameters<typeof trackPartition>[0] & object;
 
@@ -118,6 +118,29 @@ async function main(): Promise<void> {
     const r2 = reader({ kind: 'record', timestamp: 0 });
     const s2 = await resolveStall(r2.read, [later.cand!], t0 + 70 * MIN, { left: 40 }, STALL_MIN);
     check(r2.calls.length === 0 && s2?.sec === 6 * 3600 && s2.idleSec === 70 * 60, 'vòng sau offset vẫn đứng → tuổi 6 giờ, offset không nhích 70 phút');
+  }
+
+  // ── Đóng / mở lại app: mốc đứng yên phải sống qua restart (trước đây vòng đầu không thấy đứng im → "hồi phục" giả) ──
+  {
+    const before = sweeps([t0, t0 + 2 * HOUR]);
+    await resolveStall(reader({ kind: 'record', timestamp: t0 - 30 * HOUR }).read, [before.cand!], t0 + 2 * HOUR, { left: 40 }, STALL_MIN);
+    const live: StallState = new Map([
+      ['g-dung', new Map([['t:0', before.state]])],
+      ['g-moi', new Map([['t:1', { offset: 5, waitingSince: t0 + 2 * HOUR - MIN }]])],
+      ['g-chay', new Map([['t:2', { offset: 9, waitingSince: null }]])],
+    ]);
+    const saved = JSON.parse(JSON.stringify(dumpStalls(live, t0 + 2 * HOUR, STALL_MIN))) as unknown;
+    check(JSON.stringify(Object.keys(saved as object)) === '["g-dung"]', 'chỉ lưu mốc đã qua cửa lọc (bỏ partition không lag / mới đứng)');
+    check(sweeps([t0 + 2 * HOUR + 5 * MIN]).cand === null, 'không có mốc đã lưu: vòng đầu sau restart không thấy đứng im (nguồn của "hồi phục" giả)');
+    const restored = loadStalls(saved, t0 + 2 * HOUR + 5 * MIN).get('g-dung')!.get('t:0')!;
+    const after = sweeps([t0 + 2 * HOUR + 5 * MIN], 101, restored);
+    const r = reader({ kind: 'unknown' });
+    const s = await resolveStall(r.read, [after.cand!], t0 + 2 * HOUR + 5 * MIN, { left: 40 }, STALL_MIN);
+    check(s?.sec === Math.round((32 * HOUR + 5 * MIN) / 1000) && s.idleSec === Math.round((2 * HOUR + 5 * MIN) / 1000) && r.calls.length === 0, 'có mốc đã lưu: vòng đầu sau restart vẫn báo đứng im (tuổi 32h05, offset đứng 2h05), không đọc lại message');
+    const moved = trackPartition(restored, 150, 200, t0 + 3 * HOUR);
+    check(moved.waited === null && moved.next.waitingSince === t0 + 3 * HOUR && !moved.next.seen, 'offset nhích trong lúc tắt → bỏ mốc cũ, tính lại');
+    const bad = loadStalls({ a: 'x', b: { 't:0': [1, 'x'], 't:1': [1, t0 + 99 * HOUR], 't:2': [7, t0, { kind: 'lạ' }] }, c: [1] }, t0 + HOUR);
+    check(bad.size === 1 && bad.get('b')!.size === 1 && bad.get('b')!.get('t:2')!.offset === 7 && !bad.get('b')!.get('t:2')!.seen && loadStalls(null).size === 0, 'bản lưu hỏng: bỏ dòng sai, giữ dòng đúng');
   }
 
   // ── Mất message do retention ──

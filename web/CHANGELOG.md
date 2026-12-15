@@ -269,6 +269,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Kafka › group đứng im: hết báo "hồi phục" giả sau khi đóng / mở lại app** (cùng bản sửa với
+  vhs-infrastructure-monitor). Mốc "offset đứng yên từ lúc nào" của từng partition chỉ nằm trong RAM, nên vòng quét
+  đầu sau khi mở lại không thấy group nào đứng im → watch đứng im báo hồi phục, vài phút sau lại cháy lại. Giờ các mốc
+  đã qua cửa lọc (offset, thời điểm bắt đầu đứng, kết quả đọc message) được ghi ra `configs/kafka-stall-state.json`
+  (chỉ ghi khi đổi) và nạp lại khi mở app: offset vẫn y nguyên thì tính tiếp từ mốc cũ, không đọc lại message; offset
+  đã nhích thì tính lại từ đầu. Bản lưu hỏng bị bỏ qua từng dòng.
+  _Đã kiểm:_ `tsc`, `check:kafka-stall` (thêm ca đóng / mở lại). _Chưa kiểm:_ đóng / mở app thật với cụm Kafka thật;
+  lần mở lại đầu tiên sau khi cập nhật vẫn có một tin hồi phục giả (chưa có mốc nào được lưu).
 - **Mọi hộp thoại hỏi/báo/nhập của app không còn bị webview đè và làm treo app.** Tiếp nối bản sửa "gỡ tài khoản
   Workspace": 80+ chỗ còn lại dùng `window.confirm` / `alert` / `prompt` (xoá dấu trang, hồ sơ Browser, branch Git,
   document Mongo, dòng Postgres, object MinIO, đóng tab chưa lưu ở Code/Sheet/Word/Office, gỡ tài khoản Mail/Zalo
