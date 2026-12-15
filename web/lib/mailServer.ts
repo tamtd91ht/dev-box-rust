@@ -6,7 +6,7 @@
 // giữ pool; độ trễ connect+login với Zimbra LAN/VN là chấp nhận được cho tool
 // nội bộ. Nếu sau này chậm, thêm cache kết nối theo accountId ở đây.
 
-import { ImapFlow, type ListResponse } from 'imapflow';
+import { ImapFlow, type FetchMessageObject, type ListResponse, type SearchObject } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
 import nodemailer from 'nodemailer';
 import MailComposer from 'nodemailer/lib/mail-composer';
@@ -454,6 +454,39 @@ export async function listFolders(account: MailAccount): Promise<MailFolder[]> {
 
 const PAGE = 50;
 
+/** Các trường cần cho một dòng danh sách: đủ dựng MailListItem, không tải body. */
+const LIST_FETCH = { uid: true, flags: true, envelope: true, bodyStructure: true, internalDate: true } as const;
+
+/** Một bản ghi FETCH (LIST_FETCH) → một dòng danh sách mail. */
+function toListItem(msg: FetchMessageObject): MailListItem {
+  const env = msg.envelope;
+  const from = env?.from?.[0];
+  // Đính kèm: quét bodyStructure tìm node có disposition attachment.
+  let hasAttachments = false;
+  const walk = (node: unknown) => {
+    if (!node || typeof node !== 'object') return;
+    const n = node as { disposition?: string; childNodes?: unknown[] };
+    if ((n.disposition ?? '').toLowerCase() === 'attachment') hasAttachments = true;
+    n.childNodes?.forEach(walk);
+  };
+  walk(msg.bodyStructure);
+  const d = msg.internalDate ?? env?.date;
+  return {
+    uid: msg.uid,
+    seq: msg.seq,
+    subject: env?.subject ?? '(không tiêu đề)',
+    from: from ? { name: from.name ?? '', address: from.address ?? '' } : null,
+    date: d ? new Date(d).toISOString() : null,
+    seen: msg.flags?.has('\\Seen') ?? false,
+    answered: msg.flags?.has('\\Answered') ?? false,
+    hasAttachments,
+    // Hai header này ĐÃ có sẵn trong envelope IMAP (không tốn thêm vòng
+    // fetch nào) — client dùng để gom mail cùng một chuỗi hội thoại.
+    messageId: env?.messageId ?? null,
+    inReplyTo: env?.inReplyTo ?? null,
+  };
+}
+
 /** Trang mail mới nhất của folder (hoặc trang cũ hơn khi truyền beforeSeq). */
 export async function listMessages(account: MailAccount, path: string, beforeSeq?: number): Promise<MailListPage> {
   return withImap(account, async (client) => {
@@ -466,41 +499,112 @@ export async function listMessages(account: MailAccount, path: string, beforeSeq
       const lo = Math.max(1, hi - PAGE + 1);
 
       const items: MailListItem[] = [];
-      for await (const msg of client.fetch(`${lo}:${hi}`, {
-        uid: true, flags: true, envelope: true, bodyStructure: true, internalDate: true,
-      })) {
-        const env = msg.envelope;
-        const from = env?.from?.[0];
-        // Đính kèm: quét bodyStructure tìm node có disposition attachment.
-        let hasAttachments = false;
-        const walk = (node: unknown) => {
-          if (!node || typeof node !== 'object') return;
-          const n = node as { disposition?: string; childNodes?: unknown[] };
-          if ((n.disposition ?? '').toLowerCase() === 'attachment') hasAttachments = true;
-          n.childNodes?.forEach(walk);
-        };
-        walk(msg.bodyStructure);
-
-        items.push({
-          uid: msg.uid,
-          seq: msg.seq,
-          subject: env?.subject ?? '(không tiêu đề)',
-          from: from ? { name: from.name ?? '', address: from.address ?? '' } : null,
-          date: (() => {
-            const d = msg.internalDate ?? env?.date;
-            return d ? new Date(d).toISOString() : null;
-          })(),
-          seen: msg.flags?.has('\\Seen') ?? false,
-          answered: msg.flags?.has('\\Answered') ?? false,
-          hasAttachments,
-          // Hai header này ĐÃ có sẵn trong envelope IMAP (không tốn thêm vòng
-          // fetch nào) — client dùng để gom mail cùng một chuỗi hội thoại.
-          messageId: env?.messageId ?? null,
-          inReplyTo: env?.inReplyTo ?? null,
-        });
-      }
+      for await (const msg of client.fetch(`${lo}:${hi}`, LIST_FETCH)) items.push(toListItem(msg));
       items.sort((a, b) => b.seq - a.seq); // mới nhất lên đầu
       return { items, total, oldestSeq: lo };
+    } finally {
+      lock.release();
+    }
+  });
+}
+
+/** Tìm trong trường nào. 'all' = tiêu đề, người gửi, người nhận và nội dung. */
+export type MailSearchField = 'all' | 'subject' | 'from' | 'to' | 'body';
+
+export interface MailSearchInput {
+  query: string;
+  field?: MailSearchField;
+  /** Chỉ thư chưa đọc. */
+  unseen?: boolean;
+  /** Khoảng ngày (YYYY-MM-DD), theo ngày nhận trên server (INTERNALDATE). */
+  since?: string;
+  before?: string;
+  /** Bỏ qua bao nhiêu kết quả mới nhất (phân trang "tải thêm"). */
+  offset?: number;
+}
+
+export interface MailSearchPage {
+  items: MailListItem[];
+  /** Tổng số thư khớp trong folder. */
+  total: number;
+  /** offset cho trang tiếp theo; null = hết kết quả. */
+  nextOffset: number | null;
+}
+
+/**
+ * UID SEARCH, gửi chuỗi có dấu dưới dạng IMAP LITERAL ({n} + byte UTF-8).
+ *
+ * imapflow luôn gửi tiêu chí tìm thành chuỗi trong ngoặc kép. Zimbra từ chối
+ * byte 8-bit trong chuỗi ngoặc kép ("BAD parse error: illegal character in
+ * quoted string"), nên tìm "Thông báo" bị lỗi, còn imapflow nuốt lỗi đó và trả
+ * về rỗng, nhìn y như "không có thư nào khớp". Literal thì RFC 3501 cho phép
+ * mang byte bất kỳ, server nào cũng nhận. Vì vậy trong lúc chạy lệnh này, ta
+ * bọc tạm `exec` để đổi các token chữ (imapflow dựng chúng là ATOM rồi tự
+ * đặt trong ngoặc kép) có ký tự ngoài ASCII sang LITERAL.
+ *
+ * Lỗi phía server (search trả false) thì ném lỗi, đừng để UI hiện "0 kết quả".
+ */
+async function searchUtf8(client: ImapFlow, crit: SearchObject): Promise<number[]> {
+  type Attr = { type?: string; value?: unknown } | Attr[];
+  const toLiteral = (a: Attr): Attr => {
+    if (Array.isArray(a)) return a.map(toLiteral);
+    if (a && (a.type === 'STRING' || a.type === 'ATOM') && typeof a.value === 'string' && /[^\x00-\x7f]/.test(a.value)) {
+      return { type: 'LITERAL', value: Buffer.from(a.value, 'utf8') };
+    }
+    return a;
+  };
+  const c = client as unknown as { exec: (cmd: string, attrs: Attr[], opts?: unknown) => Promise<unknown> };
+  const hadOwn = Object.prototype.hasOwnProperty.call(c, 'exec');
+  const orig = c.exec;
+  c.exec = function (this: unknown, cmd: string, attrs: Attr[], opts?: unknown) {
+    return orig.call(this, cmd, /SEARCH$/i.test(cmd) && Array.isArray(attrs) ? attrs.map(toLiteral) : attrs, opts);
+  };
+  try {
+    const found = await client.search(crit, { uid: true });
+    if (!Array.isArray(found)) throw new Error('Máy chủ mail từ chối lệnh tìm kiếm. Thử bỏ bớt ký tự đặc biệt trong từ khoá.');
+    return found;
+  } finally {
+    if (hadOwn) c.exec = orig; else delete (c as { exec?: unknown }).exec;
+  }
+}
+
+/** Tìm thư bằng lệnh IMAP SEARCH — server tự tìm trên CẢ folder (Zimbra dùng
+ * chỉ mục Lucene của nó, nhanh), không giới hạn trong các trang đã tải về.
+ * Tiếng Việt có dấu: xem searchUtf8.
+ *
+ * Kết quả xếp UID giảm dần (mới nhất trước), trả theo trang PAGE thư.
+ */
+export async function searchMessages(account: MailAccount, path: string, input: MailSearchInput): Promise<MailSearchPage> {
+  const q = input.query.trim();
+  const field = input.field ?? 'all';
+  const crit: SearchObject = {};
+  if (q) {
+    if (field === 'all') crit.or = [{ subject: q }, { from: q }, { to: q }, { cc: q }, { body: q }];
+    else crit[field] = q;
+  }
+  if (input.unseen) crit.seen = false;
+  const day = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00`) : undefined);
+  const since = day(input.since);
+  const before = day(input.before);
+  if (since) crit.since = since;
+  // "Đến ngày" tính trọn ngày đó: BEFORE là < ngày, nên lùi sang ngày sau.
+  if (before) crit.before = new Date(before.getTime() + 86_400_000);
+  if (Object.keys(crit).length === 0) throw new Error('Nhập từ khoá hoặc chọn điều kiện để tìm.');
+
+  return withImap(account, async (client) => {
+    const lock = await client.getMailboxLock(path);
+    try {
+      const found = await searchUtf8(client, crit);
+      const uids = found.sort((a, b) => b - a);
+      const offset = Math.max(0, input.offset ?? 0);
+      const pageUids = uids.slice(offset, offset + PAGE);
+      const items: MailListItem[] = [];
+      if (pageUids.length) {
+        for await (const msg of client.fetch(pageUids.join(','), LIST_FETCH, { uid: true })) items.push(toListItem(msg));
+      }
+      items.sort((a, b) => b.uid - a.uid);
+      const next = offset + PAGE;
+      return { items, total: uids.length, nextOffset: next < uids.length ? next : null };
     } finally {
       lock.release();
     }

@@ -24,6 +24,10 @@
 //                     (title = tên quản lý hiện trên tab; label = tên người gửi ở header From)
 //     'folders'       { accountId }                   → { ok, result: MailFolder[] }
 //     'list'          { accountId, path, beforeSeq? } → { ok, result: MailListPage }
+//     'search'        { accountId, path, query, field?, unseen?, since?, before?, offset? }
+//                     → { ok, result: MailSearchPage }
+//                     (IMAP SEARCH trên CẢ folder; field = all|subject|from|to|body;
+//                      since/before = YYYY-MM-DD; offset để tải thêm trang)
 //     'message'       { accountId, path, uid }        → { ok, result: MailDetail } (đánh dấu \Seen)
 //     'nestedMessage' { accountId, path, uid, trail } → { ok, result: MailDetail }
 //                     (mail LỒNG trong mail — thư chuyển tiếp đính kèm bản gốc;
@@ -50,9 +54,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { listAccounts, getAccount, addAccount, removeAccount, renameAccount, relinkGoogle, relinkPassword, setSignature, toPublic } from '@/lib/mailAccounts';
 import {
-  verifyImap, listFolders, listMessages, getMessage, getAttachment, sendMail, deleteMessage,
+  verifyImap, listFolders, listMessages, searchMessages, getMessage, getAttachment, sendMail, deleteMessage,
   markSpam, markSeen, markAllSeen, getNestedMessage, getNestedAttachment, ImapVerifyError,
-  flattenFailure,
+  flattenFailure, type MailSearchField,
 } from '@/lib/mailServer';
 import { fetchZimbraSignatures } from '@/lib/zimbraSignature';
 import { listContacts, recordAddresses, removeContact, domainOf } from '@/lib/mailContacts';
@@ -230,6 +234,18 @@ export async function POST(req: NextRequest) {
           typeof body.beforeSeq === 'number' ? body.beforeSeq : undefined,
         );
         break;
+      case 'search': {
+        const field = String(body.field ?? 'all');
+        result = await searchMessages(await needAccount(), String(body.path ?? 'INBOX'), {
+          query: String(body.query ?? '').slice(0, 500),
+          field: (['all', 'subject', 'from', 'to', 'body'].includes(field) ? field : 'all') as MailSearchField,
+          unseen: body.unseen === true,
+          since: typeof body.since === 'string' ? body.since : undefined,
+          before: typeof body.before === 'string' ? body.before : undefined,
+          offset: typeof body.offset === 'number' ? body.offset : undefined,
+        });
+        break;
+      }
       case 'message': {
         const acc = await needAccount();
         const detail = await getMessage(acc, String(body.path ?? 'INBOX'), Number(body.uid));

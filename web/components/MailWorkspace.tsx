@@ -15,9 +15,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   mAccounts, mAccountAdd, mAccountAddOAuth, mGoogleAuthUrl, mAccountRemove, mAccountRename,
-  mFolders, mList, mMessage, mNestedMessage, mSend, mDelete, mSpam, mMarkSeen, mMarkAllSeen, mContacts, mContactAdd,
+  mFolders, mList, mSearch, mMessage, mNestedMessage, mSend, mDelete, mSpam, mMarkSeen, mMarkAllSeen, mContacts, mContactAdd,
   mSignatureSet, mSignatureFetch,
   attachmentUrl, folderIcon, fmtAddr, fmtSize, accTitle, groupThreads,
+  type MailSearchField, type MailSearchQuery,
   type MailAccountPub, type MailFolder, type MailListItem, type MailDetail, type AccountAddInput,
   type MailContact, type ImapFailureInfo, type MailActionError, type ForwardAttachmentRef,
   type MailThread, type ZimbraSignature,
@@ -943,6 +944,16 @@ function MailboxView({ account, onCompose, onReadLocal, onAccountChanged }: {
   const [unreadOnly, setUnreadOnly] = useState(false);
   /** Chuỗi đang bung ra xem hết (theo khoá chuỗi). */
   const [openThreads, setOpenThreads] = useState<Set<string>>(new Set());
+  /** Ô tìm kiếm: từ khoá + trường + khoảng ngày (đang gõ, chưa chạy). */
+  const [q, setQ] = useState('');
+  const [qField, setQField] = useState<MailSearchField>('all');
+  const [qSince, setQSince] = useState('');
+  const [qBefore, setQBefore] = useState('');
+  const [qMore, setQMore] = useState(false);
+  /** Lượt tìm ĐANG HIỆN (khác null = danh sách đang là kết quả tìm, không
+   *  phải trang mới nhất của folder). Tìm bằng IMAP SEARCH trên server nên
+   *  ra được cả thư cũ chưa tải về. */
+  const [search, setSearch] = useState<{ query: MailSearchQuery; total: number; nextOffset: number | null } | null>(null);
   const [loading, setLoading] = useState(false);
   const [opening, setOpening] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<number | null>(null);
@@ -1012,6 +1023,32 @@ function MailboxView({ account, onCompose, onReadLocal, onAccountChanged }: {
 
   useEffect(() => { void loadList('INBOX'); }, [loadList]);
 
+  /** Chạy tìm kiếm trong folder `p`. offset > 0 = tải thêm trang kết quả. */
+  const runSearch = useCallback(async (p: string, query: MailSearchQuery, offset = 0) => {
+    setLoading(true); clearErr();
+    try {
+      const page = await mSearch(account.id, p, query, offset || undefined);
+      setItems((cur) => (offset ? [...cur, ...page.items] : page.items));
+      setSearch({ query, total: page.total, nextOffset: page.nextOffset });
+      if (!offset) { setDetail(null); setOldestSeq(null); }
+    } catch (e) {
+      fail(e);
+    } finally {
+      setLoading(false);
+    }
+  }, [account.id, fail, clearErr]);
+
+  const currentQuery = (): MailSearchQuery => ({
+    query: q.trim(), field: qField,
+    since: qSince || undefined, before: qBefore || undefined,
+  });
+  const canSearch = !!(q.trim() || qSince || qBefore);
+  const submitSearch = () => { if (canSearch) void runSearch(path, currentQuery()); };
+  const clearSearch = () => {
+    setQ(''); setQSince(''); setQBefore('');
+    if (search) { setSearch(null); setItems([]); void loadList(path); }
+  };
+
   // Mail mới tới (MailWatchHost thấy số chưa đọc TĂNG) → tự tải lại, khỏi phải
   // bấm ↻ hay thoát ra vào lại mới thấy thư mới. Watch chỉ đếm INBOX nên chỉ
   // reload danh sách khi đang đứng ở INBOX; badge 🔔 thư mục thì luôn cập nhật.
@@ -1022,15 +1059,18 @@ function MailboxView({ account, onCompose, onReadLocal, onAccountChanged }: {
       const ids = (e as CustomEvent<{ ids?: string[] }>).detail?.ids;
       if (Array.isArray(ids) && !ids.includes(account.id)) return;
       loadFolders();
-      if (path.toUpperCase() === 'INBOX') void loadList(path);
+      // Đang xem kết quả tìm thì đừng đè danh sách bằng trang INBOX mới nhất.
+      if (path.toUpperCase() === 'INBOX' && !search) void loadList(path);
     };
     window.addEventListener(MAIL_NEW_EVENT, onNew);
     return () => window.removeEventListener(MAIL_NEW_EVENT, onNew);
-  }, [account.id, path, loadFolders, loadList]);
+  }, [account.id, path, search, loadFolders, loadList]);
 
   const openFolder = (p: string) => {
     setPath(p); setDetail(null); setItems([]); setOldestSeq(null);
-    void loadList(p);
+    // Đang tìm → tìm cùng điều kiện ở thư mục mới (vd INBOX không thấy thì thử Sent).
+    if (search) void runSearch(p, search.query);
+    else void loadList(p);
   };
 
   /**
@@ -1336,7 +1376,9 @@ function MailboxView({ account, onCompose, onReadLocal, onAccountChanged }: {
           <>
             <div className="g-crumbs">
               <b>{curFolder ? `${folderIcon(curFolder)} ${curFolder.name}` : path}</b>
-              <span className="small" style={{ color: 'var(--muted)' }}>{total ? `· ${total} mail` : ''}</span>
+              <span className="small" style={{ color: 'var(--muted)' }}>
+                {search ? `· 🔍 ${search.total} thư khớp` : total ? `· ${total} mail` : ''}
+              </span>
               {loading && <span className="spinner" aria-hidden />}
               <span style={{ flex: 1 }} />
               {/* Luôn hiện — chỉ mờ khi CHẮC CHẮN không còn thư chưa đọc. Ẩn
@@ -1373,9 +1415,37 @@ function MailboxView({ account, onCompose, onReadLocal, onAccountChanged }: {
                 {threaded ? '🧵 Chuỗi' : '☰ Phẳng'}
               </button>
               <button className="ghost sm" disabled={loading}
-                onClick={() => { void loadList(path); loadFolders(); }}
-                title="Tải lại danh sách mail + số chưa đọc">↻</button>
+                onClick={() => { if (search) void runSearch(path, search.query); else void loadList(path); loadFolders(); }}
+                title={search ? 'Tìm lại + cập nhật số chưa đọc' : 'Tải lại danh sách mail + số chưa đọc'}>↻</button>
             </div>
+            {/* Tìm thư trên server (IMAP SEARCH) — cả thư mục, kể cả thư cũ chưa tải. */}
+            <form className="mail-search" onSubmit={(e) => { e.preventDefault(); submitSearch(); }}>
+              <input className="input" type="search" value={q}
+                placeholder="🔍 Tìm thư: tiêu đề, người gửi/nhận, nội dung… (Enter)"
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); clearSearch(); } }} />
+              <select className="input" value={qField} onChange={(e) => setQField(e.target.value as MailSearchField)}
+                title="Tìm trong trường nào">
+                <option value="all">Mọi trường</option>
+                <option value="subject">Tiêu đề</option>
+                <option value="from">Người gửi</option>
+                <option value="to">Người nhận</option>
+                <option value="body">Nội dung</option>
+              </select>
+              <button type="button" className="ghost sm" aria-pressed={qMore || !!(qSince || qBefore)}
+                onClick={() => setQMore((v) => !v)} title="Lọc theo khoảng ngày">📅</button>
+              <button type="submit" className="sm" disabled={loading || !canSearch}>Tìm</button>
+              {(search || q || qSince || qBefore) && (
+                <button type="button" className="ghost sm" onClick={clearSearch}
+                  title="Bỏ tìm kiếm, quay lại danh sách thư (Esc)">✕</button>
+              )}
+              {(qMore || qSince || qBefore) && (
+                <div className="mail-search-dates small">
+                  <label>Từ ngày <input className="input" type="date" value={qSince} onChange={(e) => setQSince(e.target.value)} /></label>
+                  <label>Đến ngày <input className="input" type="date" value={qBefore} onChange={(e) => setQBefore(e.target.value)} /></label>
+                </div>
+              )}
+            </form>
             <div className="g-list">
               {rows.map(({ thread, item, depth }) => {
                 const m = item;
@@ -1438,7 +1508,9 @@ function MailboxView({ account, onCompose, onReadLocal, onAccountChanged }: {
                 );
               })}
               {!loading && items.length === 0 && !err && (
-                <div className="empty" style={{ padding: '24px 8px' }}><p className="small">Thư mục trống.</p></div>
+                <div className="empty" style={{ padding: '24px 8px' }}>
+                  <p className="small">{search ? 'Không có thư nào khớp trong thư mục này.' : 'Thư mục trống.'}</p>
+                </div>
               )}
               {!loading && items.length > 0 && rows.length === 0 && unreadOnly && (
                 <div className="empty" style={{ padding: '24px 8px' }}>
@@ -1449,7 +1521,15 @@ function MailboxView({ account, onCompose, onReadLocal, onAccountChanged }: {
                 </div>
               )}
             </div>
-            {oldestSeq !== null && oldestSeq > 1 && (
+            {search && search.nextOffset !== null && (
+              <div style={{ padding: '8px 0' }}>
+                <button className="ghost sm" disabled={loading}
+                  onClick={() => void runSearch(path, search.query, search.nextOffset ?? 0)}>
+                  ↓ Tải thêm kết quả ({items.length}/{search.total})
+                </button>
+              </div>
+            )}
+            {!search && oldestSeq !== null && oldestSeq > 1 && (
               <div style={{ padding: '8px 0' }}>
                 <button className="ghost sm" disabled={loading} onClick={() => void loadList(path, oldestSeq)}>
                   ↓ Tải thêm mail cũ hơn

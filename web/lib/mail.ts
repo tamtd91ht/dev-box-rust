@@ -124,6 +124,24 @@ export interface MailListPage {
   oldestSeq: number | null;
 }
 
+/** Tìm trong trường nào. 'all' = tiêu đề, người gửi, người nhận và nội dung. */
+export type MailSearchField = 'all' | 'subject' | 'from' | 'to' | 'body';
+
+export interface MailSearchQuery {
+  query: string;
+  field?: MailSearchField;
+  unseen?: boolean;
+  /** YYYY-MM-DD, tính trọn ngày. */
+  since?: string;
+  before?: string;
+}
+
+export interface MailSearchPage {
+  items: MailListItem[];
+  total: number;
+  nextOffset: number | null;
+}
+
 export interface MailAddress { name: string; address: string }
 
 export interface MailAttachmentInfo {
@@ -253,6 +271,9 @@ export const mAccountRename = (id: string, patch: { title?: string; label?: stri
 export const mFolders = (accountId: string) => mailAction<MailFolder[]>('folders', { accountId });
 export const mList = (accountId: string, path: string, beforeSeq?: number) =>
   mailAction<MailListPage>('list', { accountId, path, beforeSeq });
+/** Tìm thư trên server (IMAP SEARCH, cả folder — không chỉ các trang đã tải). */
+export const mSearch = (accountId: string, path: string, q: MailSearchQuery, offset?: number) =>
+  mailAction<MailSearchPage>('search', { accountId, path, ...q, offset });
 export const mMessage = (accountId: string, path: string, uid: number) =>
   mailAction<MailDetail>('message', { accountId, path, uid });
 /** Mở MAIL LỒNG bên trong một mail (thư chuyển tiếp đính kèm bản gốc).

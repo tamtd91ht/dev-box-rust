@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Mail: tìm thư (Zimbra và mọi hòm IMAP).**
+  - Thanh tìm dưới tên thư mục: ô từ khoá (Enter để tìm, Esc để bỏ), chọn trường (Mọi trường / Tiêu đề / Người gửi /
+    Người nhận / Nội dung), 📅 lọc khoảng ngày. Tìm bằng IMAP SEARCH trên server, nên ra cả thư cũ chưa tải về; kết
+    quả mới nhất trước, mỗi trang 50 thư, có "Tải thêm kết quả". Đổi thư mục khi đang tìm thì tìm lại ở thư mục mới.
+    Các nút xoá / spam / chuỗi hội thoại / lọc "Chưa đọc" dùng được trên kết quả. Action mới `search` ở `/api/mail`.
+  - Tiếng Việt có dấu: Zimbra trả `BAD illegal character in quoted string` khi chuỗi tìm có byte UTF-8 trong ngoặc
+    kép (cách imapflow gửi), và imapflow nuốt lỗi đó thành "không có kết quả". Nay chữ có dấu được gửi bằng IMAP
+    literal (`searchUtf8` trong `lib/mailServer.ts`); server từ chối lệnh thì báo lỗi, không hiện "0 thư".
+  _Đã kiểm:_ `tsc`, `next build`, chạy thật trên hòm Zimbra (3.428 thư INBOX): từng trường, chữ có dấu, khoảng ngày,
+  trang 2; mỗi lần tìm ~0,5–0,7 giây.
+  _Chưa kiểm:_ bấm thanh tìm trong app thật; hòm Gmail (token Google của hòm thử đã hết hạn).
+
 - **MongoDB: Xuất Excel cho kết quả Aggregate** (trước chỉ có ở Find).
   - Nút "⬇ Xuất Excel" cạnh "▶ Aggregate", mở đúng hộp xuất của Find: tiêu đề, khai cột, pattern thời gian, tách
     dòng theo list, nối cột từ bảng khác, lưu cấu hình. Gợi ý cột lấy từ kết quả pipeline. Bản nháp cột nhớ riêng

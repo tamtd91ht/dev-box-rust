@@ -7263,6 +7263,13 @@ select.input.api-m--get, select.input.api-m--post, select.input.api-m--put, sele
 .ntc-meta { font-size: 10px; color: var(--faint); }
 
 /* ── Mail: nút xóa nhanh (không cần mở mail — dùng cho mail nghi lừa đảo) ── */
+/* Thanh tìm thư (IMAP SEARCH) dưới dòng tiêu đề thư mục. */
+.mail-search { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.mail-search > input[type="search"] { flex: 1 1 220px; min-width: 0; }
+.mail-search > select { flex: 0 0 auto; width: auto; }
+.mail-search-dates { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); }
+.mail-search-dates label { display: inline-flex; align-items: center; gap: 6px; }
+.mail-search-dates input { width: auto; }
 .mail-row-del {
   flex: none; width: 28px; height: 24px; padding: 0; margin-left: 2px;
   display: inline-flex; align-items: center; justify-content: center;
