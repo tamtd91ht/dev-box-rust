@@ -388,6 +388,22 @@ function WatchEditor({
               </div>
             </Field>
             <Field
+              label={`Mức gác (${watch.op === 'lt' || watch.op === 'lte' ? '≤' : '≥'})`}
+              hint="để trống = không đặt"
+              tip="Chỉ cảnh báo khi giá trị GỐC hiện tại đã chạm mức này theo chiều watch — watch tăng: ≥ mức, watch giảm: ≤ mức. Vd RAM tăng 25% → 36% trong 15 phút là tăng nhanh nhưng còn xa nguy hiểm; đặt mức gác 70 thì chỉ báo khi RAM đã ≥ 70%. Dưới mức gác coi là ổn."
+            >
+              <input
+                type="number"
+                value={rateCfg.minCurrent ?? ''}
+                placeholder="—"
+                onChange={(e) => {
+                  const v = e.target.value.trim();
+                  const n = Number(v);
+                  setRate({ minCurrent: v === '' || !Number.isFinite(n) ? null : n });
+                }}
+              />
+            </Field>
+            <Field
               label="Làm mượt hai đầu mút"
               tip="Lấy trung bình 3 mẫu ở mỗi đầu cửa sổ thay vì đúng một điểm — khử nhiễu đo mà KHÔNG làm phẳng cú đột biến (đó là lý do không dùng hồi quy tuyến tính)."
             >
@@ -744,6 +760,25 @@ export default function WatchesPanel({
             ＋ Theo dõi
           </button>
         </div>
+        <label
+          className="auto-hint"
+          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px 6px' }}
+          title="Watch không đọc được chỉ số (kết nối vẫn trả lời) liên tục quá ngần này phút → phát cảnh báo 'không có số liệu'; đọc được lại → báo có số liệu lại. 0 = tắt. Bấm Lưu ở trên sau khi đổi."
+        >
+          Báo &quot;không có số liệu&quot; sau
+          <input
+            type="number"
+            min={0}
+            max={1440}
+            style={{ width: 64 }}
+            value={config.noDataAlertMin ?? 30}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              onChange({ ...config, noDataAlertMin: Number.isFinite(n) ? Math.min(1440, Math.max(0, Math.round(n))) : 30 });
+            }}
+          />
+          phút (0 = tắt)
+        </label>
 
         {watches.length ? (
           <div className="auto-wfilter">
@@ -842,6 +877,14 @@ export default function WatchesPanel({
                           ⏳ đang gom dữ liệu ({s.rate.samples} mẫu)
                         </em>
                       ) : s?.firing ? <em className="auto-firing">đang cảnh báo</em> : null}
+                      {s?.nodataSince ? (
+                        <em
+                          className="auto-pending"
+                          title={`Không đọc được chỉ số này dù kết nối vẫn trả lời, từ ${new Date(s.nodataSince).toLocaleString('vi-VN')}. Quá ${config.noDataAlertMin ?? 30} phút sẽ phát cảnh báo "không có số liệu" (0 = tắt).`}
+                        >
+                          ⚠ không có số liệu {Math.max(1, Math.round((s.at - s.nodataSince) / 60_000))} phút
+                        </em>
+                      ) : null}
                       {orphans.has(w.id) ? (
                         <em
                           className="auto-orphan"

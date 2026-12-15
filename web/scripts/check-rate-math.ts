@@ -12,7 +12,8 @@
 //
 //   npx tsx scripts/check-rate-math.ts
 
-import { evaluateRate, pushSample, type RateSample } from '../lib/automation/rate';
+import { evaluateRate, floorReached, noDataStep, pushSample, type NoDataState, type RateSample } from '../lib/automation/rate';
+import { normalizeConfig } from '../lib/automation/normalize';
 import { DEFAULT_RATE, type InfraWatch, type WatchRate } from '../lib/automation/types';
 
 let failures = 0;
@@ -214,6 +215,39 @@ const evalAt = (xs: RateSample[], r: WatchRate, op: InfraWatch['op'] = 'gt', eve
   const out = evalAt(xs, rate({ mode: 'absolute', windows: [{ sec: 900, threshold: -10 }], smooth: false }), 'lt', everySec);
   check(out.breaching, 'đĩa còn trống tụt >10 GB trong 15 phút → báo (chiều giảm)');
   check((out.lead?.delta ?? 0) < 0, 'delta âm thể hiện đúng chiều tụt');
+}
+
+// ── 11. Mức gác (port từ vhs-infrastructure-monitor) ────────────────────────
+//
+// RAM tăng 25% → 36% trong 15 phút là "tăng nhanh" nhưng còn xa nguy hiểm: mức gác 70 thì chưa báo.
+{
+  check(!floorReached('gt', 36, 70), 'watch tăng, đang 36 < mức gác 70 → chưa chạm, không báo');
+  check(floorReached('gt', 72, 70), 'watch tăng, đang 72 ≥ 70 → chạm mức gác');
+  check(floorReached('lt', 400, 500) && !floorReached('lt', 600, 500), 'watch giảm: chạm khi ≤ mức gác');
+  check(floorReached('gt', 1, null) && floorReached('gt', 1, undefined), 'không đặt mức gác → luôn chạm');
+  const c = normalizeConfig({ watches: [{ id: 'w', name: 'w', stack: 'redis', connectionId: 'c', metric: 'memUsedPct', kind: 'rate', op: 'gt', threshold: 5, everySec: 60, rate: { mode: 'points', windows: [{ sec: 900, threshold: 5 }], minCurrent: '70' } }] });
+  check(c.watches[0]?.rate?.minCurrent === 70, 'normalize giữ mức gác (chuỗi số → số)');
+  const d = normalizeConfig({ watches: [{ id: 'w', name: 'w', stack: 'redis', connectionId: 'c', metric: 'memUsedPct', kind: 'rate', op: 'gt', threshold: 5, everySec: 60, rate: { mode: 'points', windows: [{ sec: 900, threshold: 5 }], minCurrent: '' } }] });
+  check(d.watches[0]?.rate?.minCurrent === undefined, 'normalize: ô mức gác trống → không đặt');
+}
+
+// ── 12. Cảnh báo "không có số liệu" ─────────────────────────────────────────
+{
+  const MIN = 60_000;
+  const st: NoDataState = { nodataSince: null, nodataAlerted: false };
+  check(noDataStep(st, false, true, 0, 30) === null && st.nodataSince === 0, 'lần đầu không đọc được → bắt đầu tính giờ, chưa báo');
+  check(noDataStep(st, false, true, 29 * MIN, 30) === null, '29 phút → chưa báo');
+  check(noDataStep(st, false, true, 30 * MIN, 30) === 'alert', '30 phút (kết nối vẫn trả lời) → báo "không có số liệu"');
+  check(noDataStep(st, false, true, 40 * MIN, 30) === null, 'đã báo rồi → không lặp mỗi nhịp');
+  check(noDataStep(st, true, true, 41 * MIN, 30) === 'back' && st.nodataSince === null, 'đọc được lại → báo có số liệu lại một lần');
+  check(noDataStep(st, true, true, 42 * MIN, 30) === null, 'có số liệu tiếp → im');
+  const down: NoDataState = { nodataSince: null, nodataAlerted: false };
+  noDataStep(down, false, true, 0, 30);
+  check(noDataStep(down, false, false, 31 * MIN, 30) === null && down.nodataSince === null, 'mất kết nối → không tính là "không có số liệu" (đã có watch up lo), đặt lại mốc');
+  const off: NoDataState = { nodataSince: null, nodataAlerted: false };
+  noDataStep(off, false, true, 0, 0);
+  check(noDataStep(off, false, true, 999 * MIN, 0) === null, 'noDataAlertMin = 0 → tắt');
+  check(normalizeConfig({}).noDataAlertMin === 30 && normalizeConfig({ noDataAlertMin: 0 }).noDataAlertMin === 0, 'normalize: mặc định 30 phút, 0 = tắt được giữ');
 }
 
 // ── Kết ─────────────────────────────────────────────────────────────────────

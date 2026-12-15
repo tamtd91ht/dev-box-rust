@@ -149,11 +149,17 @@ function describeRate(w: DescriptionInput): string {
   if (w.kind !== 'rate' || !w.rate) return '';
   const op = OP_TEXT[w.op] ?? w.op;
   const wins = w.rate.windows.map((x) => `${op} ${x.threshold} trong ${fmtWindow(x.sec)}`).join(', hoặc ');
+  // Mức gác: chỉ báo khi giá trị gốc đã chạm mức này theo chiều watch.
+  const floor =
+    w.rate.minCurrent != null
+      ? ` Chỉ báo khi giá trị hiện tại đang ${w.op === 'lt' || w.op === 'lte' ? '≤' : '≥'} ${w.rate.minCurrent} (mức gác) — đổi nhanh mà còn xa mức đó thì coi là ổn.`
+      : '';
   if (w.rate.mode === 'eta') {
     return (
       `Đây là cảnh báo DỰ BÁO CẠN, không phải ngưỡng tĩnh: DevBox lấy tốc độ tăng gần đây` +
       ` chia cho phần dung lượng còn trống để ước tính còn bao lâu thì hết, rồi báo khi ${wins}.` +
-      ` Giá trị hiện tại có thể vẫn dưới mọi ngưỡng thông thường — điều đáng lo là ĐÀ đi tới.`
+      ` Giá trị hiện tại có thể vẫn dưới mọi ngưỡng thông thường — điều đáng lo là ĐÀ đi tới.` +
+      floor
     );
   }
   const how =
@@ -165,7 +171,8 @@ function describeRate(w: DescriptionInput): string {
   return (
     `Đây là cảnh báo TỐC ĐỘ THAY ĐỔI, không phải ngưỡng tĩnh: DevBox so giá trị đầu và cuối` +
     ` mỗi cửa sổ (${how}) và báo khi ${wins}.` +
-    ` Vượt ở BẤT KỲ cửa sổ nào cũng phát — cửa sổ ngắn bắt đột biến, cửa sổ dài bắt rò rỉ chậm.`
+    ` Vượt ở BẤT KỲ cửa sổ nào cũng phát — cửa sổ ngắn bắt đột biến, cửa sổ dài bắt rò rỉ chậm.` +
+    floor
   );
 }
 

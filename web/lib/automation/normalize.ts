@@ -6,6 +6,7 @@
 // inside the event pipeline. Isomorphic — no Node imports, never throws.
 
 import { DEFAULT_CHANNEL_DOWN_AFTER, FALLBACK_TYPES } from './channelHealth';
+import { DEFAULT_NO_DATA_ALERT_MIN } from './rate';
 import {
   DEFAULT_AUTOMATION_CONFIG,
   DEFAULT_LOG_STORE,
@@ -318,6 +319,12 @@ function normRate(raw: unknown, everySec: number): WatchRate {
     minSamples: Math.min(50, Math.max(2, posInt(r.minSamples) ?? DEFAULT_MIN_SAMPLES)),
     smooth: bool(r.smooth, true),
     resetOnDrop: bool(r.resetOnDrop, true),
+    ...(() => {
+      const f = r.minCurrent;
+      if (f === undefined || f === null || f === '') return {};
+      const n = Number(f);
+      return Number.isFinite(n) ? { minCurrent: n } : {};
+    })(),
   };
 }
 
@@ -529,6 +536,11 @@ export function normalizeConfig(raw: unknown): AutomationConfig {
     logStore: normLogStore(c.logStore),
     trace: normTrace(c.trace),
     channelDownAfter: Math.min(20, posInt(c.channelDownAfter) ?? DEFAULT_CHANNEL_DOWN_AFTER),
+    // 0 = tắt là lựa chọn hợp lệ → không dùng posInt (nó coi 0 là "không có").
+    noDataAlertMin: (() => {
+      const n = Number(c.noDataAlertMin);
+      return c.noDataAlertMin === undefined || c.noDataAlertMin === null || !Number.isFinite(n) ? DEFAULT_NO_DATA_ALERT_MIN : Math.min(1440, Math.max(0, Math.round(n)));
+    })(),
     ...(() => {
       const fb = normAction(c.fallbackAction);
       return fb && FALLBACK_TYPES.includes(fb.type) ? { fallbackAction: fb } : {};

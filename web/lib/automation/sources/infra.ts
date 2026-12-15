@@ -24,7 +24,7 @@ import { probeMinio, minioHostMetrics } from '@/lib/minio';
 import { listRabbitNodes, rabbitOverview } from '@/lib/rabbit';
 import { redisStats } from '@/lib/redis';
 import type { AutomationEvent, InfraStack, InfraWatch, WatchSeverity } from '../types';
-import type { RateOutcome, WindowOutcome } from '../rate';
+import { floorSign, type RateOutcome, type WindowOutcome } from '../rate';
 import { metricDef, metricLabel, stackDef } from '../catalog';
 import { alertTypeOf, buildDescription, humanizeSec, OP_TEXT } from '../meta';
 
@@ -1429,6 +1429,10 @@ export function infraBreachEvent(
       // Với rate, giá trị HIỆN TẠI vẫn phải có mặt: "sẽ đầy sau 6 giờ" mà không
       // nói đang ở 78% thì người đọc không tự đánh giá được mức khẩn cấp.
       (rate ? ` · hiện ${fmtAbs(value, metricDef(watch.stack, watch.metric)?.unit ?? '')}` : '') +
+      // Mức gác: nêu ra để người đọc biết cảnh báo chỉ bắn vì giá trị đã chạm mức nguy hiểm, không chỉ vì đổi nhanh.
+      (rate && watch.rate?.minCurrent != null
+        ? ` (mức gác ${floorSign(watch.op)} ${fmtAbs(watch.rate.minCurrent, metricDef(watch.stack, watch.metric)?.unit ?? '')})`
+        : '') +
       `${base.fields.absText}${base.fields.rateText}${base.fields.ladderText}` +
       (base.fields.consumers ? `\n${consumersLead(watch.metric)}: ${base.fields.consumers}` : '') +
       (base.fields.topics ? `\nTopic ảnh hưởng: ${base.fields.topics}` : '') +
@@ -1460,6 +1464,54 @@ export function infraRecoveredEvent(
         ` Chỉ số HIỆN VẪN ở ${fmtAbs(value, metricDef(watch.stack, watch.metric)?.unit ?? '')}${base.fields.absText}`
       : `${where(watch)}: ${label} = ${value}${base.fields.absText}, bình thường trở lại sau ${downSec}s`,
     fields: { ...base.fields, downSec },
+  };
+}
+
+/**
+ * Watch KHÔNG đọc được chỉ số quá lâu trong khi kết nối vẫn trả lời (port từ vhs-infrastructure-monitor).
+ *
+ * Thiếu chỉ số không phải vi phạm nên watch im — đúng cho một lần đo hụt, nhưng kéo dài thì watch đang MÙ (probe đổi
+ * định dạng, quyền đọc bị thu hồi, exporter thôi trả chỉ số đó) mà nhìn từ ngoài y hệt watch khoẻ.
+ */
+export function infraNoDataEvent(
+  watch: InfraWatch,
+  at: number,
+  noDataSec: number,
+  reason: string,
+  extras?: InfraEventExtras,
+): AutomationEvent {
+  const label = metricLabel(watch.stack, watch.metric);
+  const base = baseEvent(watch, 0, at, extras);
+  return {
+    ...base,
+    id: `watch:${watch.id}:nodata:${at}`,
+    type: 'infra.metric',
+    title: `${watch.name} — KHÔNG có số liệu`,
+    text:
+      `${where(watch)}: đã ${humanizeSec(noDataSec)} không đọc được ${label} dù kết nối vẫn trả lời` +
+      ` (${reason.slice(0, 300)}). Chỉ số này đang KHÔNG được canh — kiểm tra probe, quyền đọc hoặc exporter.`,
+    fields: {
+      ...base.fields,
+      alertType: `${watch.stack}.nodata`,
+      // Mức Cảnh báo (không phải Nghiêm trọng): hệ thống có thể vẫn ổn, chỉ là không biết.
+      severity: 'warning',
+      severityLabel: SEVERITY_LABEL.warning,
+      noDataSec,
+    },
+  };
+}
+
+/** Watch đọc được chỉ số trở lại sau một lần đã báo "không có số liệu". */
+export function infraDataBackEvent(watch: InfraWatch, value: number, at: number, extras?: InfraEventExtras): AutomationEvent {
+  const label = metricLabel(watch.stack, watch.metric);
+  const base = baseEvent(watch, value, at, extras);
+  return {
+    ...base,
+    id: `watch:${watch.id}:databack:${at}`,
+    type: 'infra.recovered',
+    title: `${watch.name} — đã có số liệu lại`,
+    text: `${where(watch)}: đọc được ${label} trở lại (= ${value}${base.fields.absText}). Watch canh tiếp như thường.`,
+    fields: { ...base.fields, alertType: `${watch.stack}.nodata`, downSec: 0 },
   };
 }
 

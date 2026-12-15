@@ -542,6 +542,12 @@ export interface WatchRate {
   smooth?: boolean;
   /** Giá trị tụt sâu (restart, xoay log) → xoá mốc cũ thay vì tính ra "tăng 400%". Trống → bật. */
   resetOnDrop?: boolean;
+  /**
+   * Mức gác (port từ vhs-infrastructure-monitor): chỉ coi là vi phạm khi giá trị GỐC hiện tại đã chạm mức này theo
+   * chiều watch — tăng (gt/gte): ≥ mức, giảm (lt/lte): ≤ mức. Vd RAM tăng 25% → 36% trong 15 phút nhưng mức gác 70%
+   * thì không báo. Dưới mức = ổn (không phải "không có số liệu"). null/vắng = không đặt.
+   */
+  minCurrent?: number | null;
 }
 
 export const DEFAULT_MIN_SAMPLES = 3;
@@ -757,6 +763,11 @@ export interface AutomationConfig {
    * Số lần gửi lỗi LIÊN TIẾP trước khi coi một kênh gửi là hỏng (lib/automation/channelHealth.ts). Vắng → 3.
    */
   channelDownAfter?: number;
+  /**
+   * Watch không đọc được chỉ số (kết nối vẫn trả lời) liên tục quá ngần này PHÚT → phát cảnh báo "không có số liệu"
+   * cho watch đó; đọc được lại → báo có số liệu lại. 0 = tắt. Vắng → 30.
+   */
+  noDataAlertMin?: number;
   /**
    * Kênh dự phòng: một hành động gửi (telegram / webhook / zaloApiSend / wsSend). Dùng khi (1) một kênh vừa hỏng hoặc
    * vừa sống lại — gửi tin báo; (2) mọi hành động gửi của một rule đều lỗi — gửi cùng sự kiện qua đây. Vắng = không có.

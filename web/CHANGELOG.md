@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Theo dõi hạ tầng: cảnh báo "không có số liệu" + mức gác cho watch tốc độ** (port từ vhs-infrastructure-monitor).
+  - Watch không đọc được chỉ số trong khi kết nối vẫn trả lời (probe đổi định dạng, mất quyền đọc, exporter thôi trả
+    chỉ số) trước đây chỉ im lặng — trông y hệt watch khoẻ. Nay quá N phút (mặc định 30, 0 = tắt; ô ở đầu danh sách
+    Theo dõi) → phát sự kiện "KHÔNG có số liệu" mức Cảnh báo (`alertType` `<stack>.nodata`); đọc được lại → sự kiện
+    "đã có số liệu lại" (`infra.recovered`, theo cờ báo hồi phục của watch). Mất kết nối không tính (đã có watch `up`).
+    Danh sách watch hiện nhãn "⚠ không có số liệu N phút".
+  - Watch tốc độ có ô **Mức gác**: chỉ báo khi giá trị gốc hiện tại đã chạm mức này theo chiều watch (tăng: ≥, giảm:
+    ≤) — vd RAM tăng 25% → 36% trong 15 phút nhưng mức gác 70% thì không báo. Tin cảnh báo và mô tả watch nêu mức
+    gác; mức gác nằm trong khoá chống trùng theo bậc ngưỡng.
+  _Đã kiểm:_ `tsc`, `check:rate` (thêm 15 ca), `check:monitor`, `check:channel-health`, `check:kafka-stall`.
+  _Chưa kiểm:_ watch thật mất chỉ số quá 30 phút trong app; ô Mức gác / ô số phút trên giao diện; `next build`.
+
 - **Automation: sức khoẻ kênh gửi + kênh dự phòng** (port từ vhs-infrastructure-monitor). Trước đây kênh chết
   (token Telegram bị thu hồi, Zalo mất phiên, webhook đổi địa chỉ) chỉ để lại dòng "error" trong tab Hoạt động, và mọi
   cảnh báo qua nó âm thầm không tới ai.

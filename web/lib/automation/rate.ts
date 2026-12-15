@@ -360,3 +360,57 @@ export function evaluateRate(
     readyInSec,
   };
 }
+
+// ── Mức gác của rate watch (port từ vhs-infrastructure-monitor, shared/meta.ts) ──
+
+/**
+ * Chiều của mức gác theo `op`: watch tăng (gt/gte, và eq/neq không có chiều) → giá trị gốc phải ≥ mức; watch giảm
+ * (lt/lte) → ≤ mức.
+ */
+export function floorSign(op: string): '≥' | '≤' {
+  return op === 'lt' || op === 'lte' ? '≤' : '≥';
+}
+
+/** Giá trị gốc hiện tại đã chạm mức gác chưa (không đặt mức → luôn đúng). */
+export function floorReached(op: string, current: number, floor: number | null | undefined): boolean {
+  if (floor === null || floor === undefined || !Number.isFinite(floor)) return true;
+  return floorSign(op) === '≤' ? current <= floor : current >= floor;
+}
+
+// ── Cảnh báo "không có số liệu" (port từ vhs-infrastructure-monitor, scheduler.ts) ──
+
+/** Mặc định: không đọc được chỉ số liên tục 30 phút (kết nối vẫn trả lời) → cảnh báo. */
+export const DEFAULT_NO_DATA_ALERT_MIN = 30;
+
+export interface NoDataState {
+  /** Từ lúc nào watch liên tục không đọc được chỉ số (kết nối vẫn trả lời). null = đang có số liệu. */
+  nodataSince: number | null;
+  /** Đã phát cảnh báo "không có số liệu" cho quãng này chưa. */
+  nodataAlerted: boolean;
+}
+
+/**
+ * Một nhịp đo của watch → cập nhật trạng thái "không có số liệu" và cho biết có cần phát gì không.
+ *   - `has`: đọc được chỉ số. `up`: kết nối có trả lời (mất kết nối thì đã có watch `up` lo — không tính là "không
+ *     có số liệu", và khởi động lại mốc).
+ *   - Trả 'alert' khi vừa quá `limitMin` phút; 'back' khi có số liệu lại sau một lần đã cảnh báo; null nếu không có
+ *     gì để phát. `limitMin` = 0 → tắt.
+ */
+export function noDataStep(st: NoDataState, has: boolean, up: boolean, now: number, limitMin: number): 'alert' | 'back' | null {
+  if (has) {
+    const wasAlerted = st.nodataAlerted;
+    st.nodataSince = null;
+    st.nodataAlerted = false;
+    return wasAlerted ? 'back' : null;
+  }
+  if (!up) {
+    st.nodataSince = null;
+    return null;
+  }
+  if (st.nodataSince === null) st.nodataSince = now;
+  if (limitMin > 0 && !st.nodataAlerted && now - st.nodataSince >= limitMin * 60_000) {
+    st.nodataAlerted = true;
+    return 'alert';
+  }
+  return null;
+}

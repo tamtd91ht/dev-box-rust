@@ -25,8 +25,8 @@ import { automation } from './runtime';
 import { newId } from './engine';
 import { listConnections, peekAddress } from './connections';
 import { MIN_WATCH_INTERVAL_SEC } from './normalize';
-import { breaches, groupActive, infraBreachEvent, infraRecoveredEvent, infraRateStuckEvent, infraResetEvent, probeStack, type BreachingConsumer, type BreachingHost, type KafkaGroupDetail, type ProbeResult } from './sources/infra';
-import { evaluateRate, isRateWatch, maxWindowSec, pushSample, type RateOutcome, type RateSample } from './rate';
+import { breaches, groupActive, infraBreachEvent, infraDataBackEvent, infraNoDataEvent, infraRecoveredEvent, infraRateStuckEvent, infraResetEvent, probeStack, type BreachingConsumer, type BreachingHost, type KafkaGroupDetail, type ProbeResult } from './sources/infra';
+import { DEFAULT_NO_DATA_ALERT_MIN, evaluateRate, floorReached, isRateWatch, maxWindowSec, noDataStep, pushSample, type RateOutcome, type RateSample } from './rate';
 import { loadHistory, saveHistory } from './rateStore';
 import { metricDef } from './catalog';
 import { trace } from './trace';
@@ -73,6 +73,8 @@ export interface WatchSample {
    * cái sau là đang MÙ.
    */
   rate?: RateOutcome;
+  /** Liên tục không đọc được chỉ số từ lúc này (kết nối vẫn trả lời) — UI hiện "không có số liệu". */
+  nodataSince?: number;
 }
 
 export interface WatcherSnapshot {
@@ -122,6 +124,10 @@ interface WatchState {
   pendingSince: number | null;
   /** Đã kêu "mù quá lâu" rồi thì thôi, khỏi lặp mỗi nhịp poll. */
   stuckAlerted: boolean;
+  /** Từ lúc nào liên tục không đọc được chỉ số (kết nối vẫn trả lời) — xem rate.ts · noDataStep. */
+  nodataSince: number | null;
+  /** Đã phát "không có số liệu" cho quãng này — có số liệu lại thì báo lại một lần. */
+  nodataAlerted: boolean;
 }
 
 /** Anything here changing means the old breach history is meaningless. */
@@ -173,7 +179,8 @@ function ladderKey(w: InfraWatch): string | null {
   // một chỉ số. Để cái thứ nhất che hai cái sau là bịt đúng cảnh báo SỚM —
   // thứ có giá trị nhất trong cả tính năng rate. Hai watch rate cùng mode,
   // khác ngưỡng thì VẪN xếp bậc với nhau như thường.
-  const kind = isRateWatch(w) ? `rate:${w.rate?.mode ?? 'points'}` : 'level';
+  // Mức gác cũng vào khoá: "tăng nhanh khi đã ≥ 70%" và "tăng nhanh" là hai câu hỏi khác nhau.
+  const kind = isRateWatch(w) ? `rate:${w.rate?.mode ?? 'points'}:${w.rate?.minCurrent ?? ''}` : 'level';
   return `${w.stack}|${w.connectionId}|${w.metric}|${kind}|${dir}`;
 }
 
@@ -529,6 +536,8 @@ class InfraWatcher {
           history: this.loaded[w.id] ?? [],
           pendingSince: null,
           stuckAlerted: false,
+          nodataSince: null,
+          nodataAlerted: false,
         });
       } else if (st.sig !== signature(w)) {
         st.sig = signature(w);
@@ -544,6 +553,8 @@ class InfraWatcher {
         st.history = [];
         st.pendingSince = null;
         st.stuckAlerted = false;
+        st.nodataSince = null;
+        st.nodataAlerted = false;
       }
     }
 
@@ -640,11 +651,24 @@ class InfraWatcher {
       st.eligible = false;
       st.eligibleAt = res.at;
       trace(cfg, { ...base, ts: res.at, kind: 'error', note });
-      this.sample(watch.id, { at: res.at, breaching: false, firing: st.firing, error: note });
+      // Không đọc được quá lâu (kết nối vẫn trả lời) → cảnh báo "không có số liệu": watch mù không được im lặng.
+      const limitMin = automation.current.noDataAlertMin ?? DEFAULT_NO_DATA_ALERT_MIN;
+      if (noDataStep(st, false, res.metrics.up === 1, res.at, limitMin) === 'alert') {
+        void automation.submit(
+          infraNoDataEvent(watch, res.at, Math.round((res.at - (st.nodataSince ?? res.at)) / 1000), note, {
+            address: peekAddress(watch.stack, watch.connectionId),
+            metrics: res.metrics,
+          }),
+        );
+      }
+      this.sample(watch.id, { at: res.at, breaching: false, firing: st.firing, error: note, ...(st.nodataSince !== null ? { nodataSince: st.nodataSince } : {}) });
       return;
     }
 
     const now = res.at;
+    if (noDataStep(st, true, true, now, 0) === 'back' && watch.notifyRecovery !== false) {
+      void automation.submit(infraDataBackEvent(watch, value, now, { address: peekAddress(watch.stack, watch.connectionId), metrics: res.metrics }));
+    }
 
     // ── Rate watch: giá trị vừa đo là MỘT MẪU, không phải một kết luận ────
     //
@@ -697,7 +721,10 @@ class InfraWatcher {
       st.stuckAlerted = false;
     }
 
-    const breaching = rateOut ? rateOut.breaching : breaches(value, watch.op, watch.threshold);
+    // Rate watch có mức gác: đổi nhanh nhưng giá trị gốc còn xa mức nguy hiểm → coi là ổn.
+    const breaching = rateOut
+      ? rateOut.breaching && floorReached(watch.op, value, watch.rate?.minCurrent)
+      : breaches(value, watch.op, watch.threshold);
 
     if (breaching) {
       if (st.breachSince === null) st.breachSince = now;
