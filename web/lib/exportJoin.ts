@@ -13,6 +13,12 @@
 // khác nhau thì chỉ tốn 15 request. Chỉ kéo về đúng các field B mà cột đang dùng (projection / _source).
 // Chỉ nối khi có cột thật sự dùng `~alias.…` — khai nối mà không dùng thì không tốn request nào.
 //
+// NỐI CHUỖI (A → B → C): khoá bên xuất của một phép nối được phép là field của PHÉP NỐI KHÁC — `sourceField` viết
+// "~b.companyId". Phép nối đó (C) vẫn là phép nối thường với tên ngắn riêng, cột vẫn viết "~c.name"; chỉ khác là
+// khoá đọc từ các document B đã gắn vào dòng. Vì vậy B phải chạy TRƯỚC C (withJoinParents xếp thứ tự + tự kéo B vào
+// dù không cột nào dùng B) và field khoá của B phải được tải về (enrichRows tự thêm vào `need`). Mô hình PHẲNG có chủ
+// ý: một dòng A khớp nhiều document B thì các document C của chúng gộp chung vào `row['~c']`, không giữ cặp B–C.
+//
 // NỐI TỪ BIẾN (`varName`): bên B không phải một bảng tự khai mà là KẾT QUẢ CỦA MỘT BIẾN TRUY VẤN (lib/esQueryVars) —
 // đúng tập dữ liệu mà biến đã lọc, kể cả khi biến là pipeline / câu SQL tuỳ ý. Ca điển hình: đang xuất `tenants` lọc
 // theo `{"_id": {"$in": {{q1.tenant_id | oid}}}}` và muốn thêm cột `apiKey` của chính các dòng q1 đã trả về. Cách
@@ -217,6 +223,43 @@ export function splitJoinPath(p: string): { alias: string; rest: string } | null
 
 const ALIAS_RE = /^[A-Za-z0-9_]+$/;
 
+/** Phép nối mà `j` lấy khoá (nối chuỗi): sourceField "~b.companyId" → 'b'. Khoá là field của dữ liệu đang xuất → null. */
+export const joinParent = (j: Pick<JoinDraft, 'sourceField'>): string | null => splitJoinPath(j.sourceField.trim())?.alias ?? null;
+
+/** Đường đi từ dữ liệu đang xuất tới `j`: ['b', 'c'] nghĩa là A → ~b → ~c. Gặp vòng / phép nối chưa khai thì dừng ở đó. */
+export function joinChain(j: JoinDraft, all: JoinDraft[]): string[] {
+  const chain = [j.alias];
+  const seen = new Set([j.id]);
+  for (let cur = j; ;) {
+    const p = joinParent(cur);
+    const parent = p === null ? undefined : all.find((x) => x.alias === p);
+    if (!parent || seen.has(parent.id)) return chain;
+    seen.add(parent.id);
+    chain.unshift(parent.alias);
+    cur = parent;
+  }
+}
+
+/**
+ * `picked` + mọi phép nối mà chúng lấy khoá (bắc cầu, tìm trong `all`), xếp sao cho phép nối cho khoá luôn đứng TRƯỚC
+ * phép nối dùng khoá. Phép nối không dính chuỗi nào giữ nguyên thứ tự. Có vòng thì không lặp vô hạn (joinProblem báo lỗi).
+ */
+export function withJoinParents(picked: JoinDraft[], all: JoinDraft[]): JoinDraft[] {
+  const out: JoinDraft[] = [];
+  const state = new Map<string, 1 | 2>(); // 1 = đang đi, 2 = xong
+  const visit = (j: JoinDraft) => {
+    if (state.has(j.id)) return;
+    state.set(j.id, 1);
+    const p = joinParent(j);
+    const parent = p === null ? undefined : all.find((x) => x.alias === p && x.id !== j.id);
+    if (parent) visit(parent);
+    state.set(j.id, 2);
+    out.push(j);
+  };
+  picked.forEach(visit);
+  return out;
+}
+
 /** Tên ngắn cho phép nối tra từ field `path`: tenantId / tenant_id → "tenant"; trùng thì thêm số. */
 export function lookupAlias(path: string, existing: JoinDraft[]): string {
   const last = path.split('.').pop() ?? '';
@@ -262,6 +305,22 @@ export function joinProblem(j: JoinDraft, all: JoinDraft[]): string | null {
   }
   if (!j.sourceField.trim()) return j.varName ? 'chưa chọn field của dữ liệu đang xuất để so với biến' : 'chưa khai field khoá ở bên xuất';
   if (!j.targetField.trim()) return j.varName ? 'chưa chọn field của biến để so' : 'chưa khai field khoá ở bên nối';
+  // Nối chuỗi: khoá lấy từ phép nối khác.
+  const src = splitJoinPath(j.sourceField.trim());
+  if (src) {
+    if (src.alias === j.alias) return 'khoá không lấy được từ chính phép nối này';
+    const parent = all.find((x) => x.alias === src.alias);
+    if (!parent) return `khoá lấy từ phép nối "~${src.alias}" chưa khai`;
+    if (!src.rest) return `khoá thiếu tên field — viết ~${src.alias}.tên_field`;
+    if (isStatsJoin(parent)) return `khoá không lấy được từ cột thống kê (Σ) "~${src.alias}"`;
+    const seen = new Set([j.id]);
+    for (let cur: JoinDraft | undefined = parent; cur; ) {
+      if (seen.has(cur.id)) return `nối vòng: ~${j.alias} lấy khoá từ ~${src.alias}, mà ~${src.alias} lại (gián tiếp) lấy khoá từ ~${j.alias}`;
+      seen.add(cur.id);
+      const p = joinParent(cur);
+      cur = p === null ? undefined : all.find((x) => x.alias === p);
+    }
+  }
   if (!isStatsJoin(j) && (j.sort ?? []).some((s) => !s.field.trim())) return 'sắp xếp: thiếu field';
   const bad = filtersProblem(j.filters ?? [], 'điều kiện lọc');
   if (bad) return bad;
@@ -391,7 +450,8 @@ export function norm(v: unknown): string {
 export function keysOf(doc: unknown, path: string, out: Map<string, boolean>): string[] {
   const raw = collectByPath(doc, path);
   if (raw === undefined || raw === null) return [];
-  const list = Array.isArray(raw) ? raw : [raw];
+  // flat: khoá đọc xuyên qua list (nhất là "~b.ids" — nhiều document B, mỗi document lại có một list) ra mảng lồng mảng.
+  const list = Array.isArray(raw) ? raw.flat(Infinity) : [raw];
   const keys: string[] = [];
   for (const v of list) {
     if (v === undefined || v === null || typeof v === 'object') continue;
@@ -557,6 +617,14 @@ export async function enrichRows(
   opts: { onProgress?: (msg: string) => void; /** Danh sách biến cho phép nối từ biến (mặc định: biến đã lưu). */ vars?: QueryVar[] } = {},
 ): Promise<JoinStat[]> {
   const stats: JoinStat[] = [];
+  // Nối chuỗi: phép nối cho khoá chạy trước, và field khoá của nó phải về dù không cột nào dùng.
+  joins = withJoinParents(joins, joins);
+  need = { ...need };
+  for (const j of joins) {
+    const src = splitJoinPath(j.sourceField.trim());
+    const cur = src ? need[src.alias] : null;
+    if (src && Array.isArray(cur)) need[src.alias] = [...new Set([...cur, src.rest.split('.')[0]].filter(Boolean))];
+  }
   for (const j of joins) {
     if (isStatsJoin(j)) { stats.push(await enrichStats(rows, j, opts)); continue; }
     const label = j.varName ? `Lấy cột từ biến ${j.varName}` : `Nối cột ${j.alias}`;

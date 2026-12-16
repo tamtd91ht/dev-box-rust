@@ -366,8 +366,9 @@ export default function ColumnMapper(props: ColumnMapperProps) {
                 {onLookup && (
                   <button
                     className="chip-btn export-lookbtn"
-                    disabled={disabled || !c.path.trim() || c.path === NO_COLUMN_PATH || c.path === COMPUTED_PATH || c.path.trim().startsWith('~')}
-                    title={`Tra sang bảng khác: lấy giá trị ở bảng / collection khác theo ${c.path.trim() || 'field của cột này'}\nvd. tenantId → fullName của bảng tenant (khớp với _id, ObjectId tự nhận)`}
+                    // Cột của phép nối ("~b.companyId") cũng tra tiếp được (A → B → C); cột thống kê Σ và "~b" trần thì không.
+                    disabled={disabled || !c.path.trim() || c.path === NO_COLUMN_PATH || c.path === COMPUTED_PATH || isStat || /^~[^.]*\.?$/.test(c.path.trim()) || /^~[^.]*\.\$/.test(c.path.trim())}
+                    title={`Tra sang bảng khác: lấy giá trị ở bảng / collection khác theo ${c.path.trim() || 'field của cột này'}\nvd. tenantId → fullName của bảng tenant (khớp với _id, ObjectId tự nhận)${c.path.trim().startsWith('~') ? '\nCột này lấy từ một phép nối → tra tiếp sang bảng thứ ba (nối chuỗi).' : ''}`}
                     onClick={() => onLookup(c.key)}
                   >🔗</button>
                 )}

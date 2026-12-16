@@ -15,6 +15,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   _Đã kiểm:_ `tsc`, `check:export-map` (thêm 5 ca cho `insertColumnAt`). _Chưa kiểm:_ chưa rê / bấm thử khe chèn
   trong app thật (độ dễ trúng chuột, màu ở giao diện sáng).
 
+- **Xuất Excel: nối chuỗi A → B → C** (nối tiếp từ một phép nối sang bảng / index thứ ba, thứ tư…). Ở phép nối C, ô
+  "Khoá ở dữ liệu đang xuất" giờ nhận cả field của phép nối khác — chọn `~b.companyId` từ gợi ý (field của các phép
+  nối đã khai hiện ngay dưới field của dữ liệu đang xuất). C vẫn là phép nối thường: tên ngắn riêng, cột viết
+  `~c.name`, dùng trong hàm như cũ. Dưới ô khoá và trên thanh thu gọn có dòng báo đường đi
+  (`dữ liệu đang xuất → ~b → ~c`). Nút 🔗 "tra sang bảng khác" bật cho cả cột `~b.x` nên tra tiếp chỉ một lần bấm.
+  - App tự lo: phép nối cho khoá chạy trước (khai theo thứ tự nào cũng được); chỉ dùng cột của C thì B vẫn chạy và
+    field khoá của B vẫn được tải; đổi tên ngắn của B thì khoá của C đi theo; nối vòng / trỏ vào phép nối chưa khai /
+    lấy khoá từ cột Σ thì báo lỗi ngay ở phép nối. Dòng "thử khớp trên dòng mẫu" và cột Σ thống kê cũng đi được qua chuỗi.
+  - Mô hình PHẲNG có chủ ý: một dòng khớp NHIỀU bản ghi B thì các bản ghi C của chúng gộp chung vào một ô (không giữ
+    cặp B nào – C nào). Tra cứu 1-1 (đơn → khách → công ty) không bị ảnh hưởng.
+  - Tiện thể: khoá là list lồng list (list bản ghi, mỗi bản ghi có list id) giờ được trải hết thay vì bị bỏ qua.
+  _Đã kiểm:_ `tsc`, `check:export-stats` (thêm 4 ca: thứ tự chạy, lỗi cấu hình, nối thật qua fetch giả lập, B rỗng thì
+  C không gửi request), `check:export-map`, `check:export-drafts`. _Chưa kiểm:_ chưa bấm thử trong app thật với
+  database thật (gợi ý ô khoá, dòng thử khớp, 🔗 trên cột `~b.x`, xuất file).
+
 - **Xuất Excel (Mongo / ES / PG): kéo thả đổi vị trí cột.** Mỗi dòng cột có tay nắm `⠿` ở đầu dòng: giữ chuột kéo lên /
   xuống, vạch sáng báo chỗ sẽ thả (trước / sau cột nào), nhả chuột là cột về đúng chỗ đó; cấu hình của cột (định dạng,
   đổi giá trị, hàm…) đi theo nguyên vẹn. Bảng dài thì kéo sát mép trên / dưới để tự cuộn; `Esc` khi đang kéo = huỷ.

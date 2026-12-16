@@ -4,7 +4,7 @@
 // Chạy: npm run check:export-stats — fetch được giả lập, không gọi server hay database nào.
 
 import assert from 'node:assert/strict';
-import { enrichRows, joinProblem, newJoin, type JoinDraft } from '../lib/exportJoin';
+import { enrichRows, joinChain, joinProblem, newJoin, withJoinParents, type JoinDraft } from '../lib/exportJoin';
 import {
   autoMetricHeader, autoMetricName, discoverSplitValues, enrichStats, metricFormat, metricPath, newMetric, statsProblem, timeRange,
   type JoinMetric,
@@ -274,6 +274,64 @@ async function main() {
     assert.deepEqual(typeCell(1250, 'int'), { value: 1250, numFmt: '#,##0', align: 'right' });
     assert.deepEqual(typeCell('12.345', 'dec2'), { value: 12.345, numFmt: '#,##0.00', align: 'right' });
     assert.deepEqual(typeCell('abc', 'int'), { value: 'abc', align: 'left' });
+  });
+
+  // ── Nối chuỗi A → B → C ────────────────────────────────────────────────────
+  const rowsJoin = (p: Partial<JoinDraft>): JoinDraft => ({ ...newJoin([]), connectionId: 'c1', kind: 'mongo', db: 'd', targetField: '_id', keyType: 'text', ...p });
+  const jb = rowsJoin({ id: 'B', alias: 'b', object: 'customers', sourceField: 'customerId' });
+  const jc = rowsJoin({ id: 'C', alias: 'c', object: 'companies', sourceField: '~b.companyId' });
+  const jd = rowsJoin({ id: 'D', alias: 'd', object: 'countries', sourceField: '~c.country' });
+
+  await ok('nối chuỗi: thứ tự chạy, tự kéo phép nối cho khoá, đường đi', () => {
+    assert.deepEqual(withJoinParents([jd, jc, jb], [jb, jc, jd]).map((j) => j.alias), ['b', 'c', 'd'], 'khai ngược vẫn chạy b → c → d');
+    assert.deepEqual(withJoinParents([jd], [jb, jc, jd]).map((j) => j.alias), ['b', 'c', 'd'], 'chỉ dùng cột của d vẫn kéo b, c');
+    const plain = rowsJoin({ id: 'P', alias: 'p', object: 'x', sourceField: 'k' });
+    assert.deepEqual(withJoinParents([plain, jb], [plain, jb, jc]).map((j) => j.alias), ['p', 'b'], 'không dính chuỗi thì giữ thứ tự, không kéo thừa');
+    assert.deepEqual(joinChain(jd, [jb, jc, jd]), ['b', 'c', 'd']);
+    assert.deepEqual(joinChain(jb, [jb, jc, jd]), ['b']);
+  });
+
+  await ok('nối chuỗi: lỗi cấu hình — chưa khai, tự trỏ, thiếu field, lấy từ Σ, nối vòng', () => {
+    assert.equal(joinProblem(jc, [jb, jc]), null);
+    assert.match(joinProblem(jc, [jc])!, /"~b" chưa khai/);
+    assert.match(joinProblem({ ...jc, sourceField: '~c.x' }, [jb, jc])!, /chính phép nối này/);
+    assert.match(joinProblem({ ...jc, sourceField: '~b' }, [jb, jc])!, /thiếu tên field/);
+    assert.match(joinProblem(jc, [statsJoin({ id: 'S', alias: 'b', metrics: [metric({ op: 'count' })] }), jc])!, /thống kê/);
+    const b2 = { ...jb, sourceField: '~c.x' };
+    assert.match(joinProblem(jc, [b2, jc])!, /nối vòng/);
+    assert.deepEqual(withJoinParents([b2, jc], [b2, jc]).length, 2, 'có vòng không lặp vô hạn');
+  });
+
+  await ok('nối chuỗi: C lấy khoá từ document B, field khoá của B tự được tải, gom khoá bỏ trùng', async () => {
+    calls.length = 0;
+    const customers = [{ _id: 'u1', name: 'An', companyId: 'co1' }, { _id: 'u2', name: 'Bình', companyId: 'co1' }, { _id: 'u3', name: 'Chi', companyId: ['co2', 'co3'] }];
+    const companies = [{ _id: 'co1', title: 'VIHAT' }, { _id: 'co2', title: 'ABC' }, { _id: 'co3', title: 'XYZ' }];
+    handler = (_url, body) => {
+      const src = body.coll === 'customers' ? customers : companies;
+      const ids = (Object.values(JSON.parse(String(body.filter)))[0] as { $in: string[] }).$in;
+      return { docs: wire(src.filter((d) => ids.includes(d._id))), hasMore: false };
+    };
+    const rows: Record<string, unknown>[] = [{ customerId: 'u1' }, { customerId: 'u2' }, { customerId: ['u1', 'u3'] }, { customerId: 'u9' }, {}];
+    // Khai ngược (c trước b), cột chỉ dùng ~c.title và ~b.name.
+    const st = await enrichRows(rows, [jc, jb], { b: ['name'], c: ['title'] }, { vars: [] });
+    assert.deepEqual(calls.map((c) => c.body.coll), ['customers', 'companies'], 'b chạy trước c, mỗi phép nối một lô');
+    assert.deepEqual(Object.keys(JSON.parse(String(calls[0].body.projection))).sort(), ['_id', 'companyId', 'name'], 'companyId (khoá của c) được kéo về dù không có cột');
+    assert.deepEqual((Object.values(JSON.parse(String(calls[1].body.filter)))[0] as { $in: string[] }).$in.sort(), ['co1', 'co2', 'co3'], 'khoá của c bỏ trùng, list được trải');
+    const titles = (r: Record<string, unknown>) => ((r['~c'] ?? []) as { title: string }[]).map((d) => d.title).sort();
+    assert.deepEqual(titles(rows[0]), ['VIHAT']);
+    assert.deepEqual(titles(rows[1]), ['VIHAT']);
+    assert.deepEqual(titles(rows[2]), ['ABC', 'VIHAT', 'XYZ'], 'dòng khớp nhiều B → C của chúng gộp chung');
+    assert.equal(rows[3]['~b'], undefined);
+    assert.equal(rows[3]['~c'], undefined, 'B không khớp thì C cũng trống, không lỗi');
+    assert.deepEqual(st.map((s) => [s.alias, s.matched]), [['b', 3], ['c', 3]]);
+  });
+
+  await ok('nối chuỗi: B không khớp dòng nào → C không gửi request', async () => {
+    calls.length = 0;
+    handler = () => ({ docs: [], hasMore: false });
+    const rows: Record<string, unknown>[] = [{ customerId: 'u1' }];
+    await enrichRows(rows, [jb, jc], { b: [], c: null }, { vars: [] });
+    assert.deepEqual(calls.map((c) => c.body.coll), ['customers']);
   });
 
   console.log(`\n${n} ca đạt.`);

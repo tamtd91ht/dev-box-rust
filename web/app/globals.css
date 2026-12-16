@@ -11032,6 +11032,8 @@ textarea.fc-sub-note { min-height: 0; font-family: inherit; }
 .export-join .xrow { align-items: flex-start; gap: 8px; }
 /* Thu gọn / mở rộng từng phép nối (components/export/JoinEditor.tsx). */
 .export-join-wrap { display: flex; flex-direction: column; gap: 4px; }
+/* Nối chuỗi (A → ~b → ~c): dòng báo đường đi dưới ô khoá. */
+.export-chain { font-size: 11px; color: var(--accent); font-family: var(--mono); text-transform: none; letter-spacing: normal; }
 .export-join-bar {
   display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left; cursor: pointer;
   padding: 5px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--text); font-size: 12.5px;

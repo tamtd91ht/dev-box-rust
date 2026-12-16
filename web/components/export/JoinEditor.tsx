@@ -10,7 +10,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  JOIN_KEY_TYPES, isStatsJoin, joinProblem, newJoin, newVarJoin,
+  JOIN_KEY_TYPES, isStatsJoin, joinChain, joinParent, joinProblem, newJoin, newVarJoin,
   type JoinCheck, type JoinDraft, type JoinKeyType, type JoinSort, type JoinKind,
 } from '@/lib/exportJoin';
 import { sourceShort, timeLabel } from '@/lib/exportStats';
@@ -255,7 +255,14 @@ function JoinRow({ j: saved, all, vars, patch: rawPatch, remove, srcSuggestions,
         <div className="mongo-field" style={{ flex: '1 1 200px' }}>
           <span>{stats ? 'Khoá ở dòng của file' : isVar ? 'Field của dữ liệu đang xuất' : 'Khoá ở dữ liệu đang xuất (X)'}</span>
           <SuggestInput className="input mono" value={j.sourceField} options={srcSuggestions} showWhenEmpty disabled={disabled}
-            placeholder="vd. tenant_id" onChange={(v) => patch({ sourceField: v })} />
+            placeholder="vd. tenant_id · hoặc ~b.companyId để nối tiếp từ phép nối b"
+            title={'Field của dữ liệu đang xuất chứa khoá.\nNối tiếp từ phép nối khác (A → B → C): chọn field của phép nối đó, vd. ~b.companyId.'}
+            onChange={(v) => patch({ sourceField: v })} />
+          {joinParent(j) !== null && all.some((x) => x.alias === joinParent(j) && x.id !== j.id) && (
+            <small className="export-chain" title="Phép nối cho khoá tự chạy trước. Một dòng khớp nhiều bản ghi ở giữa chuỗi thì các giá trị gộp chung vào một ô.">
+              ↳ nối tiếp: dữ liệu đang xuất → {joinChain(j, all).map((a) => `~${a}`).join(' → ')}
+            </small>
+          )}
         </div>
         <span className="xhint" style={{ alignSelf: 'flex-end', paddingBottom: 8 }}>=</span>
         <div className="mongo-field" style={{ flex: '1 1 200px' }}>
@@ -410,7 +417,8 @@ function joinSummary(j: JoinDraft, all: JoinDraft[], columnPaths: string[], chec
   const key = j.sourceField.trim() && j.targetField.trim() ? `${j.sourceField.trim()} = ${j.targetField.trim()}` : '';
   const nf = (j.filters ?? []).length;
   const cols = columnPaths.filter((p) => p.startsWith(`~${j.alias}.`)).length;
-  const text = [src, key, nf ? `${nf} điều kiện lọc` : '', cols ? `${cols} cột` : 'chưa có cột'].filter(Boolean).join(' · ');
+  const via = joinParent(j);
+  const text = [src, via !== null ? `nối tiếp từ ~${via}` : '', key, nf ? `${nf} điều kiện lọc` : '', cols ? `${cols} cột` : 'chưa có cột'].filter(Boolean).join(' · ');
   const problem = joinProblem(j, all);
   if (problem) return { text, state: `⚠ ${problem}`, tone: 'err' };
   if (!check || check.loading || !check.total) return { text, state: '', tone: '' };
@@ -502,7 +510,8 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
           j={j}
           all={joins}
           vars={vars}
-          srcSuggestions={srcSuggestions}
+          // Không gợi ý field của chính phép nối này làm khoá của nó.
+          srcSuggestions={srcSuggestions.filter((o) => !(typeof o === 'string' ? o : o.value).startsWith(`~${j.alias}.`))}
           onTargetFields={onTargetFields}
           onAddColumn={onAddColumn}
           columnPaths={columnPaths}
@@ -513,7 +522,14 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
           onFocused={onFocused}
           onApplyLookup={onApplyLookup}
           statOps={statOps}
-          patch={(p) => setJoins((js) => js.map((x) => (x.id === j.id ? { ...x, ...p } : x)))}
+          patch={(p) => setJoins((js) => js.map((x) => {
+            if (x.id === j.id) return { ...x, ...p };
+            // Đổi tên ngắn → phép nối lấy khoá từ phép nối này (nối chuỗi "~cũ.field") đi theo tên mới.
+            if (p.alias !== undefined && p.alias !== j.alias && x.sourceField.trim().startsWith(`~${j.alias}.`)) {
+              return { ...x, sourceField: `~${p.alias}.${x.sourceField.trim().slice(j.alias.length + 2)}` };
+            }
+            return x;
+          }))}
           remove={() => {
             // Bỏ phép nối thống kê thì bỏ luôn các cột chỉ số của nó — để lại thì cột trỏ vào phép nối không còn.
             if (isStatsJoin(j)) statOps?.remove((p) => p.startsWith(`~${j.alias}.$`));
