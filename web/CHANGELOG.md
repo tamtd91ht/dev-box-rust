@@ -15,6 +15,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   _Đã kiểm:_ `tsc`, `check:export-map` (thêm 5 ca cho `insertColumnAt`). _Chưa kiểm:_ chưa rê / bấm thử khe chèn
   trong app thật (độ dễ trúng chuột, màu ở giao diện sáng).
 
+- **Xuất Excel (Mongo / ES / PG): kéo thả đổi vị trí cột.** Mỗi dòng cột có tay nắm `⠿` ở đầu dòng: giữ chuột kéo lên /
+  xuống, vạch sáng báo chỗ sẽ thả (trước / sau cột nào), nhả chuột là cột về đúng chỗ đó; cấu hình của cột (định dạng,
+  đổi giá trị, hàm…) đi theo nguyên vẹn. Bảng dài thì kéo sát mép trên / dưới để tự cuộn; `Esc` khi đang kéo = huỷ.
+  Bàn phím: bấm vào tay nắm rồi `↑` / `↓` để dời từng bậc. Làm bằng pointer event, không dùng drag & drop HTML5 (trong
+  vỏ Tauri / WebView2 sự kiện drag bị lớp nhận file thả vào cửa sổ giữ mất).
+  _Đã kiểm:_ `tsc`, `check:export-map` (thêm 8 ca cho `moveColumn`). _Chưa kiểm:_ chưa kéo thử trong app thật (cảm
+  giác kéo, tự cuộn, vạch báo chỗ thả).
+
 - **Automation › Lịch kiểm tra** (port module "Lịch kiểm tra" của vhs-infrastructure-monitor): theo lịch chạy truy
   vấn CHỈ ĐỌC trên Elasticsearch / PostgreSQL / MongoDB → hàm phân tích có sẵn trong mã nguồn (mỗi dòng một dữ kiện,
   gom nhóm & đếm, IP đăng nhập nhiều tenant) → luật nếu/thì khớp đầu tiên + "ngược lại" → sự kiện.

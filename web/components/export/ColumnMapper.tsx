@@ -111,6 +111,20 @@ export function insertColumnAt(columns: ColumnDraft[], index: number, key: numbe
   return [...columns.slice(0, at), { key, header: '', path: '', format: 'auto' }, ...columns.slice(at)];
 }
 
+/**
+ * Dời cột `key` tới vị trí chèn `index` — tính trên bảng HIỆN TẠI (0 = trước cột đầu, số cột = sau cột cuối),
+ * tức "thả vào khe phía trên dòng thứ index". Thả vào ngay trên / ngay dưới chính nó thì bảng giữ nguyên (cùng tham chiếu).
+ */
+export function moveColumn(columns: ColumnDraft[], key: number, index: number): ColumnDraft[] {
+  const from = columns.findIndex((c) => c.key === key);
+  if (from < 0) return columns;
+  const at = Math.max(0, Math.min(columns.length, Math.trunc(index)));
+  if (at === from || at === from + 1) return columns;
+  const rest = columns.filter((c) => c.key !== key);
+  const to = at > from ? at - 1 : at;
+  return [...rest.slice(0, to), columns[from], ...rest.slice(to)];
+}
+
 export function hasDataColumn(columns: ColumnDraft[]): boolean {
   columns = normalizeColumns(columns);
   return columns.some((c) => c.path.trim() && c.path.trim() !== NO_COLUMN_PATH && (c.path !== COMPUTED_PATH || !!c.fill?.fn?.trim()));
@@ -199,6 +213,56 @@ export default function ColumnMapper(props: ColumnMapperProps) {
     setFocusKey(key);
   };
   const addColumn = () => insertColumn();
+
+  // ── Kéo thả đổi thứ tự cột ────────────────────────────────────────────────
+  // Dùng pointer event chứ KHÔNG dùng drag & drop của HTML5: trong vỏ Tauri / WebView2 sự kiện drag bị lớp nhận
+  // file thả vào cửa sổ giữ mất. Vị trí thả = khe phía trên dòng đầu tiên mà con trỏ còn nằm trên nửa trên của nó.
+  const [drag, setDrag] = useState<{ key: number; index: number } | null>(null);
+  const dragRef = useRef<{ key: number; y: number; index: number; timer: ReturnType<typeof setInterval> } | null>(null);
+  const dropIndexAt = (y: number) => {
+    const rows = [...(scrollRef.current?.querySelectorAll<HTMLElement>(':scope > [data-colkey]') ?? [])];
+    const i = rows.findIndex((r) => { const b = r.getBoundingClientRect(); return y < b.top + b.height / 2; });
+    return i < 0 ? rows.length : i;
+  };
+  const endDrag = (commit: boolean) => {
+    const d = dragRef.current;
+    if (!d) return;
+    clearInterval(d.timer);
+    dragRef.current = null;
+    setDrag(null);
+    if (commit) setColumns((cs) => moveColumn(cs, d.key, d.index));
+  };
+  const startDrag = (e: React.PointerEvent<HTMLElement>, key: number) => {
+    if (disabled || e.button !== 0 || dragRef.current) return;
+    e.preventDefault();
+    e.currentTarget.focus();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const tick = () => {
+      const d = dragRef.current, box = scrollRef.current;
+      if (!d || !box) return;
+      // Bảng dài: đưa con trỏ sát mép trên / dưới thì bảng tự cuộn.
+      const b = box.getBoundingClientRect();
+      if (d.y < b.top + 28) box.scrollTop -= 10;
+      else if (d.y > b.bottom - 28) box.scrollTop += 10;
+      const index = dropIndexAt(d.y);
+      if (index !== d.index) { d.index = index; setDrag({ key: d.key, index }); }
+    };
+    const index = dropIndexAt(e.clientY);
+    dragRef.current = { key, y: e.clientY, index, timer: setInterval(tick, 30) };
+    setDrag({ key, index });
+  };
+  useEffect(() => {
+    if (!drag) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); endDrag(false); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drag !== null]);
+  useEffect(() => () => { if (dragRef.current) clearInterval(dragRef.current.timer); }, []);
+  /** Bàn phím: ↑ / ↓ khi đang đứng ở tay nắm = dời cột lên / xuống một bậc. */
+  const nudge = (key: number, dir: -1 | 1) => {
+    setColumns((cs) => { const i = cs.findIndex((c) => c.key === key); return moveColumn(cs, key, dir < 0 ? i - 1 : i + 2); });
+  };
   // Cột tính toán: không gắn field, giá trị do hàm tính từ cả dòng — mở luôn khung hàm để viết.
   const addComputed = () => {
     const key = Math.max(0, ...columns.map((c) => c.key)) + 1;
@@ -212,14 +276,15 @@ export default function ColumnMapper(props: ColumnMapperProps) {
     <>
       {/* Các dòng cột cuộn BÊN TRONG modal — collection nhiều field không được
           đẩy tiêu đề/nút bấm ra khỏi khung nhìn. */}
-      <div className="export-colscroll" ref={scrollRef}>
+      <div className={`export-colscroll${drag ? ' dragging' : ''}`} ref={scrollRef}>
         {columns.map((c, idx) => {
           const mapped = hasValueMap(c.map);
           const nRules = c.map?.rules.filter((r) => r.when.trim() !== '' || r.to !== '').length ?? 0;
           const statAlias = /^~([A-Za-z0-9_]+)\.\$/.exec(c.path.trim())?.[1];
           const isStat = !!statAlias && statAliases.includes(statAlias);
           return (
-            <div key={c.key} className="export-col" data-colkey={c.key}>
+            <div key={c.key} data-colkey={c.key}
+              className={`export-col${drag?.key === c.key ? ' moving' : ''}${drag && drag.index === idx && moveColumn(columns, drag.key, drag.index) !== columns ? ' drop-before' : ''}${drag && drag.index === columns.length && idx === columns.length - 1 && drag.key !== c.key ? ' drop-after' : ''}`}>
               {/* Khe chèn: rê chuột vào mép trên của dòng → hiện vạch + nút "+", bấm để chèn cột vào đúng chỗ đó.
                   Không đặt thêm nút vào dòng vì dòng đã chật; tabIndex -1 để Tab vẫn đi thẳng từ cột này sang cột kế. */}
               <button type="button" className="export-colins" tabIndex={-1} disabled={disabled}
@@ -227,6 +292,18 @@ export default function ColumnMapper(props: ColumnMapperProps) {
                 aria-label={idx === 0 ? 'Chèn cột vào đầu bảng' : `Chèn cột vào trước cột thứ ${idx + 1}`}
                 onClick={() => insertColumn(idx)}><span>+</span></button>
               <div className="xrow">
+                <button type="button" className="export-colgrip" tabIndex={-1} disabled={disabled || columns.length <= 1}
+                  title={'Kéo để đổi vị trí cột (thả vào trước / sau cột khác).\nHoặc bấm vào đây rồi dùng ↑ / ↓. Esc khi đang kéo = huỷ.'}
+                  aria-label={`Đổi vị trí cột ${c.header || idx + 1}`}
+                  onPointerDown={(e) => startDrag(e, c.key)}
+                  onPointerMove={(e) => { if (dragRef.current) dragRef.current.y = e.clientY; }}
+                  onPointerUp={() => endDrag(true)}
+                  onPointerCancel={() => endDrag(false)}
+                  onLostPointerCapture={() => endDrag(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowUp') { e.preventDefault(); nudge(c.key, -1); }
+                    else if (e.key === 'ArrowDown') { e.preventDefault(); nudge(c.key, 1); }
+                  }}>⠿</button>
                 <input className="input" style={{ flex: "1 1 140px" }} value={c.header} placeholder={c.path === COMPUTED_PATH ? 'Tên cột (vd. File ghi âm)' : 'Tên cột (vd. Ngày tạo)'}
                   disabled={disabled}
                   onChange={(e) => patch(c.key, { header: e.target.value })} />

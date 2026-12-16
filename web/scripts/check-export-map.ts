@@ -14,7 +14,7 @@
 //   npx tsx scripts/check-export-map.ts
 
 import { applyValueMap, hasValueMap, typeCell, NO_COLUMN_PATH, type ValueMap } from '../lib/mongoReport';
-import { hasDataColumn, initialColumns, insertColumnAt, toReportColumns } from '../components/export/ColumnMapper';
+import { hasDataColumn, initialColumns, insertColumnAt, moveColumn, toReportColumns } from '../components/export/ColumnMapper';
 
 let failures = 0;
 const ok = (m: string): void => console.log(`✓ ${m}`);
@@ -108,6 +108,19 @@ eq('khai thêm một field thật là xuất được',
   eq('cột chèn mang đúng key mới, cột cũ giữ nguyên', insertColumnAt(cols, 1, 9).map((c) => c.key), [1, 9, 2, 3]);
   eq('thứ tự cột trong file theo đúng vị trí chèn',
     toReportColumns(insertColumnAt(cols, 1, 9).map((c) => (c.key === 9 ? { ...c, path: 'x' } : c))).map((c) => c.path), ['a', 'x', 'b', 'c']);
+}
+
+{
+  const cols = ['a', 'b', 'c', 'd', 'e'].map((path, i) => ({ key: i + 1, header: path, path, format: 'auto' as const }));
+  const order = (cs: Array<{ path: string }>) => cs.map((c) => c.path).join('');
+  eq('kéo E về trước B', order(moveColumn(cols, 5, 1)), 'aebcd');
+  eq('kéo A ra sau C', order(moveColumn(cols, 1, 3)), 'bcade');
+  eq('kéo B xuống cuối bảng', order(moveColumn(cols, 2, 5)), 'acdeb');
+  eq('kéo D lên đầu bảng', order(moveColumn(cols, 4, 0)), 'dabce');
+  eq('thả ngay trên chính nó thì giữ nguyên bảng', moveColumn(cols, 3, 2) === cols, true);
+  eq('thả ngay dưới chính nó thì giữ nguyên bảng', moveColumn(cols, 3, 3) === cols, true);
+  eq('key lạ thì giữ nguyên bảng', moveColumn(cols, 99, 0) === cols, true);
+  eq('dời xong không mất, không nhân đôi cột', moveColumn(cols, 5, 1).map((c) => c.key).sort(), [1, 2, 3, 4, 5]);
 }
 
 console.log(failures === 0 ? '\nTất cả ca đều đạt.' : `\n${failures} ca KHÔNG đạt.`);
