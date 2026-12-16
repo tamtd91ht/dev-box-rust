@@ -105,6 +105,12 @@ export function normalizeColumns(columns: ColumnDraft[]): ColumnDraft[] {
   return columns.map((c) => (c.path.trim() || !c.fill?.fn?.trim() ? c : { ...c, path: COMPUTED_PATH }));
 }
 
+/** Chèn một cột trống vào vị trí `index` (kẹp trong [0, số cột]) — không đụng tới các cột đang có. */
+export function insertColumnAt(columns: ColumnDraft[], index: number, key: number): ColumnDraft[] {
+  const at = Math.max(0, Math.min(columns.length, Math.trunc(index)));
+  return [...columns.slice(0, at), { key, header: '', path: '', format: 'auto' }, ...columns.slice(at)];
+}
+
 export function hasDataColumn(columns: ColumnDraft[]): boolean {
   columns = normalizeColumns(columns);
   return columns.some((c) => c.path.trim() && c.path.trim() !== NO_COLUMN_PATH && (c.path !== COMPUTED_PATH || !!c.fill?.fn?.trim()));
@@ -175,8 +181,24 @@ export default function ColumnMapper(props: ColumnMapperProps) {
   const patch = (key: number, p: Partial<ColumnDraft>) =>
     setColumns((cs) => cs.map((c) => (c.key === key ? { ...c, ...p } : c)));
 
-  const addColumn = () =>
-    setColumns((cs) => [...cs, { key: Math.max(0, ...cs.map((c) => c.key)) + 1, header: '', path: '', format: 'auto' }]);
+  /** Dòng vừa thêm — đưa con trỏ vào ô "Tên cột" của nó để gõ ngay (nhất là khi chèn vào giữa bảng dài). */
+  const [focusKey, setFocusKey] = useState<number | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focusKey === null) return;
+    const row = scrollRef.current?.querySelector<HTMLElement>(`[data-colkey="${focusKey}"]`);
+    row?.scrollIntoView({ block: 'nearest' });
+    row?.querySelector<HTMLInputElement>('input')?.focus();
+    setFocusKey(null);
+  }, [focusKey]);
+
+  /** Thêm một cột trống vào vị trí `index` (bỏ trống = cuối bảng). Thứ tự dòng ở đây chính là thứ tự cột trong file. */
+  const insertColumn = (index?: number) => {
+    const key = Math.max(0, ...columns.map((c) => c.key)) + 1;
+    setColumns((cs) => insertColumnAt(cs, index ?? cs.length, key));
+    setFocusKey(key);
+  };
+  const addColumn = () => insertColumn();
   // Cột tính toán: không gắn field, giá trị do hàm tính từ cả dòng — mở luôn khung hàm để viết.
   const addComputed = () => {
     const key = Math.max(0, ...columns.map((c) => c.key)) + 1;
@@ -190,14 +212,20 @@ export default function ColumnMapper(props: ColumnMapperProps) {
     <>
       {/* Các dòng cột cuộn BÊN TRONG modal — collection nhiều field không được
           đẩy tiêu đề/nút bấm ra khỏi khung nhìn. */}
-      <div className="export-colscroll">
-        {columns.map((c) => {
+      <div className="export-colscroll" ref={scrollRef}>
+        {columns.map((c, idx) => {
           const mapped = hasValueMap(c.map);
           const nRules = c.map?.rules.filter((r) => r.when.trim() !== '' || r.to !== '').length ?? 0;
           const statAlias = /^~([A-Za-z0-9_]+)\.\$/.exec(c.path.trim())?.[1];
           const isStat = !!statAlias && statAliases.includes(statAlias);
           return (
-            <div key={c.key} className="export-col">
+            <div key={c.key} className="export-col" data-colkey={c.key}>
+              {/* Khe chèn: rê chuột vào mép trên của dòng → hiện vạch + nút "+", bấm để chèn cột vào đúng chỗ đó.
+                  Không đặt thêm nút vào dòng vì dòng đã chật; tabIndex -1 để Tab vẫn đi thẳng từ cột này sang cột kế. */}
+              <button type="button" className="export-colins" tabIndex={-1} disabled={disabled}
+                title={idx === 0 ? 'Chèn cột vào đầu bảng' : 'Chèn cột vào đây (giữa hai cột)'}
+                aria-label={idx === 0 ? 'Chèn cột vào đầu bảng' : `Chèn cột vào trước cột thứ ${idx + 1}`}
+                onClick={() => insertColumn(idx)}><span>+</span></button>
               <div className="xrow">
                 <input className="input" style={{ flex: "1 1 140px" }} value={c.header} placeholder={c.path === COMPUTED_PATH ? 'Tên cột (vd. File ghi âm)' : 'Tên cột (vd. Ngày tạo)'}
                   disabled={disabled}
@@ -330,7 +358,8 @@ export default function ColumnMapper(props: ColumnMapperProps) {
         })}
       </div>
       <div className="xrow" style={{ gap: 8, alignItems: 'center' }}>
-        <button className="ghost sm" onClick={addColumn} disabled={disabled}>+ Thêm cột</button>
+        <button className="ghost sm" onClick={addColumn} disabled={disabled}
+          title={'Thêm cột vào CUỐI bảng.\nMuốn chèn vào giữa: rê chuột vào khe giữa hai dòng cột rồi bấm nút + hiện ra.'}>+ Thêm cột</button>
         <button className="ghost sm" onClick={addComputed} disabled={disabled}
           title={'Cột không gắn field: giá trị tính bằng hàm từ NHIỀU field của dòng / của biến đang nối.\nVd. first(row.recordingFileName, row.fileName && "https://cdn/rec/" + row.fileName)'}>
           ƒ Thêm cột tính toán

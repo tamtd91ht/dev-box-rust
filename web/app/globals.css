@@ -3358,13 +3358,33 @@ pre.kafka-drawer-body {
 .export-colscroll {
   display: flex; flex-direction: column; gap: 6px;
   overflow: auto; min-height: 0; max-height: 44vh;
-  padding-right: 4px;
+  /* padding-top: chỗ cho khe chèn phía trên dòng đầu (không thì bị overflow cắt mất). */
+  padding-right: 4px; padding-top: 9px;
 }
 /* Ô ký tự phân cách — hẹp, chỉ chứa 1-3 ký tự (", " · "-" · " | "). */
 .export-sep { flex: 0 0 62px; text-align: center; }
 
 /* ── Ô mở rộng của một cột: bảng đổi giá trị (switch/case) ────────────────── */
-.export-col { display: flex; flex-direction: column; gap: 6px; }
+.export-col { display: flex; flex-direction: column; gap: 6px; position: relative; }
+/* Khe chèn cột (ColumnMapper): nằm đè lên khoảng hở 6px phía trên mỗi dòng, lấn mỗi bên 3px cho dễ trúng chuột.
+   Bình thường vô hình; rê vào thì hiện vạch ngang + nút "+" ở giữa. Trễ 80ms để lia chuột qua bảng không nhấp nháy. */
+.export-colins {
+  position: absolute; left: 0; right: 0; top: -9px; height: 12px; z-index: 2;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  cursor: pointer; opacity: 0; transition: opacity .12s;
+}
+.export-colins::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px;
+  border-radius: 2px; background: var(--accent);
+}
+.export-colins span {
+  position: relative; width: 18px; height: 18px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--accent); color: #fff; font-size: 14px; font-weight: 700; line-height: 1;
+}
+.export-colins:hover:not(:disabled), .export-colins:focus-visible { opacity: 1; transition-delay: .08s; transform: none; background: transparent; }
+.export-colins:disabled { cursor: default; }
 /* Nút ⋯ sáng lên khi cột ĐANG có luật — không thì mở từng cột mới biết cột nào
    đang đổi giá trị, mà đó đúng là thứ làm người ta ngờ ngợ số liệu trong file. */
 .export-mapbtn { flex: 0 0 auto; min-width: 30px; }

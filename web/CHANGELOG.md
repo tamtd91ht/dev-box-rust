@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Xuất Excel (Mongo / ES / PG): chèn cột vào vị trí bất kỳ.** Rê chuột vào khe giữa hai dòng cột (hoặc mép trên dòng
+  đầu) → hiện vạch ngang + nút **+**; bấm là có một dòng cột trống đúng chỗ đó, con trỏ nằm sẵn ở ô "Tên cột". Thứ tự
+  dòng trong bảng là thứ tự cột trong file nên không phải xoá rồi khai lại. "+ Thêm cột" vẫn thêm vào cuối (tooltip
+  của nó chỉ cách chèn giữa). Dòng vừa chèn muốn thành cột tính toán thì bấm `ƒ+` như mọi dòng trống khác.
+  _Đã kiểm:_ `tsc`, `check:export-map` (thêm 5 ca cho `insertColumnAt`). _Chưa kiểm:_ chưa rê / bấm thử khe chèn
+  trong app thật (độ dễ trúng chuột, màu ở giao diện sáng).
+
 - **Automation › Lịch kiểm tra** (port module "Lịch kiểm tra" của vhs-infrastructure-monitor): theo lịch chạy truy
   vấn CHỈ ĐỌC trên Elasticsearch / PostgreSQL / MongoDB → hàm phân tích có sẵn trong mã nguồn (mỗi dòng một dữ kiện,
   gom nhóm & đếm, IP đăng nhập nhiều tenant) → luật nếu/thì khớp đầu tiên + "ngược lại" → sự kiện.

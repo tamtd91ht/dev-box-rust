@@ -14,7 +14,7 @@
 //   npx tsx scripts/check-export-map.ts
 
 import { applyValueMap, hasValueMap, typeCell, NO_COLUMN_PATH, type ValueMap } from '../lib/mongoReport';
-import { hasDataColumn, initialColumns, toReportColumns } from '../components/export/ColumnMapper';
+import { hasDataColumn, initialColumns, insertColumnAt, toReportColumns } from '../components/export/ColumnMapper';
 
 let failures = 0;
 const ok = (m: string): void => console.log(`✓ ${m}`);
@@ -97,6 +97,18 @@ eq('mở modal chỉ dựng sẵn STT + một dòng trống, không đoán cột
 eq('chỉ mỗi cột STT thì chưa cho xuất', hasDataColumn(initialColumns()), false);
 eq('khai thêm một field thật là xuất được',
   hasDataColumn([...initialColumns(), { key: 9, header: '', path: 'domain', format: 'auto' }]), true);
+
+{
+  const mk = (key: number, path: string) => ({ key, header: path.toUpperCase(), path, format: 'auto' as const });
+  const cols = [mk(1, 'a'), mk(2, 'b'), mk(3, 'c')];
+  const paths = (cs: Array<{ path: string }>) => cs.map((c) => c.path);
+  eq('chèn cột vào giữa A và B', paths(insertColumnAt(cols, 1, 9)), ['a', '', 'b', 'c']);
+  eq('chèn vào đầu bảng', paths(insertColumnAt(cols, 0, 9)), ['', 'a', 'b', 'c']);
+  eq('vị trí vượt quá thì thành cuối bảng', paths(insertColumnAt(cols, 99, 9)), ['a', 'b', 'c', '']);
+  eq('cột chèn mang đúng key mới, cột cũ giữ nguyên', insertColumnAt(cols, 1, 9).map((c) => c.key), [1, 9, 2, 3]);
+  eq('thứ tự cột trong file theo đúng vị trí chèn',
+    toReportColumns(insertColumnAt(cols, 1, 9).map((c) => (c.key === 9 ? { ...c, path: 'x' } : c))).map((c) => c.path), ['a', 'x', 'b', 'c']);
+}
 
 console.log(failures === 0 ? '\nTất cả ca đều đạt.' : `\n${failures} ca KHÔNG đạt.`);
 process.exit(failures === 0 ? 0 : 1);
