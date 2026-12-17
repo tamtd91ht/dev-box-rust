@@ -811,6 +811,7 @@ function parseSteps(raw: unknown): AutoStep[] {
         .filter((b): b is number[] => !!b && b.every((v) => v !== null) && b[2] - b[0] >= 0.005 && b[3] - b[1] >= 0.005);
       if (boxes.length) step.extra = boxes as [number, number, number, number][];
     }
+    if (step.tool === 'insert' && typeof o.relightPrompt === 'string') step.relightPrompt = o.relightPrompt.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 200) || undefined;
     if (typeof o.prompt === 'string') step.prompt = o.prompt.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 1500);
     const st = unit(o.strength, 0.15, 0.75);
     if (st !== null) step.strength = st;
@@ -821,6 +822,16 @@ function parseSteps(raw: unknown): AutoStep[] {
     }
     if (typeof o.background === 'string' && /^(transparent|white|black|blur|#[0-9a-f]{6})$/i.test(o.background)) step.background = o.background;
     if (o.scale === 4) step.scale = 4;
+    if (step.tool === 'insert' && Array.isArray(o.refCut) && o.refCut.length === 2) {
+      const pts = o.refCut.map((q) => (Array.isArray(q) && q.length === 2 ? [unit(q[0], 0, 1), unit(q[1], 0, 1)] : null));
+      if (pts.every((q) => q && q[0] !== null && q[1] !== null)) {
+        const [[ax, ay], [bx, by]] = pts as [number, number][];
+        // Đường cắt phải đi ngang (không dựng đứng) và không nằm sát đỉnh ảnh.
+        if (Math.abs(bx - ax) >= 0.2 && Math.abs(by - ay) <= Math.abs(bx - ax) && Math.max(ay, by) >= 0.2) {
+          step.refCut = ax <= bx ? [[ax, ay], [bx, by]] : [[bx, by], [ax, ay]];
+        }
+      }
+    }
     step.flip = o.flip === true;
     step.shadow = o.shadow === true;
     if (o.source === 'attached') step.source = 'attached';
@@ -1021,6 +1032,88 @@ function defringe(rgb: Buffer, a: Buffer, w: number, h: number): void {
   }
 }
 
+/** Đổi họ model trên CPU / GPU nhỏ → bảo engine nhả model cũ trước (như runTask). */
+async function freeOnSwitch(job: Job, base: string, family: string): Promise<void> {
+  const { device, gpu } = hardware();
+  const js = jobs();
+  if (FREE_ON_SWITCH.has(gpuTier(device, gpu?.vramMb ?? 0)) && js.lastFamily && js.lastFamily !== family) {
+    job.stage = 'Giải phóng model của công cụ trước';
+    await fetch(`${base}/free`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ unload_models: true, free_memory: true }), signal: AbortSignal.timeout(15_000),
+    }).catch(() => {});
+  }
+  js.lastFamily = family;
+}
+
+/** "Ánh sáng theo cảnh" cho chủ thể vừa ghép (IC-Light fbc). `v` = bản đã ghép,
+ *  `bgV` = cảnh TRƯỚC khi ghép, `bin` = mask chủ thể (0/255, cỡ ảnh).
+ *  Engine vẽ lại cả vùng chủ thể ở ~512 px; server chỉ lấy phần TẦN SỐ THẤP của
+ *  thay đổi (ánh sáng, tông) cộng vào ảnh gốc — chi tiết (mặt, tóc) giữ nguyên từng
+ *  nét. Không chạy được (thiếu gói, CPU) thì trả null. */
+async function autoRelight(job: Job, getBase: GetBase, v: number, bgV: number, bin: Buffer, prompt: string, tag: string): Promise<VersionView | null> {
+  if (!toolState('relight').ready) return null;
+  const { ver, file } = await versionOf(job.doc, v);
+  const { ver: bver, file: bfile } = await versionOf(job.doc, bgV);
+  if (bver.w !== ver.w || bver.h !== ver.h) return null;
+  const W = ver.w, H = ver.h;
+  let x0 = W, y0 = H, x1 = -1, y1 = -1, on = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (bin[y * W + x]) { on++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0 || Math.sqrt(on) < 48) return null;
+  job.stage = 'Chuẩn bị ánh sáng theo cảnh';
+  job.progress = null;
+  // Vùng cắt: bbox chủ thể nới 25% (IC-Light cần thấy nền quanh để đoán hướng sáng), gần vuông tối đa 2:1.
+  let px = Math.round((x1 - x0 + 1) * 0.25), py = Math.round((y1 - y0 + 1) * 0.25);
+  let cx0 = Math.max(0, x0 - px), cx1 = Math.min(W, x1 + 1 + px), cy0 = Math.max(0, y0 - py), cy1 = Math.min(H, y1 + 1 + py);
+  if (cx1 - cx0 > (cy1 - cy0) * 2) { const add = Math.ceil(((cx1 - cx0) / 2 - (cy1 - cy0)) / 2); cy0 = Math.max(0, cy0 - add); cy1 = Math.min(H, cy1 + add); }
+  else if (cy1 - cy0 > (cx1 - cx0) * 2) { const add = Math.ceil(((cy1 - cy0) / 2 - (cx1 - cx0)) / 2); cx0 = Math.max(0, cx0 - add); cx1 = Math.min(W, cx1 + add); }
+  const cw = cx1 - cx0, ch = cy1 - cy0;
+  const region = { left: cx0, top: cy0, width: cw, height: ch };
+  const { device, gpu } = hardware();
+  const target = gpuTier(device, gpu?.vramMb ?? 0) === 'big' ? 768 : 512;
+  const k = Math.sqrt((target * target) / (cw * ch));
+  const nw = Math.max(64, Math.round(cw * k / 8) * 8), nh = Math.max(64, Math.round(ch * k / 8) * 8);
+
+  const comp = await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract(region).raw().toBuffer();
+  const bgc = await sharp(bfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract(region).raw().toBuffer();
+  const aMask = await gray(bin, W, H).extract(region).blur(1.2).toColourspace('b-w').raw().toBuffer();
+  const fg = Buffer.alloc(comp.length);
+  for (let p = 0, q = 0; p < aMask.length; p++, q += 3) {
+    const t = aMask[p] / 255;
+    for (let c = 0; c < 3; c++) fg[q + c] = Math.round(comp[q + c] * t + 127 * (1 - t));
+  }
+  const small = async (raw: Buffer) => sharp(raw, { raw: { width: cw, height: ch, channels: 3 } }).resize(nw, nh, { fit: 'fill', kernel: 'lanczos3' }).png({ compressionLevel: 1 }).toBuffer();
+  const base = await getBase();
+  await freeOnSwitch(job, base, 'iclight');
+  const [fgName, bgName] = await Promise.all([upload(base, await small(fg), `${tag}-fg.png`), upload(base, await small(bgc), `${tag}-bg.png`)]);
+  const out = await runGraphSafe(job, base, buildGraph({
+    tool: 'relight', image: fgName, image2: bgName, prompt, options: {}, device, vramMb: gpu?.vramMb ?? 0, hasEditPack: false,
+  }));
+
+  job.stage = 'Áp ánh sáng, giữ chi tiết gốc';
+  // Chuyển chi tiết: kết quả = gốc + (mờ(relight) − mờ(gốc)). σ ứng với ~6 px ở cỡ
+  // làm việc: đủ thấp để chỉ mang ánh sáng / tông, không mang nét mặt model vẽ lại.
+  const sigma = Math.max(2, 6 * (cw / nw));
+  const relit = await sharp(out).removeAlpha().resize(cw, ch, { fit: 'fill', kernel: 'lanczos3' }).raw().toBuffer();
+  const blur = (raw: Buffer) => sharp(raw, { raw: { width: cw, height: ch, channels: 3 } }).blur(sigma).raw().toBuffer();
+  const [lowR, lowO] = await Promise.all([blur(relit), blur(comp)]);
+  // Chỉ trong chủ thể (mask hơi co để mép không ăn màu nền xám của ảnh điều kiện).
+  const inner = await gray(erode(bin, W, H, Math.max(1, Math.round(sigma * 0.5))), W, H).extract(region).blur(Math.max(1, sigma * 0.5)).toColourspace('b-w').raw().toBuffer();
+  const res = Buffer.from(comp);
+  for (let p = 0, q = 0; p < inner.length; p++, q += 3) {
+    const t = (inner[p] / 255) * 0.9;
+    if (!t) continue;
+    for (let c = 0; c < 3; c++) res[q + c] = Math.min(255, Math.max(0, Math.round(comp[q + c] + (lowR[q + c] - lowO[q + c]) * t)));
+  }
+  let full = sharp(await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha()
+    .composite([{ input: await rawPng(res, cw, ch, 3), left: cx0, top: cy0 }]).png({ compressionLevel: 1 }).toBuffer());
+  if (ver.alpha) {
+    const alpha = await sharp(file, { limitInputPixels: MAX_PIXELS }).extractChannel('alpha').toColourspace('b-w').raw().toBuffer();
+    full = full.joinChannel(alpha, { raw: { width: W, height: H, channels: 1 } });
+  }
+  return addVersion(job.doc, full, 'Ánh sáng theo cảnh (IC-Light)');
+}
+
 /** "insert": tách chủ thể khỏi ảnh kèm, đặt vào khung trợ lý chỉ (giữ tỉ lệ, canh
  *  đáy-giữa), khớp tông nhẹ theo vùng xung quanh, thêm bóng tiếp đất nếu cần. */
 async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number, tag: string): Promise<{ version: VersionView; bin: Buffer; w: number; h: number }> {
@@ -1029,13 +1122,35 @@ async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number,
   const { ver: rv, file: rfile } = await versionOf(ref.doc, ref.v);
   job.stage = 'Tách chủ thể khỏi ảnh kèm';
   const matte = await subjectMatte(job, getBase, ref.doc, ref.v, `${tag}m`);
+  // Chỉ script kiểm tra đặt biến này: lưu matte ảnh kèm để chỉnh heuristic mà không phải bật engine lại.
+  if (process.env.DEVBOX_IMAGE_DEBUG_DIR) await gray(matte, rv.w, rv.h).png().toFile(path.join(process.env.DEVBOX_IMAGE_DEBUG_DIR, `${tag}-ref-matte.png`)).catch(() => {});
   let sx0 = rv.w, sy0 = rv.h, sx1 = -1, sy1 = -1, on = 0;
   for (let y = 0; y < rv.h; y++) for (let x = 0; x < rv.w; x++) {
     if (matte[y * rv.w + x] > 128) { on++; if (x < sx0) sx0 = x; if (x > sx1) sx1 = x; if (y < sy0) sy0 = y; if (y > sy1) sy1 = y; }
   }
   if (sx1 < 0 || on / (rv.w * rv.h) < 0.002) throw new Error('Không tách được chủ thể trong ảnh kèm — thử ảnh có chủ thể rõ hơn.');
+  // Người bị vật che ngang (mép bàn) — trợ lý chỉ đường cắt trên ảnh kèm. Không đoán
+  // được bằng hình dạng matte: mép bàn hay xiên, đồ trên bàn (rổ…) dính liền với thân
+  // (đã thử hai cách dò trên ảnh thật 2026-12-17, đều trượt).
+  let cutByLine = false;
+  if (step.refCut) {
+    const [[ax, ay], [bx, by]] = step.refCut;
+    const slope = (by - ay) / (bx - ax);
+    let kept = 0;
+    for (let x = 0; x < rv.w; x++) {
+      const yl = Math.round((ay + slope * (x / rv.w - ax)) * rv.h);
+      for (let y = Math.max(0, yl + 1); y < rv.h; y++) matte[y * rv.w + x] = 0;
+    }
+    sx0 = rv.w; sy0 = rv.h; sx1 = -1; sy1 = -1;
+    for (let y = 0; y < rv.h; y++) for (let x = 0; x < rv.w; x++) {
+      if (matte[y * rv.w + x] > 128) { kept++; if (x < sx0) sx0 = x; if (x > sx1) sx1 = x; if (y < sy0) sy0 = y; if (y > sy1) sy1 = y; }
+    }
+    if (sx1 < 0 || kept < on * 0.15) throw new Error('Đường cắt trợ lý chỉ bỏ gần hết chủ thể — thử mô tả lại chỗ ghép.');
+    cutByLine = true;
+  }
   const sw = sx1 - sx0 + 1, sh = sy1 - sy0 + 1;
   const cut = cutEdges(matte, rv.w, rv.h, sx0, sx1, sy0, sy1);
+  if (cutByLine) cut.bottom = true;
 
   job.stage = 'Đặt chủ thể vào ảnh';
   let [bx0, by0, bx1, by1] = step.box!;
@@ -1165,6 +1280,14 @@ async function executeAuto(job: Job): Promise<void> {
           // Bản ghép thô là một phiên bản riêng: hoà mép mà xấu đi thì lùi lại một bước là xong.
           job.versions.push(version);
           job.version = version;
+          if (step.tool === 'insert') {
+            const lit = await autoRelight(job, getBase, version.v, v, r.bin, step.relightPrompt ?? '', `${tag}l`).catch((e: Error) => {
+              if (e.message === '__cancelled') throw e;
+              notes.push(`${name}: chưa chỉnh được ánh sáng (${e.message})`);
+              return null;
+            });
+            if (lit) { job.versions.push(lit); job.version = lit; version = lit; }
+          }
           const blended = await blendEdge(job, getBase, version.v, r.bin, r.w, r.h, step.prompt ?? '', `${tag}e`).catch((e: Error) => {
             if (e.message === '__cancelled') throw e;
             notes.push(`${name}: chưa hoà được mép (${e.message})`);

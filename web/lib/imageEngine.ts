@@ -461,7 +461,7 @@ function packViews(): PackView[] {
 export function toolState(id: ToolId, packs = packViews()): { ready: boolean; reason: string | null } {
   if (!isInstalled()) return { ready: false, reason: 'Chưa cài engine.' };
   const tool = TOOLS.find((t) => t.id === id);
-  const packId: PackId = tool ? tool.pack : 'select';
+  const packId: PackId = tool ? tool.pack : id === 'relight' ? 'relight' : 'select';
   const pack = packs.find((p) => p.id === packId)!;
   const edit = packs.find((p) => p.id === 'edit')!;
   // "Vẽ lại vùng chọn" chạy được bằng Qwen khi máy có gói đó, khỏi cần gói SD 1.5.
@@ -480,7 +480,7 @@ export function engineView(): EngineView {
   const phase: EnginePhase = s.installer ? 'installing' : !installed ? (s.phase === 'error' ? 'error' : 'absent') : s.phase;
   return {
     phase, error: s.error, device, gpu, tag: st?.tag ?? null, log: s.log.slice(-60), install: s.install ?? null, packs,
-    tools: ([...TOOLS.map((t) => t.id), 'select'] as ToolId[]).map((id) => ({ id, ...toolState(id, packs) })),
+    tools: ([...TOOLS.map((t) => t.id), 'select', 'relight'] as ToolId[]).map((id) => ({ id, ...toolState(id, packs) })),
     busy: s.busy > 0, idleStopMin: Math.round(IDLE_STOP_MS / 60_000),
   };
 }

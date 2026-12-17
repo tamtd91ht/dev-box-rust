@@ -51,6 +51,8 @@ export interface BuildInput {
   /** Tên file ảnh / mask đã upload (dạng "devbox/xxx.png"). */
   image: string;
   mask?: string;
+  /** relight: ảnh nền (cảnh chưa ghép), cùng cỡ `image`. */
+  image2?: string;
   prompt?: string;
   options: RunOptions;
   device: Device;
@@ -150,6 +152,26 @@ function sd15(b: Builder, i: BuildInput, denoise: number): Graph {
   const dec = b.add('VAEDecode', { samples: o(sample), vae: o(ckpt, 2) }, 'Giải mã');
   const st = b.add('DevBoxStitch', { stitch: o(crop, 2), image: o(dec), grow: 6, feather: 12, color_match: true }, 'Dán lại + khớp màu');
   return b.done(o(st));
+}
+
+// ── Ánh sáng theo cảnh — IC-Light fbc (GPU) ──────────────────────────────────
+// image = chủ thể trên nền xám, image2 = cảnh chưa ghép; cả hai đã cắt + đưa về
+// cỡ làm việc ở server. Graph trả ảnh relight cùng cỡ; server chỉ lấy phần ÁNH
+// SÁNG (tần số thấp) rồi giữ chi tiết gốc → mặt người không đổi.
+
+function relight(b: Builder, i: BuildInput): Graph {
+  const fg = b.add('LoadImage', { image: i.image });
+  const bg = b.add('LoadImage', { image: i.image2! });
+  const ckpt = b.add('CheckpointLoaderSimple', { ckpt_name: MODELS.sd15Base.file }, 'Nạp model vẽ');
+  const ic = b.add('UNETLoader', { unet_name: MODELS.icLightFbc.file, weight_dtype: 'default' }, 'Nạp IC-Light');
+  const pat = b.add('DevBoxICLight', { model: o(ckpt, 0), ic_model: o(ic), vae: o(ckpt, 2), foreground: o(fg), background: o(bg) }, 'Vá model ánh sáng');
+  const pos = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: `${(i.prompt ?? '').trim() || 'person'}, natural lighting matching the scene, best quality` }, 'Đọc mô tả');
+  const neg = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: 'lowres, bad anatomy, bad hands, cropped, worst quality' });
+  const sample = b.add('KSampler', {
+    model: o(pat, 0), seed: seedOf(i.options), positive: o(pos), negative: o(neg), latent_image: o(pat, 1), denoise: 1,
+    steps: gpuTier(i.device, i.vramMb) === 'big' ? 25 : 20, cfg: 7, sampler_name: 'dpmpp_2m', scheduler: 'karras',
+  }, 'Vẽ ánh sáng');
+  return b.done(o(b.add('VAEDecode', { samples: o(sample), vae: o(ckpt, 2) }, 'Giải mã')));
 }
 
 // ── Qwen-Image-Edit (GPU) ────────────────────────────────────────────────────
@@ -252,5 +274,6 @@ export function buildGraph(i: BuildInput): Graph {
     case 'harmonize': return sd15(b, i, clamp(i.options.strength, 0.15, 0.75, 0.4));
     case 'edit': return i.mask ? qwenRegion(b, i) : qwenWhole(b, i);
     case 'select': return select(b, i);
+    case 'relight': return relight(b, i);
   }
 }

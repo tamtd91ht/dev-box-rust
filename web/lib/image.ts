@@ -10,8 +10,9 @@
 //     hiển thị + vẽ mask. Chỉnh cơ bản (cắt, xoay, màu) làm bằng sharp, không
 //     cần engine.
 
-export type ToolId = 'remove' | 'cutout' | 'upscale' | 'inpaint' | 'harmonize' | 'edit' | 'select';
-export type PackId = 'basic' | 'inpaint' | 'select' | 'edit';
+/** 'relight' không có nút ở cột trái: "Làm giúp" tự chạy nó sau bước ghép chủ thể. */
+export type ToolId = 'remove' | 'cutout' | 'upscale' | 'inpaint' | 'harmonize' | 'edit' | 'select' | 'relight';
+export type PackId = 'basic' | 'inpaint' | 'select' | 'edit' | 'relight';
 export type Device = 'cuda' | 'cpu';
 
 export interface GpuInfo { name: string; vramMb: number }
@@ -67,6 +68,19 @@ export const MODELS = {
     file: 'sam3.1_multiplex_fp16.safetensors', dir: 'checkpoints', bytes: 1_745_546_848, label: 'SAM 3.1 — chọn vật thể', license: 'SAM License',
     url: 'https://huggingface.co/Comfy-Org/sam3.1/resolve/main/checkpoints/sam3.1_multiplex_fp16.safetensors',
   },
+  // IC-Light (SD 1.5, bản fbc = điều kiện theo cả chủ thể lẫn nền): vẽ lại ánh sáng
+  // chủ thể ghép cho hợp cảnh. File là PHẦN CỘNG THÊM vào UNet SD 1.5 thường (không
+  // phải bản inpainting) → cần thêm sd15Base. Apache-2.0 (github lllyasviel/IC-Light).
+  icLightFbc: {
+    file: 'iclight_sd15_fbc.safetensors', dir: 'diffusion_models', bytes: 1_719_171_352,
+    label: 'IC-Light fbc — ánh sáng theo nền', license: 'Apache-2.0',
+    url: 'https://huggingface.co/lllyasviel/ic-light/resolve/main/iclight_sd15_fbc.safetensors',
+  },
+  sd15Base: {
+    file: 'DreamShaper_8_pruned.safetensors', dir: 'checkpoints', bytes: 2_132_625_894,
+    label: 'DreamShaper 8 (SD 1.5) — nền cho IC-Light', license: 'CreativeML OpenRAIL-M',
+    url: 'https://huggingface.co/Lykon/DreamShaper/resolve/main/DreamShaper_8_pruned.safetensors',
+  },
   qwenEdit: {
     file: 'qwen_image_edit_2511_fp8mixed.safetensors', dir: 'diffusion_models', bytes: 20_533_762_817,
     label: 'Qwen-Image-Edit 2511', license: 'Apache-2.0',
@@ -117,6 +131,9 @@ export const PACKS: PackDef[] = [
   { id: 'basic', label: 'Cơ bản', desc: 'Xoá vật thể, tách nền, làm nét. Chạy tốt cả trên CPU.', models: ['lama', 'birefnet', 'esrgan', 'esrganFast'] },
   { id: 'inpaint', label: 'Vẽ lại vùng chọn', desc: 'Tô một vùng rồi mô tả thứ muốn có ở đó; hài hoà vùng ghép.', models: ['sd15Inpaint'], cpuModels: ['sd15InpaintLcm'] },
   { id: 'select', label: 'Chọn vật thể', desc: 'Bấm vào vật thể (hoặc gõ tên) để tự tạo vùng chọn.', models: ['sam3'] },
+  // Chỉ GPU: lấy mẫu SD 1.5 đủ bước trên CPU mất vài phút một lượt. Đo trên GTX 1050 3 GB.
+  { id: 'relight', label: 'Ánh sáng theo cảnh', models: ['icLightFbc', 'sd15Base'], minVramMb: 3_000,
+    desc: 'Khi "Làm giúp" ghép người từ ảnh kèm: chỉnh ánh sáng, tông màu của người đó cho hợp cảnh (IC-Light), giữ nguyên nét mặt.' },
   {
     id: 'edit', label: 'Sửa theo câu lệnh', models: ['qwenEdit', 'qwenText', 'qwenVae', 'qwenLightning'], minVramMb: EDIT_MIN_VRAM_MB,
     desc: 'Mô tả điều muốn đổi, không cần tô vùng. Cũng nâng chất lượng "Vẽ lại vùng chọn". Cần GPU NVIDIA.',
@@ -217,6 +234,12 @@ export interface AutoStep {
   scale?: 2 | 4;
   /** insert: lật ngang chủ thể trước khi ghép (hướng nhìn / hướng sáng ngược với cảnh). */
   flip?: boolean;
+  /** insert: đường (hai điểm 0..1 trên ẢNH KÈM, trái → phải) nơi thân chủ thể bị vật che (mép bàn…) hoặc bị
+   *  khung cắt. Mọi thứ DƯỚI đường bị bỏ; chủ thể được neo cho đường này trùng mép dưới ảnh đang sửa. */
+  refCut?: [[number, number], [number, number]];
+  /** insert: mô tả tiếng Anh NGẮN của chủ thể được ghép (vd "three little girls in yellow shirts") — cho bước
+   *  "Ánh sáng theo cảnh" (IC-Light), chạy tự động khi máy có gói đó. */
+  relightPrompt?: string;
   /** insert: vẽ bóng tiếp đất dưới chân (chủ thể đứng trên mặt đất, thấy chân). */
   shadow?: boolean;
   /** background: 'attached' = lấy ẢNH KÈM làm nền mới thay vì vẽ theo `prompt`. */

@@ -8,6 +8,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Làm giúp › Ghép người bị vật che (mép bàn…): hết "nửa người lơ lửng".** Bước insert có thêm trường
+  `refCut`: hai điểm trên ẢNH KÈM chỉ đường thân người bị vật che (đường được phép xiên). Server bỏ mọi thứ dưới
+  đường đó (kể cả đồ đặt trên bàn trước người, như cái rổ) và neo đường cắt vào mép dưới ảnh đang sửa. Không đoán
+  được bằng hình dạng matte: đã thử hai cách (đường đáy thẳng, bề ngang tụt đột ngột) trên ảnh thật và cả hai đều
+  trượt, vì mép bàn xiên và cái rổ dính liền với thân. Vì vậy trợ lý là bên chỉ đường cắt. Ảnh kèm giờ cũng được
+  gửi kèm lưới toạ độ. `DEVBOX_IMAGE_DEBUG_DIR` (chỉ cho script kiểm tra) lưu matte của ảnh kèm.
+  _Đã kiểm:_ `tsc`. `check:image-auto` trọn luồng trên GTX 1050 với ảnh thật 1920×2560: trợ lý tự trả `refCut`,
+  các bé được neo ở mép dưới. Vòng tự kiểm chấm "quá nhỏ" rồi chạy lại với khung to hơn: đây là lần đầu vòng tự sửa
+  chạy thật. Khoảng 1 phút mỗi vòng. _Chưa kiểm:_ chỉ mới thử một cặp ảnh. Viền tóc vẫn còn hơi sáng.
+
+### Added
+
+- **Ảnh › gói "Ánh sáng theo cảnh" (IC-Light, chỉ GPU NVIDIA từ 3 GB).** Sau bước "Ghép chủ thể" của Làm giúp, nếu
+  máy có gói này, engine vẽ lại ánh sáng / tông của chủ thể theo nền bằng IC-Light fbc (`autoRelight`, node
+  `DevBoxICLight`). Node phỏng theo huchenlei/ComfyUI-IC-Light (Apache-2.0); trọng số diff 1,7 GB giữ ở CPU cho card
+  nhỏ. Server chỉ lấy phần tần số thấp của thay đổi (ánh sáng), còn chi tiết giữ nguyên từ ảnh gốc, nên mặt người
+  không bị vẽ lại. Gói gồm IC-Light fbc (1,72 GB, Apache-2.0) và DreamShaper 8 thường (2,13 GB) làm nền. Trường
+  `relightPrompt` của bước insert để trợ lý mô tả chủ thể.
+  _Đã kiểm:_ `tsc`, cú pháp Python. Đã tải hai model vào máy thử. _CHƯA kiểm:_ commit lúc lượt chạy thật đầu tiên
+  trên GTX 1050 còn đang chạy. Chưa biết node có chạy được với ComfyUI v0.46.4 không, chưa biết thời gian, đỉnh VRAM
+  hay chất lượng. Lỗi ở bước này chỉ thành ghi chú, không làm hỏng lượt ghép. Chưa bấm thử nút tải gói trong app.
+
 - **Ảnh › Làm giúp › Ghép người từ ảnh kèm: hết cảnh "nửa người lơ lửng", mặt mờ, viền quầng.** Xem trên một lượt
   ghép thật (ảnh 1920×2560, GTX 1050 3 GB): GPU và engine chạy đúng (cu126, fp16). Lỗi nằm ở luồng ghép:
   - Ảnh kèm cắt ngang người (chỉ có nửa trên) mà trợ lý vẫn đặt khung giữa ảnh, khiến nửa người đè lên đồ vật.
@@ -26,8 +48,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Cần thêm cách nhận ra người bị đồ vật che, hoặc bắt trợ lý chọn khung lại. Chưa xem riêng hiệu quả khử quầng và
   khớp tông trên nhiều ảnh. Chưa thử trong app thật. Chưa làm relight bằng IC-Light (người dùng đã chọn, chưa kịp).
   Luồng 2 bước mất ~7 phút trên card 3 GB, chậm.
-
-### Added
 
 - **Office › PowerPoint: mở / sửa / trình chiếu file `.pptx` với giao diện kiểu Microsoft PowerPoint.** Loại tab
   thứ ba "▶ Trình chiếu" cạnh Bảng tính và Văn bản. Thả file `.pptx` vào app, hoặc mở bằng "Open with" từ Explorer

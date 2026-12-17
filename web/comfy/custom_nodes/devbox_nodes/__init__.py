@@ -14,6 +14,10 @@
 #   DevBoxDiffStitch   sửa-theo-câu-lệnh trả về ảnh ~1MP đã đổi toàn bộ; node này
 #                      chỉ lấy phần THỰC SỰ khác, phần còn lại giữ ảnh gốc
 #   DevBoxLoadInpaintModel / DevBoxLama   xoá vật thể bằng LaMa (không cần prompt)
+#   DevBoxICLight      vá SD 1.5 thành IC-Light (fbc): vẽ lại ÁNH SÁNG của chủ thể
+#                      ghép theo nền. Phỏng theo huchenlei/ComfyUI-IC-Light
+#                      (Apache-2.0, commit 40883a8), sửa cho GPU nhỏ: trọng số diff
+#                      giữ ở CPU, không đẩy cả 1,7 GB lên VRAM.
 
 import logging
 import math
@@ -384,12 +388,83 @@ class DevBoxLama:
         return (out,)
 
 
+# ── DevBoxICLight ───────────────────────────────────────────────────────────
+
+class DevBoxICLight:
+    """IC-Light "fbc" (foreground + background conditioned): trọng số IC-Light là
+    PHẦN CỘNG THÊM vào UNet SD 1.5 gốc, conv_in nới từ 4 lên 12 kênh (4 nhiễu +
+    4 latent chủ thể trên nền xám + 4 latent nền). Trả MODEL đã vá; KSampler bình
+    thường lấy mẫu từ latent rỗng."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "model": ("MODEL",),
+            "ic_model": ("MODEL",),
+            "vae": ("VAE",),
+            "foreground": ("IMAGE",),   # chủ thể, ngoài chủ thể tô xám 0.5
+            "background": ("IMAGE",),   # nền (cảnh chưa ghép), cùng cỡ
+        }}
+
+    RETURN_TYPES = ("MODEL", "LATENT")
+    RETURN_NAMES = ("model", "empty_latent")
+    FUNCTION = "run"
+    CATEGORY = "devbox"
+
+    @staticmethod
+    def _encode_mode(vae, pixels):
+        # Lấy MODE của phân phối latent (không lấy mẫu): điều kiện phải ổn định.
+        fsm = vae.first_stage_model
+        reg = getattr(fsm, "regularization", None)
+        old = getattr(reg, "sample", None)
+        if reg is not None and old is not None:
+            reg.sample = False
+        try:
+            return vae.encode(pixels[:, :, :, :3])
+        finally:
+            if reg is not None and old is not None:
+                reg.sample = old
+
+    def run(self, model, ic_model, vae, foreground, background):
+        fg = self._encode_mode(vae, foreground[:1])
+        bg = self._encode_mode(vae, background[:1])
+        if fg.shape != bg.shape:
+            raise ValueError("Ảnh chủ thể và ảnh nền phải cùng cỡ.")
+        work = model.clone()
+        scale = work.model.model_config.latent_format.scale_factor
+        concat = torch.cat([fg, bg], dim=1) * scale      # [1, 8, h, w]
+
+        def apply_concat(params):
+            x = params["input"]
+            params["c"]["c_concat"] = concat.to(x.device, dtype=x.dtype).repeat(x.shape[0], 1, 1, 1)
+            return params
+
+        def endpoint(unet_apply, params):
+            return unet_apply(x=params["input"], t=params["timestep"], **params["c"])
+
+        prev = work.model_options.get("model_function_wrapper", endpoint)
+        work.set_model_unet_function_wrapper(lambda unet_apply, params: prev(unet_apply, apply_concat(params)))
+
+        dtype = mm.unet_dtype()
+        sd = ic_model.model.diffusion_model.state_dict()
+        # Diff giữ ở CPU (offload device): ComfyUI đưa từng tensor lên GPU lúc vá
+        # trọng số. Bản gốc đẩy cả 1,7 GB lên GPU — card 3 GB tràn ngay.
+        work.add_patches({
+            ("diffusion_model." + k): ("diff", [v.to(dtype=dtype, device="cpu"), {"pad_weight": k == "input_blocks.0.0.weight"}])
+            for k, v in sd.items()
+        })
+        h, w = fg.shape[2], fg.shape[3]
+        empty = torch.zeros([1, 4, h, w], device=mm.intermediate_device())
+        return (work, {"samples": empty})
+
+
 NODE_CLASS_MAPPINGS = {
     "DevBoxCropRegion": DevBoxCropRegion,
     "DevBoxStitch": DevBoxStitch,
     "DevBoxDiffStitch": DevBoxDiffStitch,
     "DevBoxLoadInpaintModel": DevBoxLoadInpaintModel,
     "DevBoxLama": DevBoxLama,
+    "DevBoxICLight": DevBoxICLight,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -398,4 +473,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "DevBoxDiffStitch": "DevBox · Chỉ lấy phần đã đổi",
     "DevBoxLoadInpaintModel": "DevBox · Nạp model inpaint (LaMa)",
     "DevBoxLama": "DevBox · Xoá vật thể (LaMa)",
+    "DevBoxICLight": "DevBox · IC-Light (ánh sáng theo nền)",
 }

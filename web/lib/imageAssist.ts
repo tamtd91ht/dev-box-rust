@@ -119,7 +119,7 @@ Bạn LẬP KẾ HOẠCH, rồi một engine sẽ TỰ CHẠY từng bước —
 - harmonize: làm một vùng liền với xung quanh (ánh sáng, tông, mép ghép), giữ hình khối. Cần vùng; "strength" 0.15–0.75 (mặc định 0.4); "prompt" tuỳ chọn.${off('harmonize')}
 - cutout: tách nền CẢ ảnh, giữ chủ thể. "background": "transparent" | "white" | "black" | "blur" | "#rrggbb".${off('cutout')}
 - upscale: làm nét + phóng to cả ảnh. "scale": 2 hoặc 4.${off('upscale')}
-- insert: GHÉP chủ thể chính (người / con vật / đồ vật) của ẢNH KÈM vào ảnh đang sửa. Engine tự tách chủ thể khỏi nền của ảnh kèm, giữ nguyên tỉ lệ và KHÔNG vẽ lại nó (mặt người giữ nguyên). Cần "box": [x0, y0, x1, y1] (0..1) trên ẢNH ĐANG SỬA — khung mà chủ thể sẽ nằm gọn bên trong, canh giữa theo chiều ngang và CHẠM ĐÁY khung. Chọn khung đúng phối cảnh: chiều cao khung = chiều cao chủ thể nên có ở vị trí đó (so với người, cửa, xe… đã có trong ảnh), đáy khung = chỗ chân chạm đất; ảnh kèm chỉ có nửa người thì cho đáy khung = mép dưới ảnh (y1 = 1). "flip": true nếu hướng nhìn / hướng sáng của chủ thể ngược với cảnh. "shadow": true khi chủ thể đứng trên mặt đất và thấy cả chân. "prompt": mô tả tiếng Anh NGẮN về cảnh quanh chỗ ghép (để hoà mép).${off('cutout')}${noRef}
+- insert: GHÉP chủ thể chính (người / con vật / đồ vật) của ẢNH KÈM vào ảnh đang sửa. Engine tự tách chủ thể khỏi nền của ảnh kèm, giữ nguyên tỉ lệ và KHÔNG vẽ lại nó (mặt người giữ nguyên). Cần "box": [x0, y0, x1, y1] (0..1) trên ẢNH ĐANG SỬA — khung mà chủ thể sẽ nằm gọn bên trong, canh giữa theo chiều ngang và CHẠM ĐÁY khung. Chọn khung đúng phối cảnh: chiều cao khung = chiều cao chủ thể nên có ở vị trí đó (so với người, cửa, xe… đã có trong ảnh), đáy khung = chỗ chân chạm đất; ảnh kèm chỉ có nửa người thì cho đáy khung = mép dưới ảnh (y1 = 1). "refCut": [[xa, ya], [xb, yb]] — BẮT BUỘC khi trong ẢNH KÈM thân chủ thể bị VẬT CHE ngang (mép bàn, quầy, lan can, xe…) hoặc bị khung ảnh cắt: hai điểm ĐỌC TỪ LƯỚI CỦA ẢNH KÈM ("anh-kem" cũng có kẻ lưới) nằm trên đường che đó, một điểm phía trái một điểm phía phải của chủ thể (đường được phép xiên theo mép bàn). Mọi thứ DƯỚI đường bị bỏ (cả đồ vật đặt trên bàn trước người), phần còn lại được neo cho đường cắt trùng mép dưới ảnh đang sửa — nên khi có refCut thì chọn box chạm mép dưới (y1 = 1), cỡ theo người cùng khoảng cách đã có trong ảnh. Thấy đủ người tới chân thì bỏ refCut. "flip": true nếu hướng nhìn / hướng sáng của chủ thể ngược với cảnh. "shadow": true khi chủ thể đứng trên mặt đất và thấy cả chân. "prompt": mô tả tiếng Anh NGẮN về cảnh quanh chỗ ghép (để hoà mép). "relightPrompt": mô tả tiếng Anh NGẮN của chính chủ thể được ghép (vd "three little girls in yellow shirts")${ready.relight ? ' — engine sẽ tự chỉnh ánh sáng / tông của chủ thể cho hợp cảnh, nên KHÔNG cần thêm bước adjust chỉ để khớp tông người ghép' : ''}.${off('cutout')}${noRef}
 - background: THAY NỀN, giữ nguyên chủ thể chính của ảnh đang sửa. Hoặc "prompt": mô tả tiếng Anh NỀN MỚI (chỉ tả nền: nơi chốn, ánh sáng, độ mờ — đừng nhắc tới chủ thể), hoặc "source": "attached" để lấy ẢNH KÈM làm nền mới${hasRef ? '' : ' (lượt này không có ảnh kèm — chỉ dùng "prompt")'}. Nền vẽ ra hơi mềm, hợp kiểu nền mờ sau chủ thể.${ready.cutout && ready.inpaint ? '' : ' (CHƯA DÙNG ĐƯỢC trên máy này — đừng dùng)'}
 - adjust: chỉnh màu cả ảnh. "adjust": {"brightness","contrast","saturation","warmth","sharpen"}, mỗi giá trị −100..100.
 
@@ -155,7 +155,7 @@ export async function planAuto(
   ref?: { doc: string; v: number } | null,
 ): Promise<AutoPlan> {
   const files = [await attach(doc, v, 'anh-dang-sua.jpg'), await attach(doc, v, 'anh-luoi.jpg', true)];
-  if (ref) files.push(await attach(ref.doc, ref.v, 'anh-kem.jpg'));
+  if (ref) files.push(await attach(ref.doc, ref.v, 'anh-kem.jpg', true));
   return parseAutoPlan(await ask(autoPlanQuestion(wish, w, h, ready, !!ref), files, signal));
 }
 
@@ -172,14 +172,14 @@ export function autoReviewQuestion(wish: string, ran: AutoStep[], hasRef: boolea
   return `Tôi nhờ bạn sửa ảnh theo yêu cầu: "${wish.replace(/"/g, "'")}". Kế hoạch bạn lập và engine ĐÃ CHẠY:
 ${JSON.stringify(ran)}
 
-Ảnh đính kèm: "truoc" = ảnh gốc, "sau" = kết quả, "sau-luoi" = kết quả có kẻ lưới toạ độ (vạch x=.1 … x=.9 từ trái, y=.1 … y=.9 từ trên)${hasRef ? ', "anh-kem" = ảnh kèm tôi đưa' : ''}.
+Ảnh đính kèm: "truoc" = ảnh gốc, "sau" = kết quả, "sau-luoi" = kết quả có kẻ lưới toạ độ (vạch x=.1 … x=.9 từ trái, y=.1 … y=.9 từ trên)${hasRef ? ', "anh-kem" = ảnh kèm tôi đưa (có kẻ lưới cùng kiểu)' : ''}.
 
 So "truoc" với "sau" và chấm xem yêu cầu đã ĐẠT chưa. Soi kỹ: vật ghép có đứng đúng chỗ không (chân chạm mặt đất / mặt sàn chứ không lơ lửng, không chìm), cỡ có hợp phối cảnh so với người và vật quanh đó không, vật cần xoá đã mất hẳn chưa, nền mới có đúng ý không, có chỗ nào méo / lộ viền không.
 
 Trả lời CHỈ bằng đúng một khối JSON:
 {"ok":true hoặc false,"review":"tối đa 3 câu tiếng Việt: đạt / chưa đạt vì sao, lỗi nằm ở đâu","steps":[…]}
 - Đạt, hoặc lỗi nhỏ không đáng chạy lại: "ok": true, "steps": [].
-- Chưa đạt và SỬA ĐƯỢC bằng cách đổi tham số: "ok": false và "steps" = TOÀN BỘ kế hoạch đã sửa (cùng định dạng như trên), sẽ được chạy lại TỪ ẢNH GỐC "truoc". Toạ độ mới phải ĐỌC từ lưới — ví dụ vật ghép đang lơ lửng thì dời đáy "box" xuống đúng vạch nơi mặt đất nằm.
+- Chưa đạt và SỬA ĐƯỢC bằng cách đổi tham số: "ok": false và "steps" = TOÀN BỘ kế hoạch đã sửa (cùng định dạng như trên), sẽ được chạy lại TỪ ẢNH GỐC "truoc". Toạ độ mới phải ĐỌC từ lưới — ví dụ vật ghép đang lơ lửng thì dời đáy "box" xuống đúng vạch nơi mặt đất nằm; người ghép chỉ có nửa trên mà lơ lửng giữa ảnh thì thêm "refCut" (đường vật che trên ảnh kèm) và cho box chạm mép dưới.
 - Chưa đạt nhưng các công cụ này không sửa nổi: "ok": false, "steps": [].`;
 }
 
@@ -198,7 +198,7 @@ export async function reviewAutoRun(
   doc: string, before: number, after: number, wish: string, ran: AutoStep[], signal: AbortSignal, ref?: { doc: string; v: number } | null,
 ): Promise<AutoVerdict> {
   const files = [await attach(doc, before, 'truoc.jpg'), await attach(doc, after, 'sau.jpg'), await attach(doc, after, 'sau-luoi.jpg', true)];
-  if (ref) files.push(await attach(ref.doc, ref.v, 'anh-kem.jpg'));
+  if (ref) files.push(await attach(ref.doc, ref.v, 'anh-kem.jpg', true));
   return parseAutoVerdict(await ask(autoReviewQuestion(wish, ran, !!ref), files, signal));
 }
 
