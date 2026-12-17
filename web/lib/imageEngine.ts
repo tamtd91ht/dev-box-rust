@@ -22,7 +22,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
   MODELS, PACKS, TOOLS, packBytes, packModels,
-  type Device, type EnginePhase, type EngineView, type GpuInfo, type ModelKey, type PackDef, type PackId, type PackView, type ToolId,
+  type Device, type EnginePhase, type EngineView, type GpuInfo, type InstallView, type ModelKey, type PackDef, type PackId, type PackView, type ToolId,
 } from './image';
 
 const ROOT = process.cwd();
@@ -60,6 +60,8 @@ interface Store {
   downloads: Map<PackId, Download>;
   packErrors: Map<PackId, string>;
   gpu: GpuInfo | null | undefined;
+  /** Lượt cài gần nhất — có thể thiếu ở store tạo bởi bản code cũ (HMR). */
+  install?: InstallView | null;
 }
 
 const g = globalThis as typeof globalThis & { __imageEngine?: Store };
@@ -73,9 +75,29 @@ function pushLog(text: string): void {
   // eslint-disable-next-line no-control-regex
   for (const raw of text.split(/\r?\n|\r/)) {
     const line = raw.replace(/\x1b\[[0-9;]*m/g, '').trimEnd();
-    if (line.trim()) s.log.push(line);
+    if (!line.trim()) continue;
+    s.log.push(line);
+    // Trình cài báo bước mới bằng dòng "▶ …" — giữ lại để UI hiện "đang làm gì".
+    if (s.installer && s.install && line.startsWith('▶')) {
+      s.install.step = line.replace(/^▶\s*/, '');
+      s.install.stepNo += 1;
+      s.install.stepStartedAt = Date.now();
+    }
   }
   if (s.log.length > LOG_KEEP) s.log.splice(0, s.log.length - LOG_KEEP);
+}
+
+/** Gom output của tiến trình con thành từng dòng trọn: một mẩu `data` hay cắt giữa dòng. */
+function lineFeeder(): { push: (d: Buffer) => void; flush: () => void } {
+  let rest = '';
+  return {
+    push: (d) => {
+      const parts = (rest + d.toString('utf8')).split(/\r?\n|\r/);
+      rest = parts.pop() ?? '';
+      if (parts.length) pushLog(parts.join('\n'));
+    },
+    flush: () => { if (rest) pushLog(rest); rest = ''; },
+  };
 }
 
 // ── Cài đặt + phần cứng ──────────────────────────────────────────────────────
@@ -132,17 +154,27 @@ export function installStart(): void {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
   });
   s.installer = child;
-  child.stdout?.on('data', (d: Buffer) => pushLog(d.toString('utf8')));
-  child.stderr?.on('data', (d: Buffer) => pushLog(d.toString('utf8')));
-  const end = (err: string | null) => {
+  const now = Date.now();
+  s.install = { step: 'Khởi động trình cài', stepNo: 0, startedAt: now, stepStartedAt: now, endedAt: null, ok: null };
+  const out = lineFeeder();
+  const err = lineFeeder();
+  child.stdout?.on('data', out.push);
+  child.stderr?.on('data', err.push);
+  const end = (msg: string | null) => {
     if (s.installer !== child) return;
+    out.flush(); err.flush();
     s.installer = null;
     s.gpu = undefined; // dò lại: có thể vừa cắm card / cài driver
-    s.error = err;
-    s.phase = err ? 'error' : 'stopped';
+    s.error = msg;
+    s.phase = msg ? 'error' : 'stopped';
+    if (s.install) { s.install.endedAt = Date.now(); s.install.ok = !msg; }
   };
   child.on('error', (e) => end(`Không chạy được trình cài đặt: ${e.message}`));
-  child.on('exit', (code) => end(code === 0 ? null : 'Cài engine thất bại — xem log bên dưới.'));
+  // 'close' chứ không 'exit': chờ đọc hết stdout, dòng "✅ Xong" cuối mới vào log.
+  child.on('close', (code) => {
+    const last = [...s.log].reverse().find((l) => l.startsWith('❌'));
+    end(code === 0 ? null : `Cài engine thất bại${last ? `: ${last.replace(/^❌\s*/, '')}` : ''} — xem nhật ký bên dưới.`);
+  });
 }
 
 // ── Model ────────────────────────────────────────────────────────────────────
@@ -447,7 +479,7 @@ export function engineView(): EngineView {
   const installed = isInstalled();
   const phase: EnginePhase = s.installer ? 'installing' : !installed ? (s.phase === 'error' ? 'error' : 'absent') : s.phase;
   return {
-    phase, error: s.error, device, gpu, tag: st?.tag ?? null, log: s.log.slice(-60), packs,
+    phase, error: s.error, device, gpu, tag: st?.tag ?? null, log: s.log.slice(-60), install: s.install ?? null, packs,
     tools: ([...TOOLS.map((t) => t.id), 'select'] as ToolId[]).map((id) => ({ id, ...toolState(id, packs) })),
     busy: s.busy > 0, idleStopMin: Math.round(IDLE_STOP_MS / 60_000),
   };

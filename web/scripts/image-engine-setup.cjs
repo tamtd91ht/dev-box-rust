@@ -53,11 +53,29 @@ function run(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
     // uv / git in tiến độ bằng \r — tách cả \r để log trong app không dồn một dòng.
-    const pipe = (buf) => String(buf).split(/\r?\n|\r/).forEach((l) => { if (l.trim()) log(`  ${l.trimEnd()}`); });
-    child.stdout.on('data', pipe);
-    child.stderr.on('data', pipe);
+    // Ghép theo DÒNG, không theo từng mẩu `data`: một mẩu hay cắt giữa dòng, cắt
+    // thẳng thì "Downloading kornia (2.1MiB)" vỡ thành ba dòng vụn trong app.
+    const lineSink = () => {
+      let rest = '';
+      const emit = (l) => { if (l.trim()) log(`  ${l.trimEnd()}`); };
+      return {
+        push: (buf) => {
+          const parts = (rest + String(buf)).split(/\r?\n|\r/);
+          rest = parts.pop() ?? '';
+          parts.forEach(emit);
+        },
+        flush: () => { emit(rest); rest = ''; },
+      };
+    };
+    const out = lineSink();
+    const err = lineSink();
+    child.stdout.on('data', out.push);
+    child.stderr.on('data', err.push);
     child.on('error', reject);
-    child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${path.basename(cmd)} ${args[0] ?? ''} thoát với mã ${code}`))));
+    child.on('close', (code) => {
+      out.flush(); err.flush();
+      code === 0 ? resolve() : reject(new Error(`${path.basename(cmd)} ${args[0] ?? ''} thoát với mã ${code}`));
+    });
   });
 }
 

@@ -253,6 +253,18 @@ export interface PackView {
   models: { label: string; bytes: number; license: string; have: boolean }[];
 }
 
+export interface InstallView {
+  /** Bước trình cài đang làm (dòng "▶ …" gần nhất), vd "Cài torch (cu126)…". */
+  step: string | null;
+  /** Số bước đã bắt đầu (đếm dòng "▶"). */
+  stepNo: number;
+  startedAt: number;
+  stepStartedAt: number;
+  /** null khi đang chạy. */
+  endedAt: number | null;
+  ok: boolean | null;
+}
+
 export interface EngineView {
   phase: EnginePhase;
   error: string | null;
@@ -262,6 +274,8 @@ export interface EngineView {
   tag: string | null;
   /** Vài chục dòng log cuối (cài đặt / khởi động). */
   log: string[];
+  /** Lượt cài gần nhất (kể cả đang chạy) — null khi server chưa cài lần nào từ lúc bật. */
+  install: InstallView | null;
   packs: PackView[];
   tools: { id: ToolId; ready: boolean; reason: string | null }[];
   busy: boolean;

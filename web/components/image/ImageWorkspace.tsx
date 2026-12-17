@@ -179,6 +179,15 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
     return () => { stop = true; if (t) clearTimeout(t); };
   }, [visible, fast]);
 
+  // Cài xong (hoặc hỏng) lúc hộp thoại Engine đang đóng → mở lại cho người dùng
+  // thấy kết quả, khỏi phải đoán "cài được chưa".
+  const prevPhase = useRef<EngineView['phase'] | null>(null);
+  useEffect(() => {
+    const ph = engine?.phase ?? null;
+    if (prevPhase.current === 'installing' && ph && ph !== 'installing') setShowEngine(true);
+    prevPhase.current = ph;
+  }, [engine?.phase]);
+
   // ── tài liệu ───────────────────────────────────────────────────────────────
   const fit = useCallback((w: number, h: number) => {
     const st = stageRef.current;

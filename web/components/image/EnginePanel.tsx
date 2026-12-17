@@ -12,6 +12,38 @@ const PHASE_LABEL: Record<EngineView['phase'], string> = {
   absent: 'Chưa cài', installing: 'Đang cài…', stopped: 'Đang tắt', starting: 'Đang khởi động…', running: 'Đang chạy', error: 'Lỗi',
 };
 
+/** 75 giây → "1 phút 15 giây". */
+function fmtDur(ms: number): string {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  const m = Math.floor(sec / 60);
+  return m ? `${m} phút ${sec % 60} giây` : `${sec} giây`;
+}
+
+/** Khung tiến độ lúc đang cài: bước đang làm, đã chạy bao lâu, dòng log mới nhất. */
+function InstallProgress({ engine }: { engine: EngineView }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const inst = engine.install;
+  const last = [...engine.log].reverse().find((l) => !l.startsWith('▶'))?.trim();
+  return (
+    <div className="ie-install" role="status" aria-live="polite">
+      <div className="ie-install-head">
+        <span className="ie-spin" aria-hidden />
+        <strong>{inst?.step ? `${inst.stepNo > 0 ? `Bước ${inst.stepNo}: ` : ''}${inst.step}` : 'Đang cài engine…'}</strong>
+      </div>
+      <div className="ie-bar busy"><i /></div>
+      <p className="ie-muted">
+        {inst ? <>Đã chạy {fmtDur(now - inst.startedAt)}{inst.stepNo > 0 && <> · bước này {fmtDur(now - inst.stepStartedAt)}</>}. </> : null}
+        Tổng cộng thường mất 5–15 phút tuỳ mạng. Có thể đóng hộp thoại — việc cài vẫn chạy tiếp.
+      </p>
+      {last && <p className="ie-install-last" title={last}>{last}</p>}
+    </div>
+  );
+}
+
 function Pack({ p, canDownload, act }: { p: PackView; canDownload: boolean; act: (what: 'download' | 'cancel', id: string) => void }) {
   const dl = p.download;
   const pct = dl ? Math.min(100, (dl.done / Math.max(1, dl.total)) * 100) : 0;
@@ -115,6 +147,13 @@ export default function EnginePanel({ engine, onEngine, onClose }: {
               <p className="ie-note">
                 Lần đầu cần tải ComfyUI và thư viện Python (khoảng {engine.gpu ? '4' : '1,5'} GB, mất 5–15 phút tuỳ mạng).
                 Mọi thứ nằm trong <code>data/comfyui</code> của DevBox, không cài gì vào hệ thống.
+              </p>
+            )}
+            {installing && <InstallProgress engine={engine} />}
+            {!installing && engine.install?.ok && installed && (
+              <p className="ie-ok" role="status">
+                ✅ Đã cài xong engine{engine.install.endedAt ? ` (mất ${fmtDur(engine.install.endedAt - engine.install.startedAt)})` : ''}.
+                {' '}Tải gói model bên dưới để bắt đầu dùng.
               </p>
             )}
             {(engine.error || err) && <p className="ie-err" role="alert">{err ?? engine.error}</p>}

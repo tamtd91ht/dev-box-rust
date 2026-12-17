@@ -299,6 +299,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Cài engine: thấy được đang cài tới đâu, và biết khi nào xong.** Trước đây bấm "Cài engine" xong chỉ có chấm
+  vàng "Đang cài…" suốt 10–15 phút. Nhật ký thì vỡ vụn: output được cắt theo từng mẩu dữ liệu chứ không theo dòng, nên
+  "Downloading kornia (2.1MiB)" thành ba dòng. Giờ hộp thoại Engine có khung tiến độ: bước đang làm ("Bước 3: Cài torch
+  (cu126)…"), đã chạy bao lâu (tổng và riêng bước này), dòng nhật ký mới nhất, và ghi rõ đóng hộp thoại thì việc cài
+  vẫn chạy tiếp. Cài xong thì hiện "✅ Đã cài xong engine (mất N phút)"; hỏng thì báo lỗi kèm dòng "❌" cuối của trình
+  cài. Nếu hộp thoại đang đóng lúc cài xong / hỏng, nó tự mở lại. Trình cài (`image-engine-setup.cjs`) và server đều
+  ghép output theo dòng trọn.
+  _Đã kiểm:_ `tsc`, thử phần ghép dòng của trình cài với output cắt giữa dòng. _Chưa kiểm:_ chưa xem khung tiến độ trong
+  app thật (cần mở lại app rồi cài lại / cài lần đầu).
+
 - **Kafka › group đứng im: hết báo "hồi phục" giả sau khi đóng / mở lại app** (cùng bản sửa với
   vhs-infrastructure-monitor). Mốc "offset đứng yên từ lúc nào" của từng partition chỉ nằm trong RAM, nên vòng quét
   đầu sau khi mở lại không thấy group nào đứng im → watch đứng im báo hồi phục, vài phút sau lại cháy lại. Giờ các mốc

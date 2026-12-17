@@ -179,6 +179,20 @@
 .ie-pack-models summary { cursor: pointer; }
 .ie-pack-models ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .ie-pack-models li { display: flex; justify-content: space-between; gap: 10px; }
+.ie-install { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 9px; background: var(--warn-bg); }
+.ie-install p { margin: 0; }
+.ie-install-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.ie-install-last {
+  font-family: var(--mono); font-size: 11px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ie-spin {
+  width: 12px; height: 12px; flex: none; border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--warn) 35%, transparent); border-top-color: var(--warn);
+  animation: ie-rot .8s linear infinite;
+}
+@keyframes ie-rot { to { transform: rotate(360deg); } }
+p.ie-ok { margin: 0; padding: 8px 10px; border-radius: 9px; background: var(--ok-bg); color: var(--text); font-size: 12px; line-height: 18px; }
 .ie-log {
   margin: 6px 0 0; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: 9px; background: var(--bg-0);
   font-family: var(--mono); font-size: 11px; line-height: 16px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted);
