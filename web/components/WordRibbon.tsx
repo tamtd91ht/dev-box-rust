@@ -86,6 +86,8 @@ const W = {
   rowBelow: <svg viewBox="0 0 32 32"><rect x="5" y="4" width="22" height="14" fill="#fff" stroke="#8a8a8a" /><path d="M5 11h22M12.3 4v14M19.6 4v14" stroke="#bdbdbd" /><rect x="5" y="21" width="22" height="7" fill="#c9daf8" stroke="#2b579a" /></svg>,
   colLeft: <svg viewBox="0 0 32 32"><rect x="14" y="5" width="14" height="22" fill="#fff" stroke="#8a8a8a" /><path d="M21 5v22M14 12.3h14M14 19.6h14" stroke="#bdbdbd" /><rect x="4" y="5" width="7" height="22" fill="#c9daf8" stroke="#2b579a" /></svg>,
   colRight: <svg viewBox="0 0 32 32"><rect x="4" y="5" width="14" height="22" fill="#fff" stroke="#8a8a8a" /><path d="M11 5v22M4 12.3h14M4 19.6h14" stroke="#bdbdbd" /><rect x="21" y="5" width="7" height="22" fill="#c9daf8" stroke="#2b579a" /></svg>,
+  para: <svg viewBox="0 0 32 32"><path d="M4 6h24M4 11h16M4 16h24M4 21h16M4 26h24" stroke="currentColor" strokeWidth="1.6" /><text x="22" y="14" fontSize="11" fontWeight="700" fill="#2b579a">¶</text></svg>,
+  styles: <svg viewBox="0 0 32 32"><rect x="3" y="6" width="26" height="20" rx="1.5" fill="#fff" stroke="#8a8a8a" /><text x="6" y="20" fontSize="11" fontWeight="600" fill="#2b579a">Aa</text><path d="M20 12h6M20 16h6M20 20h4" stroke="#bdbdbd" /></svg>,
   doc: <svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="2" fill="#2b579a" /><text x="3.2" y="12" fontSize="10" fontWeight="700" fill="#fff">W</text></svg>,
 };
 
@@ -231,7 +233,7 @@ export default function WordRibbon(p: WordRibbonProps) {
   const body: Record<Exclude<Tab, 'File'>, ReactNode> = {
     Home: (
       <>
-        <Group label="Clipboard">
+        <Group label="Clipboard" icon={I.paste}>
           <Btn big icon={I.paste} label="Paste" title="Paste (Ctrl+V)" run={() => void paste()} />
           <div className="xl-col">
             <Btn icon={I.cut} label="Cut" title="Cut (Ctrl+X)" run={() => clip('cut')} />
@@ -239,7 +241,7 @@ export default function WordRibbon(p: WordRibbonProps) {
           </div>
         </Group>
 
-        <Group label="Font">
+        <Group label="Font" icon={I.font}>
           <div className="xl-rows">
             <div className="xl-row">
               <select className="xl-select font" disabled={off} value={run?.ff ?? ''} title={`Font — ${targetLabel}`}
@@ -277,7 +279,7 @@ export default function WordRibbon(p: WordRibbonProps) {
           </div>
         </Group>
 
-        <Group label="Paragraph">
+        <Group label="Paragraph" icon={W.para}>
           <div className="xl-rows">
             <div className="xl-row">
               <Btn icon={W.bullets} title="Bullets" on={para?.list === 'bullet'} disabled={off} run={() => setList('bullet')} />
@@ -302,7 +304,7 @@ export default function WordRibbon(p: WordRibbonProps) {
           </div>
         </Group>
 
-        <Group label="Styles">
+        <Group label="Styles" icon={W.styles}>
           <div className="wd-styles">
             {STYLES.map((s) => (
               <button key={s.v} type="button" className={`wd-style${style === s.v ? ' on' : ''}`} disabled={off}
@@ -315,7 +317,7 @@ export default function WordRibbon(p: WordRibbonProps) {
           </div>
         </Group>
 
-        <Group label="Editing">
+        <Group label="Editing" icon={I.find}>
           <div className="xl-col">
             <Btn icon={<svg viewBox="0 0 16 16"><circle cx="9.5" cy="6" r="3.8" fill="none" stroke="#2b579a" strokeWidth="1.4" /><path d="m7 9-5 5" stroke="#2b579a" strokeWidth="1.8" /></svg>}
               label="Find" title="Find (Ctrl+F)" run={p.onFind} />
@@ -327,17 +329,17 @@ export default function WordRibbon(p: WordRibbonProps) {
 
     Insert: (
       <>
-        <Group label="Pages">
+        <Group label="Pages" icon={W.pageBreak}>
           <Btn big icon={W.newPara} label="New Paragraph" title="Insert an empty paragraph below the selection" run={p.onInsertPara} />
           <Btn big icon={W.pageBreak} label="Page Break" title="Start the next page after the selected block" run={p.onPageBreak} />
         </Group>
-        <Group label="Tables">
+        <Group label="Tables" icon={I.table}>
           <Btn big icon={I.table} label="Table" title="Insert a table below the selection" run={p.onInsertTable} />
         </Group>
-        <Group label="Illustrations">
+        <Group label="Illustrations" icon={W.picture}>
           <Btn big icon={W.picture} label="Pictures" title="Insert a PNG / JPEG / GIF / BMP picture (max 8 MB)" run={p.onInsertImage} />
         </Group>
-        <Group label="Header & Footer">
+        <Group label="Header & Footer" icon={W.header}>
           <Btn big icon={W.header} label="Header" title="Edit the page header" run={p.onHeader} />
           <Btn big icon={W.footer} label="Footer" title="Edit the page footer" run={p.onFooter} />
           <Btn big icon={W.pageNum} label="Page Number" title="Add an automatic page number to the footer" run={p.onFooter} />
@@ -347,13 +349,13 @@ export default function WordRibbon(p: WordRibbonProps) {
 
     Layout: (
       <>
-        <Group label="Page Setup" launcher={p.onPageSetup}>
+        <Group label="Page Setup" icon={W.margins} launcher={p.onPageSetup}>
           <Btn big icon={W.margins} label="Margins" title="Page margins" run={p.onPageSetup} />
           <Btn big icon={W.orient} label="Orientation" title="Portrait / landscape" run={p.onPageSetup} />
           <Btn big icon={W.size} label="Size" title="Paper size (A4, Letter…)" run={p.onPageSetup} />
           <Btn big icon={W.pageBreak} label="Breaks" title="Insert a page break" run={p.onPageBreak} />
         </Group>
-        <Group label="Paragraph">
+        <Group label="Paragraph" icon={W.para}>
           <div className="xl-rows wd-layout-rows">
             <div className="xl-row">
               <span className="wd-lbl">Indent</span>
@@ -373,7 +375,7 @@ export default function WordRibbon(p: WordRibbonProps) {
             </div>
           </div>
         </Group>
-        <Group label="Arrange">
+        <Group label="Arrange" icon={W.orient}>
           <div className="xl-col">
             <Btn icon={W.up} label="Move Up" title="Move the selected block up" disabled={!p.canMoveUp} run={() => p.onMove(-1)} />
             <Btn icon={W.down} label="Move Down" title="Move the selected block down" disabled={!p.canMoveDown} run={() => p.onMove(1)} />
@@ -385,21 +387,21 @@ export default function WordRibbon(p: WordRibbonProps) {
 
     View: (
       <>
-        <Group label="Views">
+        <Group label="Views" icon={W.printLayout}>
           <Btn big icon={W.printLayout} label="Print Layout" title="Page exactly as sized in the file" on={p.width === 'page'} run={() => p.onWidth('page')} />
           <Btn big icon={W.wide} label="Wide" title="Wider page (~1180px), narrower on-screen margins" on={p.width === 'wide'} run={() => p.onWidth('wide')} />
           <Btn big icon={W.webLayout} label="Web Layout" title="Page fills the whole window" on={p.width === 'full'} run={() => p.onWidth('full')} />
         </Group>
-        <Group label="Show">
+        <Group label="Show" icon={W.nav}>
           <Btn big icon={W.nav} label="Navigation Pane" title="Headings outline on the left" on={p.outlineOpen} run={p.onToggleOutline} />
         </Group>
-        <Group label="Zoom">
+        <Group label="Zoom" icon={I.zoom}>
           <Btn big icon={I.zoom} label="Zoom In" title="Zoom in (Ctrl +)" disabled={p.zoom >= ZOOM_MAX} run={() => p.onZoom(1)} />
           <Btn big icon={W.oneHundred} label="100%" title="Back to 100% (Ctrl 0)" on={p.zoom === 100} run={p.onZoomReset} />
           <Btn big icon={<svg viewBox="0 0 32 32"><circle cx="14" cy="14" r="8" fill="none" stroke="currentColor" strokeWidth="2" /><path d="m20 20 7 7M10 14h8" stroke="currentColor" strokeWidth="2.4" /></svg>}
             label="Zoom Out" title="Zoom out (Ctrl −)" disabled={p.zoom <= ZOOM_MIN} run={() => p.onZoom(-1)} />
         </Group>
-        <Group label="Print">
+        <Group label="Print" icon={W.print}>
           <Btn big icon={W.print} label="Print / PDF" title="Print, or choose “Save as PDF” (Ctrl+P)" run={p.onPrint} />
         </Group>
       </>
@@ -407,20 +409,20 @@ export default function WordRibbon(p: WordRibbonProps) {
 
     Table: (
       <>
-        <Group label="Rows & Columns">
+        <Group label="Rows & Columns" icon={W.rowAbove}>
           <Btn big icon={W.rowAbove} label="Insert Above" run={() => p.onTableRow('above')} />
           <Btn big icon={W.rowBelow} label="Insert Below" run={() => p.onTableRow('below')} />
           <Btn big icon={W.colLeft} label="Insert Left" run={() => p.onTableCol('left')} />
           <Btn big icon={W.colRight} label="Insert Right" run={() => p.onTableCol('right')} />
         </Group>
-        <Group label="Delete">
+        <Group label="Delete" icon={I.del}>
           <div className="xl-col">
             <Btn icon={W.trash} label="Delete Row" run={p.onTableRowDelete} />
             <Btn icon={W.trash} label="Delete Column" run={p.onTableColDelete} />
             <Btn icon={W.trash} label="Delete Table" disabled={!p.canDelete} run={p.onDeleteBlock} />
           </div>
         </Group>
-        <Group label="Borders">
+        <Group label="Borders" icon={W.borders}>
           <Btn big icon={W.borders} label="Borders" title="Show / hide the table grid lines" run={p.onTableBorder} />
         </Group>
       </>
