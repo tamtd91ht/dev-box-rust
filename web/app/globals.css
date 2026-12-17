@@ -10885,6 +10885,86 @@ textarea.fc-sub-note { min-height: 0; font-family: inherit; }
 .xl-bs-file { font-size: 14px; margin-bottom: 8px; }
 .xl-bs-kind { font-size: 11px; color: var(--xl-muted); border: 1px solid var(--xl-rib-brd); padding: 0 6px; margin-left: 6px; }
 
+/* ── Excel: thanh tiêu đề xanh (theme Colorful của Office desktop) ── */
+.xl-title.xl-title-green { height: 34px; background: var(--xl-green); color: #fff; }
+.xl-title-green .xl-qbtn { color: #fff !important; }
+.xl-title-green .xl-qbtn:hover:not(:disabled) { background: rgba(255, 255, 255, .18); }
+.xl-title-green .xl-qbtn:disabled { opacity: .5; }
+.xl-title-green .xl-title-name { font-size: 12.5px; color: #fff; }
+.xl-app-ico {
+  display: inline-grid; place-items: center; width: 20px; height: 20px; margin: 0 2px 0 2px; border-radius: 3px;
+  background: #fff; color: var(--xl-green); font: 700 12px/1 "Segoe UI", sans-serif;
+}
+.xl-title-green .xl-dirty { color: #fff; background: rgba(0, 0, 0, .22); font-weight: 600; }
+.xl-saved { font-size: 11px; color: rgba(255, 255, 255, .85); }
+.xl-saved::before { content: "✓ "; }
+.xl-title-save {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 12px; border: 0; border-radius: 3px;
+  background: #fff; color: var(--xl-green) !important; font-weight: 600 !important; cursor: pointer;
+}
+.xl-title-save:hover:not(:disabled) { background: #e9f3ee; }
+.xl-title-save:disabled { background: rgba(255, 255, 255, .25); color: rgba(255, 255, 255, .75) !important; opacity: 1 !important; }
+.xl-title-save svg { width: 14px; height: 14px; }
+
+/* Nhóm ribbon đã thu gọn (cửa sổ hẹp): một nút lớn mang tên nhóm */
+.xl-gcol { align-self: stretch; display: flex; align-items: center; padding: 0 2px; border-right: 1px solid var(--xl-rib-brd); }
+.xl-gbtn { width: 58px; }
+.xl-ribbon .xl-gpop { left: auto; right: 0; overflow: visible; max-height: none; padding: 0; min-width: 0; background: var(--xl-rib); }
+.xl-gpop .xl-group { border-right: 0; min-height: 90px; padding-bottom: 2px; }
+
+/* Thông báo nhỏ phía trên bảng tính (đã nạp lại, lỗi…) */
+.xl-notice {
+  display: flex; align-items: center; gap: 10px; padding: 5px 10px; font-size: 12px;
+  background: #e9f3ee; color: #1e5e3a; border-bottom: 1px solid #c9e2d4;
+}
+.xl-notice.err { background: #fde7e9; color: #a4262c; border-color: #f3c3c7; white-space: pre-wrap; }
+.xl-notice button { margin-left: auto; border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0 4px; box-shadow: none; }
+
+/* Trang File (backstage): phủ cả vùng bảng tính như Excel */
+.xl-mode .univer-wrap:has(.xl-backstage) > .xl-shell { flex: 1; min-height: 0; }
+.xl-mode .univer-wrap:has(.xl-backstage) > .univer-body { flex: 0 0 0; min-height: 0; visibility: hidden; }
+.xl-mode .xl-backstage { flex: 1; min-height: 0; max-height: none; background: #fff; }
+.xl-bs-menu button.on { background: rgba(0, 0, 0, .18); font-weight: 600; }
+.xl-bs-menu button:disabled { opacity: .55; }
+.xl-bs-back { margin-bottom: 6px; }
+.xl-bs-sep { height: 1px; margin: 6px 22px; background: rgba(255, 255, 255, .3); }
+.xl-bs-info h4 { margin: 18px 0 6px; font-size: 13px; font-weight: 600; color: var(--xl-muted); }
+.xl-bs-path { display: flex; align-items: center; gap: 8px; margin: 2px 0 14px; }
+.xl-bs-path code {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 12px Consolas, monospace; background: #f3f3f3; border: 1px solid var(--xl-rib-brd); padding: 3px 8px;
+}
+.xl-bs-path button, .xl-bs-browse, .xl-bs-recent button { border: 1px solid var(--xl-rib-brd); background: #fff; cursor: pointer; border-radius: 2px; }
+.xl-bs-path button { flex: none; height: 24px; padding: 0 10px; }
+.xl-bs-path button:hover, .xl-bs-browse:hover, .xl-bs-recent button:hover:not(:disabled) { background: #e9f3ee; border-color: var(--xl-green); }
+.xl-bs-props { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0 0 14px; font-size: 12.5px; }
+.xl-bs-props dt { color: var(--xl-muted); }
+.xl-bs-props dd { margin: 0; }
+.xl-bs-info p { margin: 0 0 8px; max-width: 720px; line-height: 1.5; }
+.xl-bs-warn { color: #a4262c; font-weight: 600; }
+.xl-bs-muted { color: var(--xl-muted); }
+.xl-bs-browse { display: flex; align-items: center; gap: 12px; width: min(420px, 100%); padding: 10px 14px; text-align: left; }
+.xl-bs-browse-ico { font-size: 24px; }
+.xl-bs-browse b, .xl-bs-rname b { display: block; font-size: 13px; font-weight: 600; }
+.xl-bs-browse small, .xl-bs-rname small { display: block; color: var(--xl-muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xl-bs-recent { display: flex; flex-direction: column; gap: 2px; max-width: 720px; }
+.xl-bs-recent button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px 10px; text-align: left; border-color: transparent; }
+.xl-bs-recent button.cur { background: #f3f3f3; opacity: 1 !important; }
+.xl-bs-rname { flex: 1; min-width: 0; }
+.xl-bs-fico {
+  flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 3px;
+  background: var(--xl-green); color: #fff; font: 700 13px/1 "Segoe UI", sans-serif;
+}
+.xl-bs-fico.csv { background: #5c6b73; font-size: 9px; }
+.xl-bs-tag { font-size: 11px; color: var(--xl-green); border: 1px solid var(--xl-green); border-radius: 10px; padding: 0 8px; }
+
+/* Màn hình chào của Excel */
+.office-hero-ico.xl { color: #fff; background: #217346; border-color: #217346; font: 700 30px/1 "Segoe UI", sans-serif; }
+.office-recent-item { display: flex; align-items: center; gap: 4px; }
+.office-recent-item .office-recent-row { flex: 1; min-width: 0; }
+.office-recent-x { opacity: 0; }
+.office-recent-item:hover .office-recent-x, .office-recent-x:focus-visible { opacity: 1; }
+
 /* Word: ảnh trong đoạn (hiển thị) */
 .word-img { display: block; max-width: 100%; height: auto; margin: 4px auto; }
 

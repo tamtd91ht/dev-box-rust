@@ -10,12 +10,19 @@
 // (executeCommand / Facade API) — không giữ dữ liệu bảng tính, nên undo/redo,
 // lưu, so sánh thay đổi vẫn đi đúng đường cũ.
 //
-// Tính năng Excel nào Univer chưa có (Draw, Format as Table, indent…) thì nút
-// vẫn hiện cho đúng bố cục nhưng mờ đi, tooltip nói rõ là chưa hỗ trợ.
+// Tính năng Excel nào Univer chưa có (Format as Table, indent…) thì nút vẫn hiện
+// cho đúng bố cục nhưng mờ đi, tooltip nói rõ là chưa hỗ trợ. Tab nào trống trơn
+// (Draw) thì bỏ hẳn, không bày ra một dải toàn nút mờ.
+//
+// Thanh tiêu đề XANH như Excel bản desktop (theme Colorful): Quick Access (Lưu /
+// Hoàn tác / Làm lại) bên trái, tên file giữa, số thay đổi chưa lưu + nút Save bên
+// phải — chỉ MỘT nút Save, ai nhìn cũng thấy. Trang File là "backstage": Info
+// (đường dẫn, dung lượng, lưu được gì), New, Open (file gần đây), Save, Reload,
+// Open in desktop Excel, Close.
 
 import { Children, Fragment, isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { createUniver } from '@univerjs/presets';
-import { ColorPicker } from '../SheetFormatBar';
+import { ColorPicker } from '../ColorPicker';
 
 type Api = ReturnType<typeof createUniver>['univerAPI'];
 
@@ -85,7 +92,7 @@ const STYLE_GALLERY: { section: string; items: StyleDef[] }[] = [
     { label: 'Percent', numfmt: '0%' },
   ] },
 ];
-const TABS = ['File', 'Home', 'Insert', 'Draw', 'Page Layout', 'Formulas', 'Data', 'Review', 'View', 'Help'] as const;
+const TABS = ['File', 'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Review', 'View', 'Help'] as const;
 type Tab = typeof TABS[number];
 const COLLAPSE_KEY = 'sheet.xl.ribbonCollapsed';
 const NA = 'Not available in this editor yet';
@@ -181,6 +188,8 @@ export const I = {
   dedupe: <svg viewBox="0 0 32 32"><rect x="4" y="5" width="24" height="22" fill="#fff" stroke="#8a8a8a" /><path d="M4 11h24M4 16.5h24M4 22h24" stroke="#bdbdbd" /><rect x="5" y="12" width="22" height="4" fill="#c9daf8" /><rect x="5" y="17.5" width="22" height="4" fill="#c9daf8" /><path d="m19 14 7 7m0-7-7 7" stroke="#d13438" strokeWidth="2" /></svg>,
   checkbox: <svg viewBox="0 0 32 32"><rect x="5" y="5" width="22" height="22" rx="3" fill="#fff" stroke="#8a8a8a" strokeWidth="1.5" /><path d="m10 16 5 5 8-10" fill="none" stroke="#217346" strokeWidth="3" /></svg>,
   dropdown: <svg viewBox="0 0 32 32"><rect x="3" y="8" width="26" height="12" rx="2" fill="#fff" stroke="#8a8a8a" /><path d="M7 14h10" stroke="#8a8a8a" strokeWidth="2" /><path d="m21 12 3 3 3-3" fill="none" stroke="#2b7bd6" strokeWidth="2" /><path d="M7 24h18M7 28h12" stroke="#bdbdbd" strokeWidth="2" /></svg>,
+  font: <svg viewBox="0 0 32 32"><text x="3" y="22" fontSize="18" fontWeight="700" fontFamily="Calibri, sans-serif" fill="currentColor">A</text><rect x="3" y="25" width="16" height="4" fill="#d13438" /><text x="18" y="22" fontSize="11" fill="currentColor">a</text></svg>,
+  numfmt: <svg viewBox="0 0 32 32"><rect x="3" y="7" width="26" height="18" rx="2" fill="#fff" stroke="#8a8a8a" /><text x="6" y="21" fontSize="11" fontWeight="600" fill="#217346">$%</text><text x="20" y="21" fontSize="9" fill="currentColor">.0</text></svg>,
   lock: <svg viewBox="0 0 32 32"><rect x="7" y="14" width="18" height="14" rx="2" fill="#f0b24a" stroke="#8a6d2b" /><path d="M11 14V9a5 5 0 0 1 10 0v5" fill="none" stroke="#6b6b6b" strokeWidth="2.4" /><circle cx="16" cy="21" r="2" fill="#6b4f10" /></svg>,
 };
 
@@ -290,22 +299,47 @@ function StyleBtn({ s, onPick, disabled }: { s: StyleDef; onPick: (s: StyleDef) 
 export const toItems = (node: ReactNode): ReactNode[] =>
   Children.toArray(isValidElement(node) && node.type === Fragment ? (node.props as { children?: ReactNode }).children : node);
 
-const MORE_W = 40;      // nút "…"
+const COLLAPSED_W = 62; // nút của một nhóm đã thu gọn
 const COLLAPSE_W = 30;  // nút ⌃ thu ribbon
 
-/** Ribbon MỘT dòng như Excel: đo chiều rộng thật của từng nhóm, nhóm nào không
- *  đủ chỗ thì giấu vào nút "…" ở cuối (bấm ra menu xếp dọc các nhóm đó). Chiều
- *  rộng từng nhóm nhớ theo tab; nhóm chưa đo thì hiện hết một lượt để đo rồi cắt
- *  (chạy trong layout effect nên không nháy). */
+/** Nhãn + icon của một nhóm (props của <Group>) — để vẽ nút khi nhóm bị thu gọn. */
+function groupMeta(node: ReactNode): { label: string; icon?: ReactNode } {
+  if (isValidElement(node)) {
+    const p = node.props as { label?: unknown; icon?: ReactNode };
+    if (typeof p.label === 'string') return { label: p.label, icon: p.icon };
+  }
+  return { label: 'More' };
+}
+
+/** Nhóm đã thu gọn: một nút lớn mang tên nhóm, bấm ra đúng nhóm đó (như Excel khi cửa sổ hẹp). */
+function CollapsedGroup({ node }: { node: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const ref = useOutside(open, close);
+  const { label, icon } = groupMeta(node);
+  return (
+    <div className="xl-drop xl-gcol" ref={ref}>
+      <button type="button" className={`xl-btn big xl-gbtn${open ? ' on' : ''}`} onMouseDown={keep}
+        onClick={() => setOpen((o) => !o)} title={label} aria-expanded={open}>
+        <span className="xl-ico">{icon ?? I.format}</span>
+        <span className="xl-lbl">{label}<span className="xl-caret">⌄</span></span>
+      </button>
+      {open && <div className="xl-menu xl-gpop" role="group" aria-label={label}>{node}</div>}
+    </div>
+  );
+}
+
+/** Ribbon MỘT dòng như Excel: đo chiều rộng thật của từng nhóm; thiếu chỗ thì thu
+ *  gọn các nhóm từ PHẢI sang TRÁI, mỗi nhóm thành một nút mang tên nó (bấm ra đúng
+ *  nhóm đó) — không dồn chung vào một nút "…" khó đoán. Chiều rộng từng nhóm nhớ
+ *  theo tab; nhóm chưa đo thì hiện hết một lượt để đo rồi cắt (chạy trong layout
+ *  effect nên không nháy). */
 export function Ribbon({ label, items, onCollapse }: { label: string; items: ReactNode[]; onCollapse: () => void }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
   const cache = useRef<Record<string, number[]>>({});
   const [cut, setCut] = useState(items.length);
   const [, bump] = useState(0);
-  const [more, setMore] = useState(false);
-  const closeMore = useCallback(() => setMore(false), []);
-  const moreRef = useOutside(more, closeMore);
 
   useEffect(() => {
     const el = ref.current;
@@ -320,18 +354,17 @@ export function Ribbon({ label, items, onCollapse }: { label: string; items: Rea
     if (!el) return;
     const widths = (cache.current[label] ??= []);
     itemRefs.current.forEach((n, i) => { if (n) widths[i] = n.offsetWidth; });
-    const fit = (avail: number) => {
-      let total = 0;
-      for (let i = 0; i < items.length; i++) {
-        if (widths[i] == null) return items.length; // chưa đo → hiện hết để đo
-        total += widths[i];
-        if (total > avail) return i;
-      }
-      return items.length;
-    };
     const avail = el.clientWidth - COLLAPSE_W;
-    let next = fit(avail);
-    if (next < items.length) next = fit(avail - MORE_W);
+    let next = items.length;
+    if (widths.slice(0, items.length).some((w) => w == null) || widths.length < items.length) {
+      next = items.length; // chưa đo hết → hiện hết để đo
+    } else {
+      let total = widths.slice(0, items.length).reduce((a, b) => a + b, 0);
+      while (next > 0 && total > avail) {
+        next--;
+        total += COLLAPSED_W - widths[next];
+      }
+    }
     if (next !== cut) setCut(next);
   });
 
@@ -341,20 +374,22 @@ export function Ribbon({ label, items, onCollapse }: { label: string; items: Rea
       {items.slice(0, cut).map((it, i) => (
         <div key={i} className="xl-item" ref={(n) => { itemRefs.current[i] = n; }}>{it}</div>
       ))}
-      {cut < items.length && (
-        <div className="xl-drop xl-more-wrap" ref={moreRef}>
-          <button type="button" className={`xl-btn xl-more${more ? ' on' : ''}`} onMouseDown={keep} onClick={() => setMore((o) => !o)}
-            title="More commands">…</button>
-          {more && <div className="xl-menu xl-more-menu" role="menu">{items.slice(cut)}</div>}
+      {items.slice(cut).map((it, i) => (
+        <div key={`c${cut + i}`} className="xl-item">
+          <CollapsedGroup node={it} />
         </div>
-      )}
+      ))}
       <span style={{ flex: 1 }} />
       <button type="button" className="xl-collapse" onClick={onCollapse} title="Collapse the Ribbon (Ctrl+F1)">⌃</button>
     </div>
   );
 }
 
-export function Group({ label, children, launcher }: { label: string; children: ReactNode; launcher?: () => void }) {
+export function Group({ label, children, launcher }: {
+  label: string; children: ReactNode; launcher?: () => void;
+  /** Icon của nút khi nhóm bị thu gọn (ribbon hẹp) — Ribbon đọc qua props. */
+  icon?: ReactNode;
+}) {
   return (
     <div className="xl-group">
       <div className="xl-group-body">{children}</div>
@@ -366,12 +401,20 @@ export function Group({ label, children, launcher }: { label: string; children: 
   );
 }
 
+/** Trang đang mở bên phải của trang File. */
+type BsPage = 'info' | 'open';
+
 export default function ExcelRibbon({
-  api, fileName, kind, dirty, saving, canSave, saveTitle, info,
-  onSave, onExit, onOpenExternal, onOpenFile, onReload,
+  api, fileName, filePath, recent, allowWrite, kind, dirty, saving, canSave, saveTitle, info,
+  onSave, onOpenExternal, onOpenFile, onOpenPath, onNew, onClose, onReload,
 }: {
   api: Api | null;
   fileName: string;
+  /** Đường dẫn đầy đủ (trang File › Info). */
+  filePath: string;
+  /** File gần đây (trang File › Open). */
+  recent: string[];
+  allowWrite: boolean;
   kind: 'xlsx' | 'csv';
   dirty: number;
   saving: boolean;
@@ -380,12 +423,23 @@ export default function ExcelRibbon({
   /** Ghi chú hiện trong trang File (lưu được gì, dung lượng…). */
   info: ReactNode;
   onSave: () => void;
-  onExit: () => void;
   onOpenExternal: () => void;
   onOpenFile: () => void;
+  onOpenPath: (p: string) => void;
+  onNew: () => void;
+  onClose: () => void;
   onReload: () => void;
 }) {
   const [tab, setTab] = useState<Tab>('Home');
+  const [bs, setBs] = useState<BsPage>('info');
+  const [copied, setCopied] = useState(false);
+  // Esc đóng trang File như Excel.
+  useEffect(() => {
+    if (tab !== 'File') return;
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setTab('Home'); };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [tab]);
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => { try { setCollapsed(localStorage.getItem(COLLAPSE_KEY) === '1'); } catch { /* bỏ qua */ } }, []);
   const toggleCollapsed = () => setCollapsed((c) => {
@@ -762,7 +816,7 @@ export default function ExcelRibbon({
   /* ── Nội dung từng tab ── */
   const home = (
     <>
-      <Group label="Clipboard">
+      <Group label="Clipboard" icon={I.paste}>
         <Drop big icon={I.paste} label="Paste" disabled={off} split={() => run('univer.command.paste')} title="Paste (Ctrl+V)"
           items={[
             { label: 'Paste', run: () => run('univer.command.paste') },
@@ -779,7 +833,7 @@ export default function ExcelRibbon({
         </div>
       </Group>
 
-      <Group label="Font">
+      <Group label="Font" icon={I.font}>
         <div className="xl-rows">
           <div className="xl-row">
             <select className="xl-select font" disabled={off} value={cell.ff ?? 'Arial'} title="Font"
@@ -822,7 +876,7 @@ export default function ExcelRibbon({
         </div>
       </Group>
 
-      <Group label="Alignment">
+      <Group label="Alignment" icon={I.aCenter}>
         <div className="xl-rows">
           <div className="xl-row">
             <Btn icon={I.aTop} on={cell.vt === V_ALIGN.top} disabled={off} title="Top Align" run={() => run('sheet.command.set-vertical-text-align', { value: V_ALIGN.top })} />
@@ -862,7 +916,7 @@ export default function ExcelRibbon({
         </div>
       </Group>
 
-      <Group label="Number" launcher={off ? undefined : () => run('sheet.operation.open.numfmt.panel')}>
+      <Group label="Number" icon={I.numfmt} launcher={off ? undefined : () => run('sheet.operation.open.numfmt.panel')}>
         <div className="xl-rows">
           <div className="xl-row">
             <Drop label={fmtLabel} disabled={off} title="Number Format"
@@ -880,7 +934,7 @@ export default function ExcelRibbon({
         </div>
       </Group>
 
-      <Group label="Styles">
+      <Group label="Styles" icon={I.cond}>
         <Btn big icon={I.cond} label="Conditional Formatting" disabled={off}
           run={() => run('sheet.operation.open.conditional.formatting.panel')} />
         <Btn big icon={I.table} label="Format as Table" disabled title={`Format as Table — ${NA}`} />
@@ -910,7 +964,7 @@ export default function ExcelRibbon({
         </div>
       </Group>
 
-      <Group label="Cells">
+      <Group label="Cells" icon={I.insert}>
         <Drop big icon={I.insert} label="Insert" disabled={off}
           items={[
             { label: 'Insert Cells… (shift down)', run: () => run('sheet.command.insert-range-move-down-confirm') },
@@ -942,7 +996,7 @@ export default function ExcelRibbon({
           ]} />
       </Group>
 
-      <Group label="Editing">
+      <Group label="Editing" icon={I.sigma}>
         <div className="xl-col">
           <Drop icon={I.sigma} label="AutoSum" disabled={off} split={() => autoSum('SUM')} title="AutoSum (Alt+=)" items={autoSumItems} />
           <Drop icon={I.fill} label="Fill" disabled={off}
@@ -975,10 +1029,6 @@ export default function ExcelRibbon({
     </>
   );
 
-  const placeholder = (what: string) => (
-    <div className="xl-empty">{what} — {NA}. Use the <b>Home</b> tab for formatting.</div>
-  );
-
   const body: Record<Exclude<Tab, 'File'>, ReactNode> = {
     Home: home,
     Insert: (
@@ -1008,7 +1058,6 @@ export default function ExcelRibbon({
         </Group>
       </>
     ),
-    Draw: placeholder('Drawing tools'),
     'Page Layout': (
       <>
         <Group label="Sheet Options">
@@ -1095,17 +1144,21 @@ export default function ExcelRibbon({
   return (
     <div className="xl-shell" ref={shellRef}>
       {/* ── Thanh tiêu đề xanh: Quick Access + tên file ── */}
-      <div className="xl-title">
+      <div className="xl-title xl-title-green">
+        <span className="xl-app-ico" aria-hidden>X</span>
         <div className="xl-qat">
           <button type="button" className="xl-qbtn" onMouseDown={keep} onClick={onSave} disabled={!canSave}
             title={saveTitle}>{saving ? <span className="spinner" aria-hidden /> : I.save}</button>
           <button type="button" className="xl-qbtn" onMouseDown={keep} disabled={off} onClick={() => run('univer.command.undo')} title="Undo (Ctrl+Z)">{I.undo}</button>
           <button type="button" className="xl-qbtn" onMouseDown={keep} disabled={off} onClick={() => run('univer.command.redo')} title="Redo (Ctrl+Y)">{I.redo}</button>
         </div>
-        <div className="xl-title-name" title={fileName}>{fileName}{dirty > 0 ? ' •' : ''} - Excel</div>
+        <div className="xl-title-name" title={filePath}>{fileName} - Excel</div>
         <div className="xl-title-right">
-          {dirty > 0 && <span className="xl-dirty" title="Unsaved changes">{dirty} unsaved</span>}
-          <button type="button" className="xl-title-btn" onClick={onExit} title="Back to the classic grid">Classic grid</button>
+          {dirty > 0 && <span className="xl-dirty" title="Changes not yet written to the file">{dirty.toLocaleString('en')} unsaved change{dirty > 1 ? 's' : ''}</span>}
+          {dirty === 0 && !saving && allowWrite && <span className="xl-saved" title="Everything is written to the file">Saved</span>}
+          <button type="button" className="xl-title-save" onClick={onSave} disabled={!canSave} title={saveTitle}>
+            {saving ? <span className="spinner" aria-hidden /> : I.save} Save
+          </button>
         </div>
       </div>
 
@@ -1114,7 +1167,7 @@ export default function ExcelRibbon({
         {TABS.map((t) => (
           <button key={t} type="button" role="tab" aria-selected={t === tab}
             className={`xl-tab${t === tab ? ' on' : ''}${t === 'File' ? ' file' : ''}`}
-            onClick={() => { setTab(t); if (collapsed && t !== 'File') toggleCollapsed(); }}>{t}</button>
+            onClick={() => { setTab(t); if (t === 'File') setBs('info'); if (collapsed && t !== 'File') toggleCollapsed(); }}>{t}</button>
         ))}
         <div className="xl-tell" ref={qRef}>
           <span aria-hidden>💡</span>
@@ -1134,27 +1187,62 @@ export default function ExcelRibbon({
           )}
         </div>
         <span style={{ flex: 1 }} />
-        <button type="button" className="xl-save" onClick={onSave} disabled={!canSave} title={saveTitle}>
-          {saving ? <span className="spinner" aria-hidden /> : I.save} Save
-        </button>
       </div>
 
       {/* ── Ribbon / trang File ── */}
       {tab === 'File' ? (
         <div className="xl-backstage">
           <div className="xl-bs-menu">
-            <button type="button" onClick={() => setTab('Home')}>← Back</button>
-            <button type="button" onClick={onSave} disabled={!canSave} title={saveTitle}>Save</button>
-            <button type="button" onClick={onReload}>Reload from disk</button>
-            <button type="button" onClick={onOpenFile}>Open…</button>
-            <button type="button" onClick={onOpenExternal}>Open in desktop Excel</button>
-            <button type="button" onClick={onExit}>Classic grid</button>
+            <button type="button" className="xl-bs-back" onClick={() => setTab('Home')} title="Back (Esc)">← Back</button>
+            <button type="button" className={bs === 'info' ? 'on' : ''} onClick={() => setBs('info')}>Info</button>
+            <button type="button" onClick={() => { setTab('Home'); onNew(); }} disabled={!allowWrite}
+              title={allowWrite ? 'Create a blank .xlsx / .csv file' : 'Creating files needs OFFICE_ALLOW_WRITE=true in .env.local'}>New</button>
+            <button type="button" className={bs === 'open' ? 'on' : ''} onClick={() => setBs('open')}>Open</button>
+            <span className="xl-bs-sep" />
+            <button type="button" onClick={() => { onSave(); setTab('Home'); }} disabled={!canSave} title={saveTitle}>Save</button>
+            <button type="button" onClick={() => { setTab('Home'); onReload(); }} title="Discard unsaved changes and read the file again">Reload from disk</button>
+            <button type="button" onClick={onOpenExternal} title="Open this file in Excel / WPS / LibreOffice installed on this computer">Open in desktop Excel</button>
+            <span className="xl-bs-sep" />
+            <button type="button" onClick={onClose}>Close</button>
           </div>
-          <div className="xl-bs-info">
-            <h3>Info</h3>
-            <div className="xl-bs-file">{fileName} <span className="xl-bs-kind">{kind.toUpperCase()}</span></div>
-            {info}
-          </div>
+          {bs === 'info' ? (
+            <div className="xl-bs-info">
+              <h3>Info</h3>
+              <div className="xl-bs-file">{fileName} <span className="xl-bs-kind">{kind.toUpperCase()}</span></div>
+              <div className="xl-bs-path">
+                <code title={filePath}>{filePath}</code>
+                <button type="button" onClick={() => {
+                  void navigator.clipboard?.writeText(filePath).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+                }}>{copied ? 'Copied' : 'Copy path'}</button>
+              </div>
+              {info}
+            </div>
+          ) : (
+            <div className="xl-bs-info">
+              <h3>Open</h3>
+              <button type="button" className="xl-bs-browse" onClick={onOpenFile}>
+                <span className="xl-bs-browse-ico" aria-hidden>📂</span>
+                <span><b>Browse</b><small>Pick an .xlsx or .csv file on this computer</small></span>
+              </button>
+              <h4>Recent</h4>
+              {recent.length === 0 && <p className="xl-bs-muted">Files you open show up here.</p>}
+              <div className="xl-bs-recent">
+                {recent.map((p) => {
+                  const base = p.split(/[\\/]/).pop() ?? p;
+                  const dir = p.slice(0, p.length - base.length).replace(/[\\/]$/, '');
+                  const cur = p === filePath;
+                  return (
+                    <button key={p} type="button" className={cur ? 'cur' : ''} disabled={cur} title={p}
+                      onClick={() => { setTab('Home'); onOpenPath(p); }}>
+                      <span className={`xl-bs-fico${/\.csv$/i.test(p) ? ' csv' : ''}`} aria-hidden>{/\.csv$/i.test(p) ? 'CSV' : 'X'}</span>
+                      <span className="xl-bs-rname"><b>{base}</b><small>{dir}</small></span>
+                      {cur && <span className="xl-bs-tag">Open now</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       ) : !collapsed && (
         <Ribbon label={tab} items={toItems(body[tab])} onCollapse={toggleCollapsed} />

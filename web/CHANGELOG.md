@@ -8,6 +8,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Office › Excel: chỉ còn MỘT giao diện, kiểu Microsoft Excel (Univer).** Bỏ hẳn "lưới tự dựng" từng là mặc định:
+  nó vẽ sai khi có dòng / cột cố định (chữ dòng 1 lấn sang dòng 2, dòng 14–16 bị che sau dòng tiêu đề), và hai giao
+  diện giữ thay đổi chưa lưu ở hai nơi khác nhau. Mở file `.xlsx` / `.csv` giờ vào thẳng giao diện Univer, không còn
+  nút "🧪 Giao diện Excel mới" / "Classic grid". Nâng cấp kèm theo:
+  - Thanh tiêu đề xanh như Excel bản desktop: Lưu / Hoàn tác / Làm lại bên trái, tên file ở giữa, bên phải là
+    "N unsaved changes" (hoặc "✓ Saved") và **một** nút Save duy nhất. Trước đây có hai nút Save ở hai chỗ.
+  - Ribbon thu gọn từng nhóm như Excel: cửa sổ hẹp thì nhóm không đủ chỗ (Editing, Cells, Styles, Number…) thành một
+    nút mang tên nhóm, bấm ra đúng nhóm đó. Trước đây cả đám bị dồn vào một nút "…". Word dùng chung khung ribbon nên
+    cũng được thu gọn kiểu này.
+  - Trang File kiểu backstage, phủ cả vùng bảng tính: **Info** (đường dẫn đầy đủ + nút Copy path, dung lượng, số ô,
+    lưu được gì / chưa lưu được gì), **New**, **Open** (Browse + danh sách file gần đây), Save, Reload from disk,
+    Open in desktop Excel, **Close** (về màn hình chào). Esc để quay lại.
+  - Bỏ tab Draw (không có chức năng nào). Màn hình chào mới; danh sách "Mở gần đây" có nút ✕ để bỏ từng file.
+  - Dọn code: `SheetWorkspace.tsx` từ ~2.960 dòng còn ~370 dòng (chỉ là phần vỏ). Xoá `SheetFormatBar.tsx`,
+    `lib/sheetFill.ts`, `lib/formulaEval.ts`. Nút chọn màu tách ra `components/ColorPicker.tsx`. Route
+    `/api/sheet` giữ nguyên.
+  _Đã kiểm:_ `tsc`, `check:univer`, `check:univer-load`, `check:univer-save`. Chụp màn hình qua Edge headless với
+  `next dev` riêng (cổng 3301): mở file mẫu, ribbon ở 1700 px và 1100 px, bấm nhóm thu gọn, trang File (Info / Open),
+  Back về bảng, gõ một ô → "1 unsaved change" → Ctrl+S → OK → file trên đĩa đổi, tiêu đề về "Saved". _Chưa kiểm:_
+  chưa bấm thử trong app desktop thật. Ribbon Word với kiểu thu gọn mới chưa xem. Gói `fast-formula-parser` (chỉ lưới
+  cũ dùng) vẫn còn trong `package.json`.
+
 - **Xuất Excel (Mongo / ES / PG): chèn cột vào vị trí bất kỳ.** Rê chuột vào khe giữa hai dòng cột (hoặc mép trên dòng
   đầu) → hiện vạch ngang + nút **+**; bấm là có một dòng cột trống đúng chỗ đó, con trỏ nằm sẵn ở ô "Tên cột". Thứ tự
   dòng trong bảng là thứ tự cột trong file nên không phải xoá rồi khai lại. "+ Thêm cột" vẫn thêm vào cuối (tooltip

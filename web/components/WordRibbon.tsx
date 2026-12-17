@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ParaFormat, ParaFormatPatch, RunFormat, RunFormatPatch } from '@/lib/word';
 import { fmtBytes } from '@/lib/sheet';
-import { ColorPicker } from './SheetFormatBar';
+import { ColorPicker } from './ColorPicker';
 import { Btn, Drop, Group, I, Ribbon, keep, toItems, type MenuItem } from './sheet/ExcelRibbon';
 import type { DocWidth } from './WordDocView';
 

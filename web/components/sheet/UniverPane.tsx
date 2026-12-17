@@ -29,17 +29,25 @@ const UniverSheet = dynamic(() => import('./UniverSheet'), {
 const EMPTY: DiffResult = { patch: { sheets: [] }, changed: 0, otherChanges: 0, blockers: [], warnings: [] };
 
 export default function UniverPane({
-  path, version, allowWrite, onDirty, onSaved, onExit, onOpenExternal, onOpenFile, onReload,
+  path, version, sizeBytes, allowWrite, recent, onDirty, onSaved, onOpenExternal, onOpenFile, onOpenPath, onNew, onClose, onReload,
 }: {
   path: string;
   version: number;
+  /** Dung lượng file trên đĩa (trang File › Info). */
+  sizeBytes: number;
   allowWrite: boolean;
-  /** Về lưới cũ. */
-  onExit: () => void;
+  /** File gần đây cho trang File › Open. */
+  recent: string[];
   /** Mở bằng Excel/WPS trên máy. */
   onOpenExternal: () => void;
-  /** Chọn file khác. */
+  /** Chọn file khác (hộp chọn file). */
   onOpenFile: () => void;
+  /** Mở một file trong danh sách gần đây. */
+  onOpenPath: (p: string) => void;
+  /** Tạo bảng tính mới. */
+  onNew: () => void;
+  /** Đóng file, về màn hình chào. */
+  onClose: () => void;
   /** Đọc lại file từ đĩa. */
   onReload: () => void;
   /** Số thay đổi chưa lưu (ô + khác) — cha dùng để cảnh báo khi tải lại / đóng. */
@@ -134,6 +142,9 @@ export default function UniverPane({
       <ExcelRibbon
         api={api}
         fileName={fileName}
+        filePath={path}
+        recent={recent}
+        allowWrite={allowWrite}
         kind={doc?.kind ?? (/\.csv$/i.test(path) ? 'csv' : 'xlsx')}
         dirty={dirty}
         saving={saving}
@@ -142,18 +153,25 @@ export default function UniverPane({
           ? 'Saving is disabled — set OFFICE_ALLOW_WRITE=true in .env.local'
           : blocked ? diff.blockers.join(' ') : dirty === 0 ? 'No changes to save' : `Save (Ctrl+S) — overwrite the file`}
         onSave={() => void save()}
-        onExit={onExit}
         onOpenExternal={onOpenExternal}
         onOpenFile={onOpenFile}
+        onOpenPath={onOpenPath}
+        onNew={onNew}
+        onClose={onClose}
         onReload={onReload}
-        info={doc ? (
+        info={(
           <>
-            <p>{doc.cells.toLocaleString('vi')} ô · {fmtBytes(doc.sizeBytes)}
-              {doc.truncated && <b style={{ color: 'var(--err)' }}> · file quá lớn, đã bỏ bớt phần cuối</b>}</p>
-            <p>Lưu ghi vào file: <b>giá trị, công thức, màu/font/viền/căn lề, số, gộp ô, kích thước, freeze</b>.</p>
-            <p>Conditional formatting, data validation (checkbox, dropdown), ghi chú, hyperlink, bảo vệ vùng, biểu đồ <b>chưa được ghi</b> vào file.</p>
+            <dl className="xl-bs-props">
+              <dt>Size</dt><dd>{fmtBytes(doc?.sizeBytes ?? sizeBytes)}</dd>
+              {doc && <><dt>Cells</dt><dd>{doc.cells.toLocaleString('en')}</dd></>}
+              <dt>Type</dt><dd>{doc?.kind === 'csv' || /\.csv$/i.test(path) ? 'CSV (comma-separated values)' : 'Excel Workbook (.xlsx)'}</dd>
+              <dt>Saving</dt><dd>{allowWrite ? 'Overwrites the file on disk (no backup copy)' : 'Disabled — set OFFICE_ALLOW_WRITE=true in .env.local'}</dd>
+            </dl>
+            {doc?.truncated && <p className="xl-bs-warn">The file is very large — only the first part was loaded.</p>}
+            <p>Saved to the file: <b>values, formulas, font / colour / borders / alignment, number formats, merged cells, row &amp; column sizes, freeze panes</b>.</p>
+            <p>Not saved yet: conditional formatting, data validation (checkbox, dropdown), notes, hyperlinks, protected ranges.</p>
           </>
-        ) : null}
+        )}
       />
       {state.kind === 'loading' && <div className="univer-state"><span className="spinner" aria-hidden /> Đang đọc file…</div>}
       {state.kind === 'error' && <div className="univer-state"><pre className="code" style={{ color: 'var(--err)', whiteSpace: 'pre-wrap' }}>{state.message}</pre></div>}
