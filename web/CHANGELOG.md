@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Ảnh › Làm giúp › Ghép người từ ảnh kèm: hết cảnh "nửa người lơ lửng", mặt mờ, viền quầng.** Xem trên một lượt
+  ghép thật (ảnh 1920×2560, GTX 1050 3 GB): GPU và engine chạy đúng (cu126, fp16). Lỗi nằm ở luồng ghép:
+  - Ảnh kèm cắt ngang người (chỉ có nửa trên) mà trợ lý vẫn đặt khung giữa ảnh, khiến nửa người đè lên đồ vật.
+    Server giờ dò chủ thể bị khung ảnh cắt ở mép nào (`cutEdges`) và ép mép đó dính mép ảnh: đáy khung = đáy ảnh.
+    Khung cao thêm nên chủ thể cũng to lên theo phối cảnh tiền cảnh.
+  - Trợ lý hay thêm bước "Hài hoà" trùm cả người vừa ghép. SD 1.5 trên GPU nhỏ vẽ vùng đó ở 512 rồi phóng lên,
+    nên mặt mờ và đổi nét. `executeAuto` giờ giữ mask chủ thể đã ghép / giữ lại, và mọi bước xoá / vẽ / hài hoà
+    sau đó đều chừa phần bên trong. Bước nằm gọn trong chủ thể thì bỏ qua, có ghi chú.
+  - Khớp tông: thay "nhân gain mũ 0,35" (quá nhẹ) bằng khớp trung bình + độ tương phản từng kênh theo vùng quanh
+    chỗ đặt (`matchTone`, dời 70%, có kẹp).
+  - Khử quầng nền cũ ở viền tóc (`defringe`): pixel alpha loãng lấy màu ước lượng từ phần đặc bên trong.
+  _Đã kiểm:_ `tsc`. Chạy `check:image-auto --plan` trên GTX 1050, phát lại đúng kế hoạch đã cho ra ảnh xấu (insert
+  khung góc dưới phải + harmonize trùm các bé): bước Hài hoà giờ chừa mặt các bé (mặt giữ nét). Chủ thể chạm mép
+  phải của ảnh kèm thì được dồn sát lề phải. Tổng 406 s, đỉnh VRAM 2738 MB. _Chưa đạt / chưa kiểm:_ ảnh kèm thử có
+  người bị **mép bàn che** chứ không bị khung ảnh cắt, nên `cutEdges` không bắt được và các bé vẫn "lơ lửng".
+  Cần thêm cách nhận ra người bị đồ vật che, hoặc bắt trợ lý chọn khung lại. Chưa xem riêng hiệu quả khử quầng và
+  khớp tông trên nhiều ảnh. Chưa thử trong app thật. Chưa làm relight bằng IC-Light (người dùng đã chọn, chưa kịp).
+  Luồng 2 bước mất ~7 phút trên card 3 GB, chậm.
+
 ### Added
 
 - **Office › PowerPoint: mở / sửa / trình chiếu file `.pptx` với giao diện kiểu Microsoft PowerPoint.** Loại tab

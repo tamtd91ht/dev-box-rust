@@ -951,6 +951,76 @@ async function blendEdge(job: Job, getBase: GetBase, v: number, bin: Buffer, w: 
   return (await runTask(job, await getBase(), { tool: 'harmonize', v, mask, prompt, options: { strength: 0.3 }, tag })).version;
 }
 
+/** Chủ thể trong ảnh kèm có bị khung ảnh cắt ngang ở mép nào không (dải matte
+ *  dày dính sát mép, rộng ≥ 25% bề ngang / dọc của chủ thể). */
+function cutEdges(m: Buffer, w: number, h: number, x0: number, x1: number, y0: number, y1: number) {
+  const run = (n: number, at: (k: number) => number) => { let c = 0; for (let k = 0; k < n; k++) if (at(k) > 128) c++; return c; };
+  const sw = x1 - x0 + 1, sh = y1 - y0 + 1;
+  return {
+    bottom: y1 >= h - 2 && run(w, (x) => m[(h - 1) * w + x]) >= sw * 0.25,
+    left: x0 <= 1 && run(h, (y) => m[y * w]) >= sh * 0.25,
+    right: x1 >= w - 2 && run(h, (y) => m[y * w + w - 1]) >= sh * 0.25,
+  };
+}
+
+/** Khớp trung bình / độ lệch chuẩn từng kênh của chủ thể (rgb 3 kênh, trọng số a)
+ *  theo vùng `box` của ảnh nền. Dời 70% về đích, kẹp để không biến màu da. */
+function matchTone(rgb: Buffer, a: Buffer, base: Buffer, bw: number, box: number[]): void {
+  const [x0, y0, x1, y1] = box;
+  const tS = [0, 0, 0], tQ = [0, 0, 0]; let tn = 0;
+  for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) { const i = (y * bw + x) * 3; for (let c = 0; c < 3; c++) { tS[c] += base[i + c]; tQ[c] += base[i + c] ** 2; } tn++; }
+  const sS = [0, 0, 0], sQ = [0, 0, 0]; let sn = 0;
+  for (let p = 0, q = 0; p < a.length; p++, q += 3) if (a[p] > 200) { for (let c = 0; c < 3; c++) { sS[c] += rgb[q + c]; sQ[c] += rgb[q + c] ** 2; } sn++; }
+  if (!tn || sn < 50) return;
+  const k = 0.7;
+  const lut = [0, 1, 2].map((c) => {
+    const tm = tS[c] / tn, sm = sS[c] / sn;
+    const ts = Math.sqrt(Math.max(1, tQ[c] / tn - tm * tm)), ss = Math.sqrt(Math.max(1, sQ[c] / sn - sm * sm));
+    const g = 1 + (Math.min(1.3, Math.max(0.75, ts / ss)) - 1) * k;
+    const dm = Math.min(45, Math.max(-45, (tm - sm) * k));
+    const t = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) t[v] = Math.min(255, Math.max(0, Math.round((v - sm) * g + sm + dm)));
+    return t;
+  });
+  for (let q = 0; q < rgb.length; q += 3) for (let c = 0; c < 3; c++) rgb[q + c] = lut[c][rgb[q + c]];
+}
+
+/** Hộp mờ tách trục (nhanh, O(n)) trên mảng float một kênh. */
+function boxBlur(src: Float32Array, w: number, h: number, r: number): Float32Array {
+  const tmp = new Float32Array(src.length), out = new Float32Array(src.length);
+  for (let y = 0; y < h; y++) {
+    let acc = 0; const o = y * w;
+    for (let x = -r; x <= r; x++) acc += src[o + Math.min(w - 1, Math.max(0, x))];
+    for (let x = 0; x < w; x++) { tmp[o + x] = acc / (2 * r + 1); acc += src[o + Math.min(w - 1, x + r + 1)] - src[o + Math.max(0, x - r)]; }
+  }
+  for (let x = 0; x < w; x++) {
+    let acc = 0;
+    for (let y = -r; y <= r; y++) acc += tmp[Math.min(h - 1, Math.max(0, y)) * w + x];
+    for (let y = 0; y < h; y++) { out[y * w + x] = acc / (2 * r + 1); acc += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x]; }
+  }
+  return out;
+}
+
+/** Khử quầng nền cũ ở viền: pixel có alpha < 250 lấy màu = trung bình có trọng số
+ *  alpha của vùng lân cận (chỉ phần đặc góp màu), hai cỡ lân cận. */
+function defringe(rgb: Buffer, a: Buffer, w: number, h: number): void {
+  const n = w * h, wt = new Float32Array(n);
+  for (let p = 0; p < n; p++) wt[p] = a[p] > 235 ? 1 : 0;
+  const r1 = Math.max(2, Math.round(Math.min(w, h) * 0.006)), r2 = r1 * 4;
+  const W1 = boxBlur(wt, w, h, r1), W2 = boxBlur(wt, w, h, r2);
+  for (let c = 0; c < 3; c++) {
+    const ch = new Float32Array(n);
+    for (let p = 0; p < n; p++) ch[p] = rgb[p * 3 + c] * wt[p];
+    const C1 = boxBlur(ch, w, h, r1), C2 = boxBlur(ch, w, h, r2);
+    for (let p = 0; p < n; p++) {
+      if (a[p] >= 250 || a[p] === 0) continue;
+      const f = W1[p] > 0.02 ? C1[p] / W1[p] : W2[p] > 0.002 ? C2[p] / W2[p] : rgb[p * 3 + c];
+      const t = a[p] / 255; // viền càng loãng càng lấy màu ước lượng
+      rgb[p * 3 + c] = Math.round(f * (1 - t * 0.5) + rgb[p * 3 + c] * t * 0.5);
+    }
+  }
+}
+
 /** "insert": tách chủ thể khỏi ảnh kèm, đặt vào khung trợ lý chỉ (giữ tỉ lệ, canh
  *  đáy-giữa), khớp tông nhẹ theo vùng xung quanh, thêm bóng tiếp đất nếu cần. */
 async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number, tag: string): Promise<{ version: VersionView; bin: Buffer; w: number; h: number }> {
@@ -965,13 +1035,22 @@ async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number,
   }
   if (sx1 < 0 || on / (rv.w * rv.h) < 0.002) throw new Error('Không tách được chủ thể trong ảnh kèm — thử ảnh có chủ thể rõ hơn.');
   const sw = sx1 - sx0 + 1, sh = sy1 - sy0 + 1;
+  const cut = cutEdges(matte, rv.w, rv.h, sx0, sx1, sy0, sy1);
 
   job.stage = 'Đặt chủ thể vào ảnh';
-  const [bx0, by0, bx1, by1] = step.box!;
+  let [bx0, by0, bx1, by1] = step.box!;
+  // Ảnh kèm cắt ngang người (nửa người, chân ngoài khung): đặt "đứng" giữa ảnh thì
+  // thành nửa người lơ lửng. Trợ lý được dặn y1 = 1 nhưng không phải lúc nào cũng
+  // làm theo (đo trên ảnh thật 2026-12-17) → server ép: mép cắt dính mép ảnh.
+  if (cut.bottom) by1 = 1;
+  if (cut.left && !cut.right && bx0 < 0.5) bx0 = 0;
+  if (cut.right && !cut.left && bx1 > 0.5) bx1 = 1;
   const bw = (bx1 - bx0) * ver.w, bh = (by1 - by0) * ver.h;
   const scale = Math.min(bw / sw, bh / sh, ver.w / sw, ver.h / sh);
   const nw = Math.max(2, Math.round(sw * scale)), nh = Math.max(2, Math.round(sh * scale));
-  const left = Math.min(ver.w - nw, Math.max(0, Math.round((bx0 + bx1) / 2 * ver.w - nw / 2)));
+  let left = Math.min(ver.w - nw, Math.max(0, Math.round((bx0 + bx1) / 2 * ver.w - nw / 2)));
+  if (cut.left && !cut.right && bx0 === 0) left = 0;
+  if (cut.right && !cut.left && bx1 === 1) left = ver.w - nw;
   const top = Math.min(ver.h - nh, Math.max(0, Math.round(by1 * ver.h - nh)));
   const region = { left: sx0, top: sy0, width: sw, height: sh };
   let rgbS = sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract(region).resize(nw, nh, { fit: 'fill', kernel: 'lanczos3' });
@@ -982,19 +1061,16 @@ async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number,
   // Cắt bỏ phần alpha loãng ngoài rìa: đó là nền CŨ của ảnh kèm dính theo (viền sáng / tối).
   for (let i = 0; i < a.length; i++) a[i] = Math.min(255, Math.max(0, Math.round((a[i] - 30) * 255 / 195)));
 
-  // Khớp tông NHẸ theo vùng quanh chỗ đặt: người chụp trong nhà ghép vào cảnh nắng
-  // mà giữ nguyên màu thì lộ ngay. Chỉ dời một phần (mũ 0,35) và có kẹp.
+  // Khớp tông theo vùng quanh chỗ đặt: trung bình + độ tương phản từng kênh (kiểu
+  // Reinhard, trên RGB tuyến tính hoá gần đúng), có kẹp. Bản cũ chỉ nhân gain mũ 0,35
+  // nên người chụp đèn flash ghép vào phòng tối vẫn sáng rực.
   const base = await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
   const px = Math.round(nw * 0.5), py = Math.round(nh * 0.25);
   const ax0 = Math.max(0, left - px), ax1 = Math.min(ver.w, left + nw + px), ay0 = Math.max(0, top - py), ay1 = Math.min(ver.h, top + nh + py);
-  const tm = [0, 0, 0]; let tn = 0;
-  for (let y = ay0; y < ay1; y += 2) for (let x = ax0; x < ax1; x += 2) { const i = (y * ver.w + x) * 3; tm[0] += base[i]; tm[1] += base[i + 1]; tm[2] += base[i + 2]; tn++; }
-  const sm = [0, 0, 0]; let sn = 0;
-  for (let p = 0, q = 0; p < a.length; p++, q += 3) { const wgt = a[p]; if (wgt) { sm[0] += rgb[q] * wgt; sm[1] += rgb[q + 1] * wgt; sm[2] += rgb[q + 2] * wgt; sn += wgt; } }
-  if (tn && sn) {
-    const gain = [0, 1, 2].map((c) => Math.pow(Math.min(1.4, Math.max(0.7, (tm[c] / tn) / Math.max(1, sm[c] / sn))), 0.35));
-    for (let q = 0; q < rgb.length; q += 3) for (let c = 0; c < 3; c++) rgb[q + c] = Math.min(255, Math.round(rgb[q + c] * gain[c]));
-  }
+  matchTone(rgb, a, base, ver.w, [ax0, ay0, ax1, ay1]);
+  // Khử quầng: màu ở viền (alpha loãng) còn lẫn nền CŨ của ảnh kèm → thay bằng màu
+  // ước lượng từ phần đặc bên trong (blur-fusion foreground estimation).
+  defringe(rgb, a, nw, nh);
 
   const rgba = Buffer.alloc(nw * nh * 4);
   for (let p = 0, q = 0, o = 0; p < a.length; p++, q += 3, o += 4) { rgba[o] = rgb[q]; rgba[o + 1] = rgb[q + 1]; rgba[o + 2] = rgb[q + 2]; rgba[o + 3] = a[p]; }
@@ -1061,6 +1137,10 @@ async function executeAuto(job: Job): Promise<void> {
   };
   const notes: string[] = [];
   let v = job.v;
+  // Chủ thể vừa ghép / giữ lại (co vào vài px): bước xoá / vẽ / hài hoà SAU đó không
+  // được vẽ đè vào trong. Trợ lý hay thêm "harmonize" trùm cả người vừa ghép → SD 1.5
+  // vẽ lại ở 512 rồi phóng lên: mặt mờ và đổi nét (đo trên ảnh thật 2026-12-17).
+  let protect: { bin: Buffer; w: number; h: number } | null = null;
   for (const [i, step] of steps.entries()) {
     if (job.cancel) throw new Error('__cancelled');
     const def = TOOLS.find((t) => t.id === step.tool);
@@ -1078,6 +1158,10 @@ async function executeAuto(job: Job): Promise<void> {
         const r = step.tool === 'insert' ? await autoInsert(job, getBase, step, v, tag) : await autoBackground(job, getBase, step, v, tag);
         version = r.version;
         if (r.bin) {
+          const on = r.bin.reduce((n, x) => n + (x ? 1 : 0), 0);
+          const inner = erode(r.bin, r.w, r.h, Math.round(Math.min(12, Math.max(3, Math.sqrt(on) * 0.012))) + 2);
+          if (protect && protect.w === r.w && protect.h === r.h) for (let k = 0; k < inner.length; k++) inner[k] = inner[k] || protect.bin[k];
+          protect = { bin: inner, w: r.w, h: r.h };
           // Bản ghép thô là một phiên bản riêng: hoà mép mà xấu đi thì lùi lại một bước là xong.
           job.versions.push(version);
           job.version = version;
@@ -1095,6 +1179,19 @@ async function executeAuto(job: Job): Promise<void> {
       } else {
         const region = await autoRegion(job, getBase, step, v, tag);
         notes.push(`${def?.label ?? step.tool}: ${region.how}`);
+        if (protect) {
+          const { data, info } = await sharp(region.mask).toColourspace('b-w').resize(protect.w, protect.h, { fit: 'fill' }).raw().toBuffer({ resolveWithObject: true });
+          let left = 0, cut = 0;
+          for (let k = 0; k < info.width * info.height; k++) {
+            if (data[k] > 127 && protect.bin[k]) { data[k] = 0; cut++; }
+            if (data[k] > 127) left++;
+          }
+          if (cut) {
+            if (left < data.length * 0.0005) { notes.push(`${name}: bỏ qua — vùng nằm gọn trong chủ thể vừa ghép (không vẽ lại mặt người)`); continue; }
+            region.mask = await gray(data, info.width, info.height).png({ compressionLevel: 1 }).toBuffer();
+            notes.push(`${name}: chừa phần trong chủ thể vừa ghép`);
+          }
+        }
         const options: RunOptions = step.tool === 'harmonize' ? { strength: step.strength ?? 0.4 } : {};
         version = (await runTask(job, await getBase(), { tool: step.tool, v, mask: region.mask, prompt: step.prompt ?? '', options, tag })).version;
       }
