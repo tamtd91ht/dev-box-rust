@@ -26,6 +26,7 @@ export async function resolveOfficeFile(
   raw: unknown,
   allowed: string[],
   refused?: Record<string, string>,
+  maxBytes = MAX_FILE_BYTES,
 ): Promise<OfficeTarget> {
   const p = String(raw ?? '').trim();
   if (!p) throw new Error('Thiếu đường dẫn file.');
@@ -42,8 +43,8 @@ export async function resolveOfficeFile(
     throw new Error(`Không đọc được file: ${abs}`);
   }
   if (!st.isFile()) throw new Error(`Không phải file: ${abs}`);
-  if (st.size > MAX_FILE_BYTES) {
-    throw new Error(`File quá lớn (${(st.size / 1048576).toFixed(1)} MB > ${MAX_FILE_BYTES / 1048576} MB).`);
+  if (st.size > maxBytes) {
+    throw new Error(`File quá lớn (${(st.size / 1048576).toFixed(1)} MB > ${maxBytes / 1048576} MB).`);
   }
   return { abs, ext, sizeBytes: st.size, mtimeMs: st.mtimeMs };
 }

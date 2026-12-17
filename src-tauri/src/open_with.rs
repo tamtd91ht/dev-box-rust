@@ -17,7 +17,7 @@ use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST
 /// Giữ khớp với `DVBX_PROGID` trong `installer-hooks.nsh`.
 pub const PROGID: &str = "VhsDevBox2.Document";
 /// Giữ khớp với `DVBX_EXTS` trong `installer-hooks.nsh`.
-pub const EXTS: &[&str] = &["xlsx", "xlsm", "csv", "docx", "doc", "md", "markdown", "json", "xml", "html", "htm"];
+pub const EXTS: &[&str] = &["xlsx", "xlsm", "csv", "docx", "doc", "pptx", "md", "markdown", "json", "xml", "html", "htm"];
 
 fn classes(sub: &str) -> String {
     format!(r"Software\Classes\{sub}")

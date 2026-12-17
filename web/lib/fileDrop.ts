@@ -23,6 +23,7 @@ const RULES: [RegExp, DropKind][] = [
   // rõ hơn là chặn ở đây với một câu chung chung.
   [/\.(xlsx|xlsm|csv)$/i, { target: 'office', label: 'Bảng tính' }],
   [/\.docx?$/i, { target: 'office', label: 'Văn bản' }],
+  [/\.pptx$/i, { target: 'office', label: 'Trình chiếu' }],
   // Ảnh raster → tab Ảnh (.svg vẫn là văn bản XML, mở ở Tools).
   [/\.(png|jpe?g|webp|bmp|tiff?|gif|avif)$/i, { target: 'image', label: 'Ảnh' }],
   [/\.(md|markdown|mdown|mkd|mdx)$/i, { target: 'tools', label: 'Markdown' }],

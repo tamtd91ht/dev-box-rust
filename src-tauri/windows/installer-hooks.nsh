@@ -22,6 +22,7 @@
   !insertmacro ${MACRO} "csv"
   !insertmacro ${MACRO} "docx"
   !insertmacro ${MACRO} "doc"
+  !insertmacro ${MACRO} "pptx"
   !insertmacro ${MACRO} "md"
   !insertmacro ${MACRO} "markdown"
   !insertmacro ${MACRO} "json"

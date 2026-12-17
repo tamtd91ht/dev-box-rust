@@ -10965,6 +10965,156 @@ textarea.fc-sub-note { min-height: 0; font-family: inherit; }
 .office-recent-x { opacity: 0; }
 .office-recent-item:hover .office-recent-x, .office-recent-x:focus-visible { opacity: 1; }
 
+/* ── PowerPoint (Office › Trình chiếu): components/slides/* ──────────────── */
+.pp-shell { --xl-green: #c43e1c; --xl-green-hover: #d35230; }
+.pp-shell .xl-title-save:hover:not(:disabled) { background: #fbe9e4; }
+.pp-shell .xl-btn.on, .pp-shell .xl-btn[aria-pressed="true"] { background: #f6d5cb; }
+.office-hero-ico.pp { color: #fff; background: #c43e1c; border-color: #c43e1c; font: 700 30px/1 "Segoe UI", sans-serif; }
+.xl-bs-fico.pp { background: #c43e1c; }
+.xl-bs-note { margin-top: 12px; color: var(--xl-muted); font-size: 12px; line-height: 1.5; max-width: 640px; }
+.xl-bs-note p { margin: 0 0 6px; }
+
+.pp-root { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #e6e6e6; position: relative; }
+.pp-root:has(.xl-backstage) > .xl-shell { flex: 1; min-height: 0; }
+.pp-root:has(.xl-backstage) > :not(.xl-shell) { display: none; }
+.pp-main { flex: 1; min-height: 0; display: flex; }
+
+/* Cột thumbnail */
+.pp-thumbs {
+  flex: none; width: 222px; overflow-y: auto; overflow-x: hidden; padding: 10px 8px 24px 4px; background: #f3f3f3; box-sizing: border-box;
+  border-right: 1px solid #d4d4d4; display: flex; flex-direction: column; gap: 12px;
+}
+.pp-thumb { position: relative; display: flex; align-items: flex-start; gap: 6px; cursor: pointer; outline: none; }
+.pp-thumb-num { width: 22px; flex: none; text-align: right; font: 12px/1.2 "Segoe UI", sans-serif; color: #444; padding-top: 2px; }
+.pp-thumb-num i { display: block; font-style: normal; color: #c43e1c; font-weight: 700; }
+.pp-thumb .pp-slide-outer { box-shadow: 0 0 0 1px #c8c8c8; }
+.pp-thumb:hover .pp-slide-outer { box-shadow: 0 0 0 2px #e8a796; }
+.pp-thumb.on .pp-slide-outer { box-shadow: 0 0 0 3px #c43e1c; }
+.pp-thumb:focus-visible .pp-slide-outer { box-shadow: 0 0 0 3px #c43e1c, 0 0 0 5px #f6d5cb; }
+.pp-thumb.hidden .pp-slide-outer, .pp-sort-item.hidden .pp-slide-outer { opacity: .45; }
+.pp-thumb.hidden .pp-thumb-num { text-decoration: line-through; }
+.pp-thumb.drop-before::before, .pp-thumb.drop-after::after {
+  content: ""; position: absolute; left: 28px; right: 0; height: 3px; background: #c43e1c; border-radius: 2px;
+}
+.pp-thumb.drop-before::before { top: -8px; }
+.pp-thumb.drop-after::after { bottom: -8px; }
+
+/* Slide lớn + ghi chú */
+.pp-center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pp-stage { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 20px 24px; }
+.pp-big { box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+.pp-notes { flex: none; height: 96px; border-top: 1px solid #c8c8c8; background: #fff; }
+.pp-notes textarea {
+  width: 100%; height: 100%; resize: none; border: 0; outline: none; padding: 8px 14px; box-sizing: border-box;
+  font: 13px/1.45 "Segoe UI", sans-serif; color: #262626; background: #fff; border-radius: 0;
+}
+.pp-notes textarea::placeholder { color: #8a8a8a; }
+
+/* Slide Sorter */
+.pp-sorter {
+  flex: 1; min-height: 0; overflow: auto; padding: 24px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 26px 22px;
+}
+.pp-sort-item { position: relative; cursor: pointer; outline: none; padding-bottom: 18px; }
+.pp-sort-item .pp-slide-outer { box-shadow: 0 0 0 1px #c8c8c8; }
+.pp-sort-item.on .pp-slide-outer { box-shadow: 0 0 0 3px #c43e1c; }
+.pp-sort-num { position: absolute; left: 0; bottom: 0; font: 12px "Segoe UI", sans-serif; color: #444; }
+.pp-sort-item.drop-before::before, .pp-sort-item.drop-after::after {
+  content: ""; position: absolute; top: 0; bottom: 18px; width: 3px; background: #c43e1c; border-radius: 2px;
+}
+.pp-sort-item.drop-before::before { left: -12px; }
+.pp-sort-item.drop-after::after { right: -12px; }
+
+/* Thanh trạng thái */
+.pp-status {
+  flex: none; display: flex; align-items: center; gap: 10px; height: 24px; padding: 0 8px; background: #f3f3f3;
+  border-top: 1px solid #d4d4d4; font: 12px "Segoe UI", sans-serif; color: #444; user-select: none;
+}
+.pp-status button {
+  all: unset; cursor: pointer; padding: 0 6px; height: 20px; line-height: 20px; border-radius: 2px; color: #444;
+}
+.pp-status button:hover { background: #dcdcdc; }
+.pp-status button.on { background: #d6d6d6; }
+.pp-status-sep { width: 1px; height: 14px; background: #c8c8c8; }
+.pp-status-dirty { color: #c43e1c; font-weight: 600; }
+.pp-status-tag { padding: 0 6px; border-radius: 8px; background: #e0e0e0; }
+.pp-status-warn { color: #8a5a00; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-zoom-val { min-width: 38px; text-align: center; }
+
+/* Nút New Slide + gallery layout */
+.pp-newslide { display: flex; flex-direction: column; align-items: stretch; }
+.pp-newslide > .xl-btn.big { padding-bottom: 0; min-height: 0; }
+.pp-newslide-dd { font-size: 12px; justify-content: center; padding: 0 6px !important; min-height: 20px; }
+.pp-layout-menu { padding: 0 0 8px; min-width: 0; width: max-content; max-width: 560px; }
+.pp-layout-head { padding: 6px 10px; font-weight: 600; background: #f3f3f3; border-bottom: 1px solid #e0e0e0; }
+.pp-layout-grid { display: grid; grid-template-columns: repeat(3, auto); gap: 10px; padding: 10px; }
+.pp-layout-grid > button {
+  all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px;
+  border: 1px solid transparent; border-radius: 2px; font-size: 11px; max-width: 120px; text-align: center;
+}
+.pp-layout-grid > button:hover { background: #fbe9e4; border-color: #e8a796; }
+.pp-layout-grid .pp-slide-outer { box-shadow: 0 0 0 1px #c8c8c8; }
+.pp-hint { color: var(--xl-muted); font-size: 11px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-root .pp-ctx {
+  position: fixed; z-index: 1000; top: 0; left: 0; min-width: 180px;
+  --xl-text: #262626; --xl-menu: #fff; --xl-rib-brd: #d4d4d4; --xl-hover: #fbe9e4;
+  font: 12px/1.3 "Segoe UI", system-ui, sans-serif; user-select: none;
+}
+.pp-root .pp-ctx button {
+  all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 6px 14px 6px 6px; cursor: pointer; color: #262626; font-size: 12px; white-space: nowrap;
+}
+.pp-root .pp-ctx button:hover:not(:disabled) { background: #fbe9e4; }
+.pp-root button:hover:not(:disabled), .pp-root button:active:not(:disabled) { transform: none; box-shadow: none; }
+.pp-root .pp-ctx button:disabled { color: #a6a6a6; cursor: default; }
+
+/* Một slide (SlideCanvas) */
+.pp-slide-outer { position: relative; overflow: hidden; flex: none; background: #fff; }
+.pp-slide { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; color: #000; text-align: left; }
+.pp-shape { position: absolute; box-sizing: border-box; }
+.pp-shape.hit { cursor: default; }
+.pp-shape.hit:hover:not(.sel) { outline: 1px solid rgba(196, 62, 28, .55); }
+.pp-shape.sel { outline: 1.5px solid #c43e1c; z-index: 2; }
+.pp-h {
+  position: absolute; width: 9px; height: 9px; margin: -5px 0 0 -5px; background: #fff; border: 1px solid #8a8a8a;
+  border-radius: 50%; pointer-events: none; box-sizing: border-box;
+  transform: scale(var(--pp-inv, 1));
+}
+.pp-h.nw { left: 0; top: 0; } .pp-h.n { left: 50%; top: 0; } .pp-h.ne { left: 100%; top: 0; }
+.pp-h.e { left: 100%; top: 50%; } .pp-h.se { left: 100%; top: 100%; } .pp-h.s { left: 50%; top: 100%; }
+.pp-h.sw { left: 0; top: 100%; } .pp-h.w { left: 0; top: 50%; }
+.pp-shape.editing { outline: 1.5px dashed #c43e1c; cursor: text; z-index: 3; }
+.pp-shape.ph-empty .pp-geom { outline: 1px dashed #a6a6a6; outline-offset: -1px; }
+.pp-geom { position: absolute; inset: 0; box-sizing: border-box; }
+.pp-text {
+  position: absolute; inset: 0; display: flex; flex-direction: column; box-sizing: border-box;
+  overflow: visible; line-height: 1.12; word-break: break-word; overflow-wrap: anywhere;
+}
+.pp-text.pp-editing { outline: none; cursor: text; user-select: text; -webkit-user-select: text; }
+.pp-para { margin: 0 0 .25em; }
+.pp-para:last-child { margin-bottom: 0; }
+.pp-bullet { display: inline-block; text-indent: 0; }
+.pp-prompt { color: #7f7f7f !important; }
+.pp-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; user-select: none; }
+.pp-placeholder {
+  position: absolute; inset: 0; display: grid; place-items: center; background: #f2f2f2; border: 1px dashed #bfbfbf;
+  color: #7f7f7f; font: 20px "Segoe UI", sans-serif; text-align: center;
+}
+.pp-placeholder small { font-size: 14px; }
+.pp-line { position: absolute; left: 0; top: 0; }
+.pp-table { position: absolute; inset: 0; width: 100%; height: 100%; border-collapse: collapse; table-layout: fixed; font: 18px/1.2 Calibri, "Segoe UI", sans-serif; }
+.pp-table td { border: 1px solid #fff; background: #e9ebf5; padding: 4px 8px; vertical-align: top; white-space: pre-wrap; overflow: hidden; }
+.pp-table tr:first-child td { background: #4472c4; color: #fff; font-weight: 700; }
+
+/* Trình chiếu */
+.pp-show { position: fixed; inset: 0; z-index: 2147483000; background: #000; display: grid; place-items: center; cursor: default; }
+.pp-show.no-cursor { cursor: none; }
+.pp-show .pp-slide-outer { box-shadow: none; }
+.pp-show-end { color: #fff; font: 18px "Segoe UI", sans-serif; align-self: start; justify-self: start; padding: 12px 16px; }
+.pp-show-bar {
+  position: fixed; left: 12px; bottom: 10px; padding: 3px 10px; border-radius: 12px; background: rgba(0, 0, 0, .45);
+  color: rgba(255, 255, 255, .85); font: 12px "Segoe UI", sans-serif; pointer-events: none;
+}
+
 /* Word: ảnh trong đoạn (hiển thị) */
 .word-img { display: block; max-width: 100%; height: auto; margin: 4px auto; }
 

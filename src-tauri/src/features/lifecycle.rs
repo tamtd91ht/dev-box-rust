@@ -105,7 +105,7 @@ pub fn wait_for_previous() {
 
 /// Đuôi file app mở được — y OPENABLE_EXTS của v1 (tab Office / Tools / Ảnh).
 const OPENABLE_EXTS: &[&str] = &[
-    "xlsx", "xlsm", "csv", "docx", "doc", "md", "markdown", "mdown", "mkd", "mdx", "json", "xml", "svg", "html", "htm",
+    "xlsx", "xlsm", "csv", "docx", "doc", "pptx", "md", "markdown", "mdown", "mkd", "mdx", "json", "xml", "svg", "html", "htm",
     "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "avif",
 ];
 

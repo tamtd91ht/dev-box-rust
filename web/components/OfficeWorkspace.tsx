@@ -2,13 +2,14 @@
 
 // Office workspace — MỘT dãy tab, mỗi tab là một tài liệu đang mở.
 //
-// Mở lẫn lộn hai loại cạnh nhau: ▦ Bảng tính (Excel/CSV) và 🗎 Văn bản (.docx),
+// Mở lẫn lộn ba loại cạnh nhau: ▦ Bảng tính (Excel/CSV), 🗎 Văn bản (.docx) và
+// ▶ Trình chiếu (.pptx),
 // icon trên tab cho biết loại nào. Cùng mô hình với tab Kafka / Browser: mỗi tab
 // là một INSTANCE riêng của editor, MOUNT MỘT LẦN rồi ở đó — nên tài liệu, lịch
 // sử sửa và cuộn của từng tab sống độc lập, đổi tab không mất gì.
 //
-// Chính vì thế shell này gần như không có state của tài liệu: SheetWorkspace và
-// WordWorkspace tự giữ hết (file, ops, dirty). Shell chỉ biết danh sách tab và
+// Chính vì thế shell này gần như không có state của tài liệu: SheetWorkspace,
+// WordWorkspace và SlidesWorkspace tự giữ hết (file, ops, dirty). Shell chỉ biết danh sách tab và
 // nhận lại tên file + số thay đổi qua onDocState để vẽ tiêu đề tab + dấu ●.
 //
 // THÊM TAB chỉ hỏi đúng MỘT câu — bảng tính hay văn bản:
@@ -26,13 +27,15 @@ import { registerUnloadBlocker } from '@/lib/unloadGuard';
 import { droppedFiles, isFileDrag, openDropped } from '@/lib/fileDrop';
 import SheetWorkspace from './SheetWorkspace';
 import WordWorkspace from './WordWorkspace';
+import SlidesWorkspace from './SlidesWorkspace';
 import { confirmDialog } from '@/lib/dialog';
 
-type Kind = 'sheet' | 'word';
+type Kind = 'sheet' | 'word' | 'slides';
 
 const KIND_META: Record<Kind, { icon: string; label: string; hint: string }> = {
   sheet: { icon: '▦', label: 'Bảng tính', hint: 'Excel .xlsx / .csv' },
   word: { icon: '🗎', label: 'Văn bản', hint: 'Word .docx / .doc' },
+  slides: { icon: '▶', label: 'Trình chiếu', hint: 'PowerPoint .pptx' },
 };
 
 interface OfficeTab {
@@ -67,7 +70,7 @@ export interface OfficeApi {
 
 /** Đuôi file → loại editor. Khớp với OPENABLE_EXTS trong electron/main.cjs. */
 function kindForPath(p: string): Kind {
-  return /\.docx?$/i.test(p) ? 'word' : 'sheet';
+  return /\.docx?$/i.test(p) ? 'word' : /\.pptx$/i.test(p) ? 'slides' : 'sheet';
 }
 
 /** Tab mới lấy id tăng dần — không dùng path làm id vì mở 2 tab cùng file là hợp lệ. */
@@ -371,7 +374,7 @@ export default function OfficeWorkspace({ onReady }: OfficeWorkspaceProps = {}) 
           <div className="tools-dropzone office-dropzone" aria-hidden>
             <div className="tools-dropzone-box">
               <span className="tools-dropzone-ico">📥</span>
-              Thả file để mở — Excel/CSV, Word mở tab mới ở đây; JSON/MD/XML… sang Tools
+              Thả file để mở — Excel/CSV, Word, PowerPoint mở tab mới ở đây; JSON/MD/XML… sang Tools
             </div>
           </div>
         )}
@@ -391,7 +394,9 @@ export default function OfficeWorkspace({ onReady }: OfficeWorkspaceProps = {}) 
                 chạy ở tab đang xem — xem WordWorkspaceProps.active. */}
             {t.kind === 'sheet'
               ? <SheetWorkspace initialPath={t.initialPath} onDocState={reporterFor(t.id)} active={t.id === activeId} />
-              : <WordWorkspace initialPath={t.initialPath} onDocState={reporterFor(t.id)} active={t.id === activeId} />}
+              : t.kind === 'slides'
+                ? <SlidesWorkspace initialPath={t.initialPath} onDocState={reporterFor(t.id)} active={t.id === activeId} />
+                : <WordWorkspace initialPath={t.initialPath} onDocState={reporterFor(t.id)} active={t.id === activeId} />}
           </div>
         ))}
       </div>

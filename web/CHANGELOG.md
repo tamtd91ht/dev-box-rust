@@ -8,6 +8,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Office › PowerPoint: mở / sửa / trình chiếu file `.pptx` với giao diện kiểu Microsoft PowerPoint.** Loại tab
+  thứ ba "▶ Trình chiếu" cạnh Bảng tính và Văn bản. Thả file `.pptx` vào app, hoặc mở bằng "Open with" từ Explorer
+  (đã thêm `pptx` vào danh sách đuôi file ở `open_with.rs`, `lifecycle.rs` và bộ cài NSIS), cũng mở thẳng vào tab này.
+  - Thanh tiêu đề cam, ribbon File · Home · Insert · Slide Show · View (dùng chung khung ribbon với Excel / Word).
+    Cột thumbnail bên trái, slide lớn ở giữa, ô ghi chú bên dưới, thanh trạng thái có "Slide N of M", Notes,
+    Normal / Slide Sorter, nút trình chiếu và zoom.
+  - Vẽ slide bằng DOM, đúng vị trí và kiểu chữ được kế thừa theo chuỗi theme → master → layout → slide. Vẽ được nền
+    (màu / ảnh), ảnh, hình cơ bản (chữ nhật, bo góc, elip, tam giác, mũi tên…), đường kẻ, nhóm hình, bảng (chỉ xem),
+    bullet, cỡ chữ autofit. Biểu đồ / SmartArt / video chỉ hiện khung có tên.
+  - Sửa: bấm chọn ô chữ, bấm lần nữa (hoặc nhấp đúp, Enter, F2) để gõ. Enter tách đoạn, Shift+Enter xuống dòng.
+    Ribbon áp định dạng cho **cả ô**: font, cỡ chữ, tăng / giảm cỡ, B / I / U (cả Ctrl+B/I/U), màu chữ, căn lề.
+    Thêm slide (Ctrl+M, gallery chọn layout), nhân bản (Ctrl+D), xoá, ẩn / hiện, kéo thả đổi thứ tự trong cột
+    thumbnail và Slide Sorter, menu chuột phải. Hoàn tác / làm lại (Ctrl+Z / Ctrl+Y). Ghi chú người thuyết trình.
+  - Trình chiếu toàn màn hình: F5 từ đầu, Shift+F5 từ slide đang xem. Phím mũi tên / Space / PageDown / bấm chuột để
+    sang slide, Esc để thoát. Slide bị ẩn sẽ được bỏ qua, có màn hình "End of slide show".
+  - File › New tạo file `.pptx` trắng 16:9: theme Office, 4 layout (Title Slide, Title and Content, Title Only, Blank),
+    có notes master, một slide tiêu đề.
+  - Lưu kiểu **vá đúng chỗ đổi** (`/api/slides`, `lib/pptxClient.ts`): server đọc lại file, kiểm mtime, chỉ ghi lại
+    slide có chữ / định dạng / ghi chú đổi, cùng `presentation.xml` khi thứ tự hoặc số slide đổi. Đoạn chữ không
+    đổi giữ nguyên XML. Đoạn bị sửa giữ định dạng của đoạn / run đầu cũ. Ảnh, biểu đồ, hiệu ứng, chuyển cảnh giữ
+    nguyên byte. Nhân bản slide có biểu đồ / SmartArt thì chép riêng các part đó, để PowerPoint không đòi "repair".
+    Ô có trường tự động (số trang, ngày) hay công thức thì chỉ xem. Từ chối `.ppt`, `.pptm`, `.potx` kèm lời
+    giải thích. Trần dung lượng 80 MB (Word / Excel vẫn 20 MB). Ghi log `PPTX_AUDIT`.
+  _Đã kiểm:_ `tsc`. Thêm `npm run check:pptx-edit`: tạo file trắng, sửa chữ, đậm và màu, thêm slide từ layout,
+  nhân bản, ghi chú, đổi thứ tự, xoá, chặn lưu khi mtime cũ, toàn vẹn gói. Chạy kèm bản sao 2 file thật
+  (8 và 10 slide): lưu chỉ đổi đúng slide đã sửa và `presentation.xml`. File sau khi lưu mở được bằng python-pptx,
+  đúng chữ, layout và ghi chú. Chụp màn hình qua Edge headless với `next dev` riêng (cổng 3301): mở file thật,
+  chọn / gõ / bấm ra ngoài, Ctrl+I, Ctrl+S (XML giữ `sz` / `b` gốc), gallery layout, Enter tách đoạn, ghi chú,
+  Ctrl+D, Slide Sorter, F5 + mũi tên + Esc, trang File, menu chuột phải → Delete + Ctrl+Z, cửa sổ 1100 px.
+  _Chưa kiểm:_ chưa mở file đã lưu bằng Microsoft PowerPoint thật (máy kiểm thử không có Office / LibreOffice).
+  Chưa thử kéo thả đổi thứ tự bằng chuột thật (chỉ thử ở phía server). Chưa bấm thử trong app desktop thật
+  (WebView2, fullscreen của trình chiếu). Chưa thử file có ảnh EMF/WMF, video, hay file nhiều trăm slide.
+  `cargo test` đạt (28 test).
+
 - **Office › Excel: chỉ còn MỘT giao diện, kiểu Microsoft Excel (Univer).** Bỏ hẳn "lưới tự dựng" từng là mặc định:
   nó vẽ sai khi có dòng / cột cố định (chữ dòng 1 lấn sang dòng 2, dòng 14–16 bị che sau dòng tiêu đề), và hai giao
   diện giữ thay đổi chưa lưu ở hai nơi khác nhau. Mở file `.xlsx` / `.csv` giờ vào thẳng giao diện Univer, không còn
