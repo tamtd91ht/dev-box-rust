@@ -460,6 +460,9 @@ function packViews(): PackView[] {
 /** Công cụ dùng được chưa, và nếu chưa thì vì sao. */
 export function toolState(id: ToolId, packs = packViews()): { ready: boolean; reason: string | null } {
   if (!isInstalled()) return { ready: false, reason: 'Chưa cài engine.' };
+  // IC-Light TẠM TẮT (2026-12-17): chạy được trên GTX 1050 nhưng làm da mặt nhợt đi
+  // thay vì ấm theo cảnh. Bật lại khi đo / chỉnh: DEVBOX_RELIGHT=1.
+  if (id === 'relight' && process.env.DEVBOX_RELIGHT !== '1') return { ready: false, reason: 'Ánh sáng theo cảnh đang tạm tắt (chưa đạt chất lượng).' };
   const tool = TOOLS.find((t) => t.id === id);
   const packId: PackId = tool ? tool.pack : id === 'relight' ? 'relight' : 'select';
   const pack = packs.find((p) => p.id === packId)!;

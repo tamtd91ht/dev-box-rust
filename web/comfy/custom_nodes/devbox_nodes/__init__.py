@@ -400,7 +400,10 @@ class DevBoxICLight:
     def INPUT_TYPES(cls):
         return {"required": {
             "model": ("MODEL",),
-            "ic_model": ("MODEL",),
+            # File IC-Light GỐC (khoá kiểu diffusers) trong models/diffusion_models.
+            # UNETLoader không nhận ra loại model của nó → node tự đọc + đổi khoá sang
+            # kiểu ldm (đúng cách huchenlei tạo bản "IC-Light-ldm"), cache trong RAM.
+            "ic_name": (folder_paths.get_filename_list("diffusion_models"),),
             "vae": ("VAE",),
             "foreground": ("IMAGE",),   # chủ thể, ngoài chủ thể tô xám 0.5
             "background": ("IMAGE",),   # nền (cảnh chưa ghép), cùng cỡ
@@ -425,7 +428,32 @@ class DevBoxICLight:
             if reg is not None and old is not None:
                 reg.sample = old
 
-    def run(self, model, ic_model, vae, foreground, background):
+    _cache = {}
+
+    @classmethod
+    def _ic_state(cls, name, unet_config):
+        path = folder_paths.get_full_path_or_raise("diffusion_models", name)
+        key = (path, os.path.getmtime(path))
+        if key not in cls._cache:
+            raw = comfy.utils.load_torch_file(path, safe_load=True)
+            if "conv_in.weight" in raw:
+                # Khoá diffusers → ldm bằng bảng của chính UNet SD 1.5 nền (cùng
+                # cách ComfyUI nạp UNet diffusers, comfy/sd.py).
+                dmap = comfy.utils.unet_to_diffusers(unet_config)
+                sd = {dmap[k]: raw[k] for k in dmap if k in raw}
+                missing = [k for k in dmap if k not in raw]
+                if len(sd) < len(raw) * 0.95:
+                    raise ValueError(f"File IC-Light không khớp UNet SD 1.5 (khớp {len(sd)}/{len(raw)} tensor).")
+                if missing:
+                    logging.warning("[devbox] IC-Light thiếu %d tensor so với UNet nền", len(missing))
+            else:
+                sd = raw
+            cls._cache.clear()
+            cls._cache[key] = {k: v.half() for k, v in sd.items()}
+            logging.info("[devbox] IC-Light %s: %d tensor, conv_in %s", name, len(sd), tuple(cls._cache[key]["input_blocks.0.0.weight"].shape))
+        return cls._cache[key]
+
+    def run(self, model, ic_name, vae, foreground, background):
         fg = self._encode_mode(vae, foreground[:1])
         bg = self._encode_mode(vae, background[:1])
         if fg.shape != bg.shape:
@@ -446,7 +474,7 @@ class DevBoxICLight:
         work.set_model_unet_function_wrapper(lambda unet_apply, params: prev(unet_apply, apply_concat(params)))
 
         dtype = mm.unet_dtype()
-        sd = ic_model.model.diffusion_model.state_dict()
+        sd = self._ic_state(ic_name, work.model.model_config.unet_config)
         # Diff giữ ở CPU (offload device): ComfyUI đưa từng tensor lên GPU lúc vá
         # trọng số. Bản gốc đẩy cả 1,7 GB lên GPU — card 3 GB tràn ngay.
         work.add_patches({

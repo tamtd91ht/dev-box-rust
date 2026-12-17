@@ -163,8 +163,7 @@ function relight(b: Builder, i: BuildInput): Graph {
   const fg = b.add('LoadImage', { image: i.image });
   const bg = b.add('LoadImage', { image: i.image2! });
   const ckpt = b.add('CheckpointLoaderSimple', { ckpt_name: MODELS.sd15Base.file }, 'Nạp model vẽ');
-  const ic = b.add('UNETLoader', { unet_name: MODELS.icLightFbc.file, weight_dtype: 'default' }, 'Nạp IC-Light');
-  const pat = b.add('DevBoxICLight', { model: o(ckpt, 0), ic_model: o(ic), vae: o(ckpt, 2), foreground: o(fg), background: o(bg) }, 'Vá model ánh sáng');
+  const pat = b.add('DevBoxICLight', { model: o(ckpt, 0), ic_name: MODELS.icLightFbc.file, vae: o(ckpt, 2), foreground: o(fg), background: o(bg) }, 'Nạp + vá IC-Light');
   const pos = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: `${(i.prompt ?? '').trim() || 'person'}, natural lighting matching the scene, best quality` }, 'Đọc mô tả');
   const neg = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: 'lowres, bad anatomy, bad hands, cropped, worst quality' });
   const sample = b.add('KSampler', {

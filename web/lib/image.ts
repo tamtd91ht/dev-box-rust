@@ -133,7 +133,7 @@ export const PACKS: PackDef[] = [
   { id: 'select', label: 'Chọn vật thể', desc: 'Bấm vào vật thể (hoặc gõ tên) để tự tạo vùng chọn.', models: ['sam3'] },
   // Chỉ GPU: lấy mẫu SD 1.5 đủ bước trên CPU mất vài phút một lượt. Đo trên GTX 1050 3 GB.
   { id: 'relight', label: 'Ánh sáng theo cảnh', models: ['icLightFbc', 'sd15Base'], minVramMb: 3_000,
-    desc: 'Khi "Làm giúp" ghép người từ ảnh kèm: chỉnh ánh sáng, tông màu của người đó cho hợp cảnh (IC-Light), giữ nguyên nét mặt.' },
+    desc: 'ĐANG TẠM TẮT — chưa đạt chất lượng, tải về chưa dùng được. Khi "Làm giúp" ghép người từ ảnh kèm: chỉnh ánh sáng của người đó cho hợp cảnh (IC-Light), giữ nguyên nét mặt.' },
   {
     id: 'edit', label: 'Sửa theo câu lệnh', models: ['qwenEdit', 'qwenText', 'qwenVae', 'qwenLightning'], minVramMb: EDIT_MIN_VRAM_MB,
     desc: 'Mô tả điều muốn đổi, không cần tô vùng. Cũng nâng chất lượng "Vẽ lại vùng chọn". Cần GPU NVIDIA.',

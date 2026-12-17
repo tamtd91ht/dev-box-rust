@@ -26,9 +26,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   nhỏ. Server chỉ lấy phần tần số thấp của thay đổi (ánh sáng), còn chi tiết giữ nguyên từ ảnh gốc, nên mặt người
   không bị vẽ lại. Gói gồm IC-Light fbc (1,72 GB, Apache-2.0) và DreamShaper 8 thường (2,13 GB) làm nền. Trường
   `relightPrompt` của bước insert để trợ lý mô tả chủ thể.
-  _Đã kiểm:_ `tsc`, cú pháp Python. Đã tải hai model vào máy thử. _CHƯA kiểm:_ commit lúc lượt chạy thật đầu tiên
-  trên GTX 1050 còn đang chạy. Chưa biết node có chạy được với ComfyUI v0.46.4 không, chưa biết thời gian, đỉnh VRAM
-  hay chất lượng. Lỗi ở bước này chỉ thành ghi chú, không làm hỏng lượt ghép. Chưa bấm thử nút tải gói trong app.
+  File IC-Light gốc dùng khoá kiểu diffusers, nên `UNETLoader` báo "Could not detect model type" (lượt chạy đầu
+  hỏng ở đây). Node giờ tự đọc file và đổi khoá bằng `comfy.utils.unet_to_diffusers` của UNet nền (khớp 686/686
+  tensor), có cache trong RAM.
+  _Đã kiểm:_ `tsc`. Chạy thật trên GTX 1050 3 GB (ghép + ánh sáng + hoà mép, ảnh 1920×2560): 176 s, đỉnh VRAM 2824 MB,
+  mặt giữ đúng nét. _Chưa đạt:_ với cặp ảnh thử, da mặt các bé sáng và nhợt hơn thay vì ấm theo đèn phòng. Chưa
+  chỉnh mức áp (đang 0,9) hay prompt ánh sáng. Mới thử một cặp ảnh. Chưa bấm thử nút tải gói trong app.
+  **Đang tạm tắt** (`toolState('relight')` báo chưa sẵn sàng) cho tới khi chỉnh xong chất lượng. Bật lại để đo:
+  `DEVBOX_RELIGHT=1`.
 
 - **Ảnh › Làm giúp › Ghép người từ ảnh kèm: hết cảnh "nửa người lơ lửng", mặt mờ, viền quầng.** Xem trên một lượt
   ghép thật (ảnh 1920×2560, GTX 1050 3 GB): GPU và engine chạy đúng (cu126, fp16). Lỗi nằm ở luồng ghép:
