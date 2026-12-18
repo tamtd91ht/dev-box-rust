@@ -434,6 +434,7 @@ async function runGraph(job: Job, base: string, graph: Graph): Promise<Buffer> {
   // Tin nhắn có thể tới TRƯỚC khi ta biết prompt_id (graph toàn node đã cache
   // chạy xong trong vài ms) → giữ lại, biết id rồi mới xử lý.
   const early: WsMsg[] = [];
+  let stepAt = 0, slowNoted = false;
   const handle = (m: WsMsg): void => {
     const d = m.data ?? {};
     if (d.prompt_id && d.prompt_id !== job.promptId) return;
@@ -444,6 +445,19 @@ async function runGraph(job: Job, base: string, graph: Graph): Promise<Buffer> {
     } else if (m.type === 'progress') {
       const value = Number(d.value), max = Number(d.max);
       if (max > 0) job.progress = Math.min(1, value / max);
+      // Mỗi bước lặp chậm bất thường + RAM trống ít: engine đang kéo trọng số model qua
+      // bộ nhớ ảo trên đĩa. Đo 2026-12-18: 21,4 s/bước thay vì 1,8 s khi máy còn ~1 GB RAM
+      // (vẽ lại nền sau khi xoá mất 458 s). Nói thật lý do trên thanh tiến độ.
+      const now = Date.now();
+      if (value <= 1 || !stepAt) { stepAt = now; slowNoted = false; }
+      else if (!slowNoted && value >= 3 && (now - stepAt) / (value - 1) > 8000) {
+        const free = Math.round(os.freemem() / 1048576);
+        if (free < 2048) {
+          slowNoted = true;
+          engineNote(`Chạy chậm ${(((now - stepAt) / (value - 1)) / 1000).toFixed(1)} s/bước, RAM trống ${free} MB.`);
+          job.stage = `${job.stage.replace(/ · máy thiếu RAM.*$/, '')} · máy thiếu RAM (còn ${free} MB trống) nên chạy chậm — đóng bớt ứng dụng sẽ nhanh hơn`;
+        }
+      }
     } else if (m.type === 'execution_success') settle(null);
     else if (m.type === 'execution_interrupted') settle(new Error('__cancelled'));
     else if (m.type === 'execution_error') settle(new Error(String(d.exception_message ?? 'Engine báo lỗi khi chạy.').trim()));

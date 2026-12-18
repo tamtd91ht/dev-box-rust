@@ -56,6 +56,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh: báo rõ khi chạy chậm vì máy thiếu RAM.** Log engine mới (2026-12-18) cho thấy một lượt xoá người mất 524 s:
+  engine khởi động chỉ 20 s, nhưng bước vẽ lại nền chạy 21,4 s/bước (bình thường 1,8 s) vì máy còn ~1 GB RAM trống —
+  card 3 GB không chứa hết model nên trọng số bị kéo qua bộ nhớ ảo trên ổ HDD. Giờ bước lặp chậm hơn 8 s mà RAM trống
+  dưới 2 GB thì thanh tiến độ ghi "máy thiếu RAM (còn N MB trống) nên chạy chậm — đóng bớt ứng dụng sẽ nhanh hơn" và
+  ghi một dòng vào `engine.log`. Chưa thấy dòng này trên giao diện thật.
+- **Ảnh › Thử xoá / ghép người trên ảnh khác** (trợ lý tự lập kế hoạch): xoá bé trai đứng sát mép phải trong hàng các
+  bé khoác vai nhau → mất hẳn, nền cỏ + khung leo dựng lại hợp lý; tay bé gái từng đặt lên vai bé trai giờ cầm một vật
+  vàng hơi lạ, người lớn phía sau bị vẽ lại dáng khác. Ghép một bé đang đứng sang ảnh lớp học → viền sạch, lật ngang
+  nhìn vào lớp, đúng cỡ tiền cảnh (257 s). Giới hạn: bé trong ảnh kèm bị khung cắt ngang ống chân nên luôn được neo ở
+  mép dưới ảnh (đứng trên bàn vàng tiền cảnh, che một con bò) — không thể "đứng giữa sàn" mà không lộ chân cụt.
 - **Ảnh › Chỉnh vóc dáng chỉ bóp cái thẻ tên**: thử trên ảnh các bé ĐỨNG xếp hàng, tay đặt vai nhau (trợ lý tự lập
   kế hoạch): bé gái tóc dài thon đúng, nhưng bé trai ngoài cùng gần như không đổi kể cả khi trợ lý tự tăng lên 20% —
   điểm trợ lý chỉ rơi đúng thẻ tên trên ngực nên SAM chọn cái thẻ. Giờ vùng phải cao ≥ 15% ảnh mới coi là một người,
