@@ -1347,7 +1347,7 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     job.stage = 'Vẽ người theo tư thế đứng';
     body = await runGraphSafe(job, base, buildGraph({
       tool: 'repose', image: poseName,
-      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ')}:1.3), ${kidWords}full body photo, standing upright, facing the camera, arms relaxed at sides, plain light grey studio background, soft even light, realistic photo, sharp focus`,
+      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ')}:1.15), ${kidWords}full body photo, standing upright, facing the camera, arms relaxed at sides, (plain empty light grey studio background:1.2), soft even light, realistic photo, sharp focus`,
       options: { size: [w, h] }, device, vramMb: gpu?.vramMb ?? 0, hasEditPack: false,
     }));
     notes.push('Đổi tư thế: dáng đứng + quần áo do SD 1.5 vẽ lại theo mô tả (có thể khác đồ thật), mặt là ảnh thật');
