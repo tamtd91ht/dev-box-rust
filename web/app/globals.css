@@ -13864,3 +13864,76 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .tins-menu button:disabled { color: var(--faint); cursor: default; }
 .tins-menu button span { color: var(--faint); font-size: 11px; }
 .tins-menu hr { border: 0; border-top: 1px solid var(--glass-brd); margin: 4px 2px; }
+
+/* ── Tools › 🛡 Tra cứu IP (components/IpIntelPanel.tsx) ───────────────── */
+.ipi-wrap { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
+.ipi-top { display: flex; flex-direction: column; gap: 8px; flex: none; }
+.ipi-src { display: flex; flex-direction: column; gap: 6px; }
+.ipi-input { min-height: 64px; max-height: 220px; resize: vertical; font-size: 12.5px; line-height: 1.5; }
+.ipi-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ipi-muted { color: var(--muted); }
+.ipi-err { color: var(--err); white-space: pre-wrap; }
+.ipi-cfg { border: 1px solid var(--glass-brd); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--glass); }
+.ipi-cfg-sources { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.ipi-cfg-keys { display: flex; flex-direction: column; gap: 6px; }
+.ipi-cfg-keys .input { flex: 1; min-width: 0; }
+.ipi-batch { flex: none; max-height: 40vh; overflow: auto; border: 1px solid var(--glass-brd); border-radius: 10px; }
+.ipi-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.ipi-table th, .ipi-table td { padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--glass-brd); white-space: nowrap; }
+.ipi-table th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 600; z-index: 1; }
+.ipi-table tbody tr:hover { background: var(--glass-2); cursor: pointer; }
+.ipi-table tr.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.ipi-table input { width: auto; margin: 0; }
+.ipi-detail { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 1100px) { .ipi-detail { grid-template-columns: 1fr; } }
+.ipi-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ipi-card { border: 1px solid var(--glass-brd); border-radius: 10px; overflow: hidden; min-width: 0; }
+.ipi-card-body { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 10px; font-size: 12.5px; }
+.ipi-kv { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
+.ipi-k { flex: 0 0 120px; color: var(--muted); font-size: 11.5px; }
+.ipi-v { flex: 1; min-width: 0; word-break: break-word; }
+.ipi-tags { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.ipi-links { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; }
+.ipi-note { border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-bg); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; }
+.ipi-intro { border: 1px dashed var(--glass-brd); border-radius: 10px; padding: 12px 16px; font-size: 12.5px; line-height: 1.6; }
+.ipi-intro ul { margin: 6px 0 8px; padding-left: 18px; }
+
+.ipi-verdict { display: flex; gap: 14px; align-items: center; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--lv, var(--glass-brd)); background: color-mix(in srgb, var(--lv, transparent) 10%, transparent); }
+.ipi-score { display: flex; align-items: baseline; color: var(--lv, var(--text)); }
+.ipi-score-n { font-size: 34px; font-weight: 700; line-height: 1; }
+.ipi-score-of { font-size: 12px; color: var(--muted); margin-left: 2px; }
+.ipi-verdict-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.ipi-verdict-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 15px; font-weight: 600; }
+.ipi-verdict-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ipi-lv { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: var(--lv); border: 1px solid color-mix(in srgb, var(--lv) 50%, transparent); background: color-mix(in srgb, var(--lv) 12%, transparent); }
+.ipi-lv-info { --lv: var(--accent); }
+.ipi-lv-low { --lv: var(--ok); }
+.ipi-lv-med { --lv: var(--warn); }
+.ipi-lv-high { --lv: var(--lunar); }
+.ipi-lv-crit { --lv: var(--err); }
+.ipi-badge-crit { color: var(--err); border-color: color-mix(in srgb, var(--err) 50%, transparent); background: var(--err-bg); font-weight: 600; }
+
+.ipi-signals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ipi-signals li { display: flex; gap: 6px; align-items: baseline; }
+.ipi-pts { flex: 0 0 34px; text-align: right; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.ipi-pts.up { color: var(--err); }
+.ipi-pts.down { color: var(--ok); }
+.ipi-src-tag { flex: none; font-size: 10.5px; color: var(--faint); border: 1px solid var(--glass-brd); border-radius: 4px; padding: 0 4px; }
+.ipi-sev { letter-spacing: -2px; margin-right: 4px; }
+.ipi-sev.s1 { color: var(--muted); }
+.ipi-sev.s2 { color: var(--warn); }
+.ipi-sev.s3 { color: var(--err); }
+.ipi-details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.ipi-details[open] summary { color: var(--text); }
+.ipi-details pre.code, .ipi-cmd pre.code { white-space: pre-wrap; word-break: break-all; font-size: 11.5px; max-height: 260px; overflow: auto; margin: 6px 0; }
+.ipi-details ul { margin: 6px 0; padding-left: 18px; font-size: 12px; }
+.ipi-cmd { display: flex; gap: 6px; align-items: flex-start; }
+.ipi-cmd pre.code { flex: 1; min-width: 0; }
+.ipi-sources { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.ipi-srcst.st-ok { color: var(--ok); }
+.ipi-srcst.st-error { color: var(--err); }
+.ipi-srcst.st-empty, .ipi-srcst.st-skipped { color: var(--muted); }
+.ipi-ai { position: sticky; top: 0; }
+.ipi-ai-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.ipi-ai-row select { flex: 1; min-width: 160px; }
+.ipi-ai-out { max-height: 70vh; overflow: auto; padding: 8px 12px; border: 1px solid var(--glass-brd); border-radius: 8px; background: var(--glass); }

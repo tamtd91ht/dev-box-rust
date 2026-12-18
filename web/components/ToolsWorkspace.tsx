@@ -33,7 +33,8 @@
 //
 // Ngoài các tab format còn hai CÔNG CỤ RIÊNG chiếm trọn thân panel (state
 // `tool`): 🕘 Thời gian (EpochPanel), 🔁 Tìm & thay (ReplacePanel) và 🎙 Giọng
-// nói (SpeechPanel — STT & TTS).
+// nói (SpeechPanel — STT & TTS), 🛡 Tra cứu IP (IpIntelPanel — điều tra IP lạ,
+// thu thập thụ động + AI đánh giá).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '@/lib/monacoSetup'; // Monaco local /monaco/vs — phải config trước lần init đầu
@@ -50,6 +51,7 @@ import ConvertPanel from './ConvertPanel';
 import EpochPanel from './EpochPanel';
 import ReplacePanel from './ReplacePanel';
 import SpeechPanel from './SpeechPanel';
+import IpIntelPanel from './IpIntelPanel';
 import { useSplit } from '@/lib/useSplit';
 import Splitter from './Splitter';
 import { useRailCollapse, CollapsedRail, RailHideButton } from './RailCollapse';
@@ -281,7 +283,7 @@ export default function ToolsWorkspace({ onReady }: ToolsWorkspaceProps = {}) {
    * boolean: hai cờ độc lập thì có trạng thái "cùng bật" vô nghĩa, và mỗi lần
    * thêm công cụ lại phải nhớ tắt tất cả cờ còn lại ở mọi chỗ.
    */
-  const [tool, setTool] = useState<'' | 'epoch' | 'replace' | 'speech'>('');
+  const [tool, setTool] = useState<'' | 'epoch' | 'replace' | 'speech' | 'ipintel'>('');
   /** Đang ở một công cụ riêng → giấu toàn bộ toolbar/editor của tab format. */
   const inTool = tool !== '';
   const [err, setErr] = useState<string | null>(null);
@@ -769,6 +771,12 @@ export default function ToolsWorkspace({ onReady }: ToolsWorkspaceProps = {}) {
             title="STT & TTS — âm thanh thành chữ (Whisper chạy trên máy) và chữ thành âm thanh">
             <span className="office-subnav-text">🎙 Giọng nói</span>
           </button>
+          <button role="tab" aria-selected={tool === 'ipintel'}
+            className={`office-subnav-btn${tool === 'ipintel' ? ' on' : ''}`}
+            onClick={() => { setTool('ipintel'); setErr(null); }}
+            title="Điều tra IP lạ: WHOIS/ASN, vị trí, VPN/Tor/proxy, uy tín, phân tích log, điểm rủi ro, AI đánh giá">
+            <span className="office-subnav-text">🛡 Tra cứu IP</span>
+          </button>
         </div>
         <span style={{ flex: 1 }} />
         {!inTool && (
@@ -831,7 +839,7 @@ export default function ToolsWorkspace({ onReady }: ToolsWorkspaceProps = {}) {
       {err && <pre className="code" style={{ color: 'var(--err)', whiteSpace: 'pre-wrap', margin: '4px 0' }}>{err}</pre>}
       {notice && <div className="badge" style={{ color: 'var(--ok)', margin: '4px 0' }}>{notice}</div>}
 
-      {tool === 'epoch' ? <EpochPanel /> : tool === 'replace' ? <ReplacePanel /> : tool === 'speech' ? <SpeechPanel /> : (
+      {tool === 'epoch' ? <EpochPanel /> : tool === 'replace' ? <ReplacePanel /> : tool === 'speech' ? <SpeechPanel /> : tool === 'ipintel' ? <IpIntelPanel /> : (
       <div className="tools-body" ref={railSplit.ref} style={{ ...railSplit.style, ...rail.style }}>
         {/* Rail trái: snippet đã lưu (thu gọn được) */}
         {rail.collapsed ? (

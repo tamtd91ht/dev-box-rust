@@ -8,6 +8,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Tools › 🛡 Tra cứu IP — điều tra IP lạ truy cập hệ thống.** Dán một IP, danh sách IP hoặc nguyên đoạn log
+  (nginx / apache / auth.log / firewall): app rút IP (IP công khai lên trước, kèm số lần), tra **thụ động** nhiều
+  nguồn cùng lúc (không quét, không kết nối tới IP đó): reverse DNS + FCrDNS, RDAP/WHOIS (chủ dải, CIDR, email
+  abuse), RIPEstat (ASN/BGP), ipapi.is (vị trí, nhà mạng; có khoá thì thêm cờ datacenter/VPN/proxy/Tor), Shodan
+  InternetDB (cổng mở, CVE, tag), GreyNoise, danh sách Tor exit, DNSBL (Spamhaus/SpamCop/DroneBL); AbuseIPDB và
+  VirusTotal khi có khoá (⚙ Nguồn, lưu ở `configs/ipintel.json`, không trả về trang). Log được phân tích ngay
+  trên máy: SQLi, path traversal, RCE, dò `.env`/`.git`, công cụ quét, dò mật khẩu và **đăng nhập thành công**.
+  Điểm rủi ro 0–100 tính tại máy, giải thích từng tín hiệu (không chấm theo quốc gia). 🤖 Phân tích bằng Trợ lý
+  AI (`claude -p` không công cụ), hoặc cấu hình Claude API / OpenAI đã lưu, theo khung SOC (kết luận, bằng chứng,
+  hành vi, việc cần làm, săn tìm thêm); "↗ Hỏi tiếp trong Trợ lý" mở bảng chat với báo cáo đính kèm (sự kiện
+  `devbox:ai-compose`, không tự gửi). Có lệnh chặn để copy (UFW, iptables, nftables, firewalld, fail2ban, nginx,
+  Windows, ingress), mẫu email abuse, link tra thêm. IP nội bộ / CGNAT / loopback không bao giờ gửi ra ngoài.
+  _Đã kiểm:_ `tsc`; phân loại IP v4/v6, rút IP, phân tích log với dữ liệu giả; tra thật 8.8.8.8, một Tor exit và
+  một IP nội bộ (8 nguồn miễn phí trả lời). _Chưa kiểm:_ chưa bấm thử trong app thật; chưa chạy thật AbuseIPDB /
+  VirusTotal / ipapi.is có khoá; phần 🤖 Phân tích chưa chạy trọn với model thật. ipapi.is không khoá chỉ trả bản
+  rút gọn; GreyNoise không khoá có hạn mức thấp.
 - **Ảnh › Làm giúp › Chỉnh vóc dáng (`reshape`)**: "cho bé áo xanh thon hơn một chút". SAM tách đúng người
   trợ lý chỉ, rồi kéo hai mép thân vào trong / ra ngoài theo dáng thật từng hàng (kiểu liquify), cả người
   hoặc một dải (eo, chân, tay, mặt). Ảnh không bị vẽ lại nên mặt giữ đúng người; nền xa hơn ~2,2 lần nửa

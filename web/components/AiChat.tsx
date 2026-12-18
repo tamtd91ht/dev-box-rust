@@ -318,6 +318,24 @@ export default function AiChat({ screen, tabs }: { screen: string; tabs: AiTab[]
     speaker.stop();
   }, [dock.open, sttCancel]);
 
+  // Màn hình khác chuyển việc sang trợ lý (vd Tools › Tra cứu IP › "Hỏi tiếp trong Trợ lý"): mở bảng chat,
+  // điền sẵn câu hỏi + file chữ đính kèm — KHÔNG tự gửi, người dùng xem lại rồi bấm gửi.
+  useEffect(() => {
+    const onCompose = (e: Event) => {
+      const d = (e as CustomEvent<{ text?: string; files?: { name: string; data: string }[] }>).detail ?? {};
+      setView('chat');
+      if (typeof d.text === 'string') setDraft(d.text.slice(0, AI_LIMITS.maxQuestion));
+      const files = (Array.isArray(d.files) ? d.files : []).slice(0, AI_LIMITS.maxFiles)
+        .filter((f) => typeof f?.name === 'string' && typeof f?.data === 'string' && f.data)
+        .map((f): Pending => ({ kind: 'text', name: f.name.slice(0, 120), data: f.data.slice(0, AI_LIMITS.maxTextChars), id: uid(), bytes: f.data.length }));
+      if (files.length) setPending((p) => [...p.filter((x) => !files.some((f) => f.name === x.name)), ...files].slice(-AI_LIMITS.maxFiles));
+      aiDock.setOpen(true);
+      setTimeout(() => inputRef.current?.focus(), 50);
+    };
+    window.addEventListener('devbox:ai-compose', onCompose);
+    return () => window.removeEventListener('devbox:ai-compose', onCompose);
+  }, []);
+
   // Menu ＋: bấm ra ngoài hoặc Esc thì đóng.
   useEffect(() => {
     if (!menu) return;
