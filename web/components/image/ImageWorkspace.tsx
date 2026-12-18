@@ -837,7 +837,7 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
           {cur && (
             <section className="ie-panel ie-assist">
               <h4>✨ Trợ lý</h4>
-              <textarea className="input" rows={2} value={wish}
+              <textarea className="input" rows={3} value={wish}
                 placeholder={'Muốn sửa gì? vd: bỏ cột điện bên trái · đổi nền thành bãi biển · ghép người trong ảnh kèm vào bên phải'}
                 onChange={(e) => setWish(e.target.value)}
                 onPaste={(e) => {

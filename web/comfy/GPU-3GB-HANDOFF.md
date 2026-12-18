@@ -139,12 +139,26 @@ Log engine: hộp thoại Engine › Nhật ký (có dòng `[devbox] LaMa WxH �
 
 ## 6. Chưa làm / chưa đo
 
+> Cập nhật 2026-12-18 (đo trên cùng máy GTX 1050):
+> - **Thay nền bằng ảnh kèm** đã chạy thật lần đầu: hỏng, ra ảnh y hệt gốc (mất alpha, bẫy sharp ở mục 7). Đã sửa;
+>   80 s cho ảnh 2560×1920.
+> - **Làm nét ×2 ảnh 12 MP**: cách cũ (×4 rồi thu ½) chạy quá 10 phút chưa xong. Giờ ảnh trên 4 MP thu vào ½ rồi
+>   ×4: 283 s, đỉnh VRAM 2942 MB.
+> - **Ghép người bị vật che** (mép bàn): trợ lý chỉ `refCut` trên ảnh kèm có lưới. Đoán bằng hình dạng matte đã thử
+>   hai cách, đều trượt. Vòng tự sửa đã chạy thật lần đầu (trợ lý chấm "quá nhỏ", chạy lại với khung to hơn).
+> - **IC-Light fbc** (gói "Ánh sáng theo cảnh"): chạy được (176 s cho ghép + ánh sáng + hoà mép, đỉnh VRAM 2824 MB),
+>   nhưng làm da nhợt (R +31, G +21 trong chủ thể). Đang TẮT, bật lại để đo: `DEVBOX_RELIGHT=1`.
+> - **Khởi động engine chậm trên ổ HDD**: máy này để repo ở E: (HDD). Khi cache file của Windows còn, engine lên
+>   trong ~15 s; cache bị đẩy ra (thiếu RAM) thì nạp `.venv` mất 206 s, đĩa bận thì hơn 300 s (mức cũ, engine bị
+>   giết). Giờ chờ tối đa 900 s, sau 60 s báo rõ đang chậm. Lượt "Hỏng" không rõ lý do có lẽ cũng là lỗi này.
+>   Engine trên SSD sẽ hết hẳn, nhưng chưa làm.
+
 - **Giao diện "Làm giúp" (nút, ô Ảnh kèm, vòng tự sửa) chưa được bấm thử trong
   app thật** — mới kiểm bằng `check:image-auto` (đúng đường server + đúng câu
   hỏi trợ lý), type-check và build production.
 - Ghép / thay nền mới thử 3 ảnh chụp thật. Chưa thử: ảnh kèm có nhiều người (BiRefNet
   lấy "chủ thể chính", không chọn được một người trong nhóm), ảnh kèm nền rối,
-  thay nền bằng ảnh kèm (`source: "attached"` — code có, chưa chạy thật).
+  thay nền bằng ảnh kèm (đã chạy thật 2026-12-18, xem cập nhật đầu mục).
 - Vòng tự sửa chưa từng phải kích hoạt trong các lượt thử (trợ lý đều chấm đạt)
   → nhánh "chạy lại với kế hoạch đã sửa" chưa có lượt chạy thật nào.
 - Viền tóc chủ thể ghép còn ngả màu nền cũ; nền vẽ mới hơi mềm (vẽ ở ~512 rồi
@@ -152,8 +166,7 @@ Log engine: hộp thoại Engine › Nhật ký (có dòng `[devbox] LaMa WxH �
 - Xoá / vẽ lại theo tên (SAM) mới thử trên ảnh dựng bằng SVG. SAM theo tên với
   cụm từ dài hoặc vật nhỏ có thể trượt — khi đó server lùi về điểm trợ lý chỉ,
   rồi khung chữ nhật.
-- Làm nét ảnh trên ~12 MP: model chỉ có ×4 nên ×2 vẫn dựng ×4 rồi thu lại — rất
-  lâu trên card này, chưa đo xong.
+- ~~Làm nét ảnh trên ~12 MP chưa đo~~ — đã đo và sửa, xem cập nhật đầu mục.
 - Tầng "GPU nhỏ" đặt ngưỡng 6 GB nhưng chỉ đo ở 3 GB. Card 4 GB có thể chạy được
   768; chưa có máy để thử.
 - InstructPix2Pix (7,7 GB) không làm — "Làm giúp" đã phủ nhu cầu đó.

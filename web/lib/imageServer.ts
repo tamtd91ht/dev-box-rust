@@ -624,6 +624,10 @@ function dilate(src: Buffer, w: number, h: number, r: number): Buffer {
 const rawPng = (raw: Buffer, width: number, height: number, channels: 1 | 3 | 4) =>
   sharp(raw, { raw: { width, height, channels } }).png({ compressionLevel: 1 }).toBuffer();
 
+/** Làm nét ×2 ảnh lớn hơn mức này (điểm ảnh) thì thu ảnh vào ½ rồi ×4. Ở 4 MP cách
+ *  thường đã ~3 phút trên GTX 1050 (Đẹp nhất ≈ 46 s / MP ảnh vào). */
+const UPSCALE_HALF_INPUT_PIXELS = 4_000_000;
+
 /** Một lượt chạy một công cụ trên một phiên bản. Job thường có đúng một task;
  *  job "Làm giúp" chạy nhiều task nối nhau (chọn vật thể → xoá → …). */
 interface Task {
@@ -724,7 +728,10 @@ async function runTask(job: Job, base: string, t: Task): Promise<{ version: Vers
         input = input.resize(Math.round(ver.w * k), Math.round(ver.h * k), { fit: 'fill' });
       }
       const name = await upload(base, await input.png({ compressionLevel: 1 }).toBuffer(), `${tag}-i.png`);
-      const out = await runGraphSafe(job, base, buildGraph({ ...common, image: name }));
+      // Làm nét ×2 ảnh lớn: thu vào ½ rồi ×4 (xem upscale() trong imageWorkflows.ts).
+      const opts = t.tool === 'upscale' && t.options.scale !== 4 && ver.w * ver.h > UPSCALE_HALF_INPUT_PIXELS
+        ? { ...t.options, halfInput: true } : t.options;
+      const out = await runGraphSafe(job, base, buildGraph({ ...common, options: opts, image: name }));
       job.stage = 'Hoàn thiện';
       result = sharp(out).removeAlpha();
       if (alpha) {
@@ -749,8 +756,7 @@ async function execute(job: Job): Promise<void> {
     if (job.auto) {
       await executeAuto(job);
     } else {
-      job.stage = 'Khởi động engine (lần đầu mất chừng nửa phút)…';
-      const base = await ensureRunning();
+      const base = await startEngine(job);
       job.base = base;
       const r = await runTask(job, base, { tool: job.tool, v: job.v, mask: job.mask, prompt: job.prompt, options: job.options, tag: job.id });
       if (r.mask) {
@@ -1224,8 +1230,14 @@ async function autoBackground(job: Job, getBase: GetBase, step: AutoStep, v: num
     job.stage = 'Đặt chủ thể lên nền mới';
     const a = Buffer.from(matte);
     for (let i = 0; i < a.length; i++) a[i] = Math.min(255, Math.max(0, Math.round((a[i] - 30) * 255 / 195)));
-    const subject = await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha()
-      .joinChannel(a, { raw: { width: ver.w, height: ver.h, channels: 1 } }).png({ compressionLevel: 1 }).toBuffer();
+    // RGB ra buffer thô TRƯỚC rồi mới ghép alpha: removeAlpha().joinChannel() trong cùng
+    // pipeline làm mất alpha (sharp chạy removeAlpha SAU) → chủ thể đặc, che kín nền mới.
+    // Đã gặp đúng lỗi này ở lượt chạy thật đầu tiên (2026-12-18): "thay nền" không đổi gì.
+    const rgbRaw = await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
+    defringe(rgbRaw, a, ver.w, ver.h);   // viền tóc còn màu nền CŨ → lộ quầng trên nền mới
+    const rgba = Buffer.alloc(ver.w * ver.h * 4);
+    for (let p = 0, q = 0, o = 0; p < a.length; p++, q += 3, o += 4) { rgba[o] = rgbRaw[q]; rgba[o + 1] = rgbRaw[q + 1]; rgba[o + 2] = rgbRaw[q + 2]; rgba[o + 3] = a[p]; }
+    const subject = await rawPng(rgba, ver.w, ver.h, 4);
     const bg = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().resize(ver.w, ver.h, { fit: 'cover' }).png({ compressionLevel: 1 }).toBuffer();
     const out = sharp(await sharp(bg).composite([{ input: subject, left: 0, top: 0 }]).png({ compressionLevel: 1 }).toBuffer());
     return { version: await addVersion(job.doc, out, 'Thay nền bằng ảnh kèm'), bin, w: ver.w, h: ver.h };
@@ -1241,13 +1253,23 @@ async function autoBackground(job: Job, getBase: GetBase, step: AutoStep, v: num
   return { version: r.version, bin: null, w: ver.w, h: ver.h };
 }
 
+/** Bật engine, kèm dòng trạng thái nói thật khi khởi động lâu. Engine nằm trên ổ HDD
+ *  mà cache file của Windows đã bị đẩy ra (máy thiếu RAM) thì riêng việc nạp thư viện
+ *  Python (hàng chục nghìn file nhỏ) mất vài phút — đo 2026-12-18: hơn 300 s. */
+async function startEngine(job: Job): Promise<string> {
+  const t0 = Date.now();
+  job.stage = 'Khởi động engine (thường chừng nửa phút)…';
+  const tick = setInterval(() => {
+    const sec = Math.round((Date.now() - t0) / 1000);
+    if (sec >= 60) job.stage = `Khởi động engine lâu hơn thường lệ (${sec}s) — đang nạp thư viện từ ổ đĩa; ổ cứng HDD hoặc máy thiếu RAM sẽ chậm, vẫn đang chạy…`;
+  }, 5000);
+  try { return await ensureRunning(); } finally { clearInterval(tick); }
+}
+
 async function executeAuto(job: Job): Promise<void> {
   const steps = job.auto!;
   const getBase = async (): Promise<string> => {
-    if (!job.base) {
-      job.stage = 'Khởi động engine (lần đầu mất chừng nửa phút)…';
-      job.base = await ensureRunning();
-    }
+    if (!job.base) job.base = await startEngine(job);
     return job.base;
   };
   const notes: string[] = [];

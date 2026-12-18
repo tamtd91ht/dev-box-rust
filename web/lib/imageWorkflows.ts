@@ -110,11 +110,15 @@ function cutout(b: Builder, i: BuildInput): Graph {
 // ── Làm nét (Real-ESRGAN) ────────────────────────────────────────────────────
 
 function upscale(b: Builder, i: BuildInput): Graph {
-  const img = b.add('LoadImage', { image: i.image });
+  let img = b.add('LoadImage', { image: i.image });
   const model = b.add('UpscaleModelLoader', { model_name: (i.options.quality === 'fast' ? MODELS.esrganFast : MODELS.esrgan).file });
+  // Model chỉ có ×4. ×2 thường = ×4 rồi thu một nửa (nét hơn hẳn phóng ×2 thường).
+  // Ảnh lớn (server đặt halfInput): thu ảnh vào ½ rồi ×4 — model xử lý ¼ số điểm ảnh.
+  // Đo trên GTX 1050: ảnh 12 MP theo cách thường quá 10 phút (comfy/GPU-3GB-HANDOFF.md).
+  const half = i.options.scale !== 4 && i.options.halfInput === true;
+  if (half) img = b.add('ImageScaleBy', { image: o(img), upscale_method: 'lanczos', scale_by: 0.5 }, 'Thu ảnh vào ½');
   let out = b.add('ImageUpscaleWithModel', { upscale_model: o(model), image: o(img) }, 'Dựng lại chi tiết');
-  // Model chỉ có ×4; ×2 = ×4 rồi thu một nửa (nét hơn hẳn phóng ×2 thường).
-  if (i.options.scale !== 4) out = b.add('ImageScaleBy', { image: o(out), upscale_method: 'lanczos', scale_by: 0.5 }, 'Thu về ×2');
+  if (i.options.scale !== 4 && !half) out = b.add('ImageScaleBy', { image: o(out), upscale_method: 'lanczos', scale_by: 0.5 }, 'Thu về ×2');
   return b.done(o(out));
 }
 

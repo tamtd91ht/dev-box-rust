@@ -38,7 +38,10 @@ const NODES_BASE = path.join(ROOT, 'comfy');
 const IDLE_STOP_MS = Math.max(1, Number(process.env.IMAGE_ENGINE_IDLE_MIN) || 10) * 60_000;
 /** Rảnh chừng này thì bảo engine nhả model khỏi RAM (vẫn chạy, bật lại nhanh). */
 const IDLE_FREE_MS = 90_000;
-const START_TIMEOUT_MS = 300_000;
+// Chết thật thì sự kiện 'exit' báo ngay; còn sống mà chưa trả lời thường là đang nạp
+// thư viện từ ổ chậm. Đo 2026-12-18 trên máy engine nằm ở ổ HDD, thiếu RAM: hơn 300 s
+// (mức cũ) → engine bị giết giữa chừng dù không treo. Người dùng vẫn bấm Dừng được.
+const START_TIMEOUT_MS = 900_000;
 const LOG_KEEP = 200;
 
 interface Download { pack: PackId; done: number; total: number; file: string; bytesPerSec: number; abort: AbortController }

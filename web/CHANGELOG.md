@@ -20,6 +20,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh: engine không còn bị huỷ khi khởi động chậm, và báo rõ đang chậm vì sao.** Bấm thử "Làm giúp" trong giao
+  diện thật (2026-12-18): trợ lý lập kế hoạch đúng, nhưng engine đứng ở "Khởi động engine (lần đầu mất chừng nửa
+  phút)…" rồi báo "Engine không trả lời sau 300s". Tìm ra nguyên nhân bằng stack dump của Python: engine **không
+  treo**, nó đang nạp thư viện (torch → sympy) và kẹt ở bước đọc file. Ổ E: của máy thử là **HDD**. `.venv` của engine
+  có hàng chục nghìn file nhỏ, nên khi cache file của Windows bị đẩy ra (máy thiếu RAM) thì đọc lại mất vài phút: đo
+  được 206 s, lúc đĩa bận còn hơn 300 s. Trong khi đó, lúc còn cache thì chỉ khoảng 15 s.
+  - `START_TIMEOUT_MS` từ 300 s lên 900 s. Engine chết thật thì sự kiện `exit` vẫn báo ngay.
+  - Dòng trạng thái: sau 60 s đổi thành "Khởi động engine lâu hơn thường lệ (Ns) — đang nạp thư viện từ ổ đĩa…",
+    thay cho câu "nửa phút" không đúng.
+  - Ô yêu cầu của Trợ lý cao 3 dòng, chữ gợi ý không còn bị cắt.
+  Lượt `check:image-auto` báo "Hỏng" không rõ lý do hôm qua rất có thể cũng là lỗi này.
+  _Đã kiểm:_ `tsc`. Bấm thử giao diện qua `next dev` riêng + Edge headless: mở ảnh, chọn ảnh kèm, gõ yêu cầu, bấm
+  Làm giúp. Thấy đúng thumbnail ảnh kèm, nút "Dừng (đang lập kế hoạch…)", kế hoạch 1 bước có `refCut`, thanh tiến độ.
+  _Chưa kiểm:_ chưa chạy hết một lượt Làm giúp trong giao diện tới lúc có ảnh (engine kẹt vì đĩa chậm). Chưa thử dòng
+  trạng thái mới trên giao diện. Muốn engine luôn nhanh thì nên để engine trên SSD (ổ C:): chưa làm, cần người dùng
+  quyết định.
+- **Ảnh › Làm nét ×2 ảnh lớn: hơn 10 phút → 4,7 phút trên GTX 1050.** Model chỉ có ×4, nên ×2 từng làm bằng cách
+  dựng ×4 rồi thu một nửa: ảnh 12 MP thành 192 MP ở giữa, chạy quá 10 phút chưa xong (đo 2026-12-18). Ảnh trên
+  4 MP (`UPSCALE_HALF_INPUT_PIXELS`) giờ được thu vào ½ rồi mới ×4: model chỉ xử lý ¼ số điểm ảnh. Ảnh nhỏ giữ cách
+  cũ (nét hơn). _Đã kiểm:_ `tsc`. Chạy thật trên ảnh 3000×4000: 283 s, ra 6000×8000, đỉnh VRAM 2942 MB. _Chưa kiểm:_
+  chưa so độ nét hai cách bằng mắt trên cùng ảnh. Bản "Nhanh" với ảnh lớn chưa đo. 4,7 phút vẫn lâu.
+- **Ảnh › Làm giúp › Thay nền bằng ảnh kèm: trước đây không đổi gì.** Nhánh `source: "attached"` chưa từng chạy thật.
+  Lượt đầu tiên (2026-12-18) cho ra ảnh y hệt ảnh gốc, vì `removeAlpha().joinChannel()` trong cùng pipeline sharp làm
+  mất alpha, chủ thể thành đặc và che kín nền mới. Giờ tách RGB ra buffer thô trước rồi mới ghép alpha, và khử quầng
+  viền (`defringe`) như bước ghép. _Đã kiểm:_ `tsc`. Chạy thật trên GTX 1050 (2560×1920): nền được thay, 80 s, đỉnh
+  VRAM 2512 MB. _Chưa kiểm:_ mới một cặp ảnh. Có một lượt chạy báo "Hỏng" ngay sau khi engine khởi động, không tái
+  hiện được (chạy lại và chạy với engine nguội đều được), không còn log.
+- **IC-Light: thử bỏ phần "dời sáng chung" — không được, vẫn tắt.** Đo trên ảnh thử: IC-Light nâng cả chủ thể
+  (R +31, G +21), nên da nhợt. Bỏ phần dời trung bình thì mặt lại xám xanh, vì IC-Light dồn độ sáng vào mặt. Chưa có
+  cách chỉnh nào đạt.
+
 - **Ảnh › Làm giúp › Ghép người bị vật che (mép bàn…): hết "nửa người lơ lửng".** Bước insert có thêm trường
   `refCut`: hai điểm trên ẢNH KÈM chỉ đường thân người bị vật che (đường được phép xiên). Server bỏ mọi thứ dưới
   đường đó (kể cả đồ đặt trên bàn trước người, như cái rổ) và neo đường cắt vào mép dưới ảnh đang sửa. Không đoán
