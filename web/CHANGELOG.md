@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › Ghép người ĐỨNG SAU người khác (hàng sau ảnh gia đình / ảnh nhóm).** Bước ghép có cờ
+  `behind`: engine tìm mọi người có sẵn trong ảnh (SAM "person", tối đa 20, ngưỡng 0.3), ai có
+  chân thấp hơn chân người ghép (gần máy hơn) được giữ ở TRƯỚC và che người ghép đúng chỗ như
+  chụp thật; chân bị che thì không vẽ bóng tiếp đất (khỏi đè lên người phía trước). Trợ lý tự
+  bật khi yêu cầu nói "hàng sau" / "sau lưng". Đo trên GTX 1050 (5 bé đứng hàng, ghép một bé
+  vào hàng sau): người trước che 75% người ghép, chỉ ló đầu giữa hai bạn, 200 s. Giới hạn: người
+  có sẵn chạm nhau được tính là một khối — người hàng sau chạm người hàng trước cũng bị coi là
+  "đứng trước".
 - **Ảnh › Ghép người ĐỔI TƯ THẾ (ngồi → đứng) vào ảnh gia đình.** Khi người trong ảnh kèm
   đang ngồi / khác tư thế mà ảnh đang sửa mọi người đều đứng, "Làm giúp" vẽ lại người đó
   **đứng thẳng thấy đủ tới chân** rồi **dán lại đúng khuôn mặt thật** (pixel ảnh kèm, khớp
@@ -76,6 +84,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Chọn theo tên chỉ trả MỘT vật dù ảnh có nhiều.** Node chọn (SAM 3) đọc số vật tối đa
+  từ cú pháp "tên:N" của bộ mã hoá chữ; không ghi N thì là 1 — "person" trên ảnh 5 bé chỉ ra 1
+  bé, "face" trả mặt của bé KHÁC nên bị loại (lý do "SAM không tìm ra mặt" ở bước đổi tư thế).
+  Thêm tuỳ chọn số vật tối đa + ngưỡng cho bước chọn; dấu ":" / "," trong tên bị bỏ để khỏi hiểu
+  nhầm thành cú pháp. Các chỗ chọn đang dùng vẫn giữ 1 vật (chưa đo lại với nhiều vật).
 - **Ảnh › Ghép người: quần áo tối không còn bạc màu khi ghép vào cảnh sáng.** Khớp độ sáng
   trước đây CỘNG một lượng cố định vào mọi điểm ảnh → đồ đen / navy thành xám xanh. Giờ NHÂN
   theo tỉ lệ (như chỉnh phơi sáng), ám màu giảm dần ở vùng tối. Đo trên GTX 1050: áo navy giữ

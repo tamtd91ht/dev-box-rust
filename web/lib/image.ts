@@ -205,6 +205,11 @@ export interface RunOptions {
   halfInput?: boolean;
   /** Chỉ server đặt (bước vẽ lại nền sau khi xoá): thêm vào negative prompt của SD 1.5. */
   avoid?: string;
+  /** Chỉ server đặt (select): ngưỡng tin cậy SAM, mặc định 0.5 — thấp hơn để bắt đủ mọi người. */
+  threshold?: number;
+  /** Chỉ server đặt (select theo tên): số vật tối đa SAM trả — mặc định 1 (cú pháp "tên:N" của
+   *  SAM3 CLIP; CLIPTextEncode thường chỉ cho MỘT vật, kể cả khi ảnh có nhiều người). */
+  maxDetections?: number;
   /** Chỉ server đặt (repose): cỡ ảnh vẽ [rộng, cao], bội của 8. */
   size?: [number, number];
   /** cutout: nền sau khi tách. */
@@ -266,6 +271,9 @@ export interface AutoStep {
   repose?: boolean;
   /** insert + repose: mô tả tiếng Anh người đó (tuổi, giới, tóc, quần áo + màu) để vẽ lại cơ thể. */
   look?: string;
+  /** insert: người ghép đứng SAU (hàng sau) — người có sẵn trong ảnh mà chân thấp hơn chân người
+   *  ghép (gần máy hơn) được giữ ở trước, che người ghép như chụp thật. */
+  behind?: boolean;
   /** insert + repose: khung mặt [x0, y0, x1, y1] (0..1) trên ẢNH KÈM của đúng người cần lấy. */
   refFace?: [number, number, number, number];
   /** insert: vẽ bóng tiếp đất dưới chân (chủ thể đứng trên mặt đất, thấy chân). */

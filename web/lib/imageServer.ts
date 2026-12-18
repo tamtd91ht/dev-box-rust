@@ -864,6 +864,7 @@ function parseSteps(raw: unknown): AutoStep[] {
       const [x, y] = [unit(o.refPoint[0], 0, 1), unit(o.refPoint[1], 0, 1)];
       if (x !== null && y !== null) step.refPoint = [x, y];
     }
+    if (step.tool === 'insert' && o.behind === true) step.behind = true;
     if (step.tool === 'insert' && o.repose === true) {
       step.repose = true;
       if (typeof o.look === 'string') step.look = o.look.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 240) || undefined;
@@ -1280,6 +1281,29 @@ function poseSkeleton(w: number, h: number, child: boolean): Buffer {
   return Buffer.from(`${svg}</svg>`);
 }
 
+/** Các người (mảng liền trong mask "person") có đáy THẤP hơn `footY` — đứng gần máy hơn chỗ
+ *  ghép → nằm trước người ghép. Mask kết quả nở 1 px để mép che khỏi lộ viền người ghép. */
+function frontPeople(m: Buffer, w: number, h: number, footY: number): Uint8Array {
+  const lab = new Int32Array(w * h).fill(-1), out = new Uint8Array(w * h);
+  const stack: number[] = [];
+  for (let s0 = 0; s0 < m.length; s0++) {
+    if (m[s0] < 128 || lab[s0] >= 0) continue;
+    const pix: number[] = []; let bottom = 0;
+    lab[s0] = s0; stack.push(s0);
+    while (stack.length) {
+      const p = stack.pop()!; pix.push(p);
+      const x = p % w, y = (p / w) | 0; if (y > bottom) bottom = y;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1]) {
+        if (q >= 0 && lab[q] < 0 && m[q] >= 128) { lab[q] = s0; stack.push(q); }
+      }
+    }
+    if (bottom > footY && pix.length > w * h * 0.002) for (const p of pix) out[p] = 1;
+  }
+  const grown = new Uint8Array(out);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const p = y * w + x; if (!out[p] && (out[p - 1] || out[p + 1] || out[p - w] || out[p + w])) grown[p] = 1; }
+  return grown;
+}
+
 /** Mặt dựng từ một khung (khi SAM không ra): elip nội tiếp khung — mép mềm do bước dán làm. */
 function ellipseBox(w: number, h: number, x0: number, y0: number, x1: number, y1: number): { x0: number; y0: number; x1: number; y1: number; mask: Buffer } {
   const bx0 = Math.max(0, Math.round(x0)), by0 = Math.max(0, Math.round(y0)), bx1 = Math.min(w - 1, Math.round(x1)), by1 = Math.min(h - 1, Math.round(y1));
@@ -1441,7 +1465,7 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
 
 /** "insert": tách chủ thể khỏi ảnh kèm, đặt vào khung trợ lý chỉ (giữ tỉ lệ, canh
  *  đáy-giữa), khớp tông nhẹ theo vùng xung quanh, thêm bóng tiếp đất nếu cần. */
-async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number, tag: string): Promise<{ version: VersionView; bin: Buffer; w: number; h: number }> {
+async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number, tag: string, notesOut?: string[]): Promise<{ version: VersionView; bin: Buffer; w: number; h: number }> {
   const ref = job.ref!;
   const { ver, file } = await versionOf(job.doc, v);
   const { ver: rv, file: rfile } = await versionOf(ref.doc, ref.v);
@@ -1538,13 +1562,33 @@ async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number,
   // ước lượng từ phần đặc bên trong (blur-fusion foreground estimation).
   defringe(rgb, a, nw, nh);
 
+  let feetHidden = false;
+  if (step.behind) {
+    // Đứng sau: người có sẵn mà chân thấp hơn chân người ghép (gần máy hơn) che người ghép.
+    job.stage = 'Tìm những người đứng phía trước';
+    const pm = (await runTask(job, await getBase(), { tool: 'select', v, mask: null, prompt: '', options: { text: 'person', threshold: 0.3, maxDetections: 20 }, tag: `${tag}b` })).mask;
+    if (pm && process.env.DEVBOX_IMAGE_DEBUG_DIR) await gray(pm, ver.w, ver.h).png().toFile(path.join(process.env.DEVBOX_IMAGE_DEBUG_DIR, `${tag}-people.png`)).catch(() => {});
+    if (pm) {
+      // runTask select trả mask THÔ 1 kênh cỡ ảnh (không phải PNG).
+      const front = frontPeople(pm, ver.w, ver.h, top + nh - Math.round(ver.h * 0.01));
+      let hid = 0, tot = 0, fHid = 0, fTot = 0;
+      for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {
+        const p = y * nw + x, foot = y >= nh * 0.94;
+        if (a[p] > 128) { tot++; if (foot) fTot++; }
+        if (front[(top + y) * ver.w + left + x]) { if (a[p] > 128) { hid++; if (foot) fHid++; } a[p] = 0; }
+      }
+      // Chân đã bị người trước che → không vẽ bóng tiếp đất (bóng sẽ đè lên người phía trước).
+      feetHidden = fTot > 0 && fHid / fTot > 0.3;
+      notesOut?.push(`Đứng sau: người phía trước che ${tot ? Math.round(hid / tot * 100) : 0}% người ghép`);
+    } else notesOut?.push('Đứng sau: không tìm thấy người nào phía trước');
+  }
   const rgba = Buffer.alloc(nw * nh * 4);
   for (let p = 0, q = 0, o = 0; p < a.length; p++, q += 3, o += 4) { rgba[o] = rgb[q]; rgba[o + 1] = rgb[q + 1]; rgba[o + 2] = rgb[q + 2]; rgba[o + 3] = a[p]; }
   const layers: OverlayOptions[] = [];
   // Bóng tiếp đất: tự bật khi thấy đủ tới chân (không bị cắt ở dưới) và chân không nằm sát
   // mép dưới ảnh — đo 2026-12-18: trợ lý để "shadow": false cho bé đứng giữa sàn → trông lơ lửng.
   const grounded = !cut.bottom && top + nh < ver.h * 0.97;
-  if (step.shadow || grounded) {
+  if ((step.shadow || grounded) && !feetHidden) {
     // Đo bề ngang bàn chân ở 6% hàng dưới cùng của chủ thể (không theo cả người — tay dang
     // ra làm bóng rộng quá).
     let fx0 = nw, fx1 = -1;
@@ -1818,9 +1862,9 @@ async function executeAuto(job: Job): Promise<void> {
           const stood = await reposeRef(job, getBase, step, `${tag}p`, notes);
           const keep = job.ref;
           job.ref = stood;
-          try { r = await autoInsert(job, getBase, { ...step, refPoint: undefined, refCut: undefined }, v, tag); } finally { job.ref = keep; }
+          try { r = await autoInsert(job, getBase, { ...step, refPoint: undefined, refCut: undefined }, v, tag, notes); } finally { job.ref = keep; }
         } else {
-          r = step.tool === 'insert' ? await autoInsert(job, getBase, step, v, tag) : await autoBackground(job, getBase, step, v, tag);
+          r = step.tool === 'insert' ? await autoInsert(job, getBase, step, v, tag, notes) : await autoBackground(job, getBase, step, v, tag);
         }
         version = r.version;
         if (r.bin) {

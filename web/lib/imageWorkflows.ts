@@ -274,13 +274,17 @@ function select(b: Builder, i: BuildInput): Graph {
   const inputs: Record<string, Input> = {
     // Mỗi vòng tinh chỉnh là một lượt chạy lại CẢ model trên ảnh (~40s trên CPU,
     // ~5s trên GTX 1050): CPU và GPU nhỏ chạy một lượt, GPU lớn chạy hai cho mép sạch hơn.
-    model: o(ckpt, 0), image: o(img), threshold: 0.5, refine_iterations: gpuTier(i.device, i.vramMb) === 'big' ? 2 : 1, individual_masks: false,
+    model: o(ckpt, 0), image: o(img), threshold: Math.min(0.9, Math.max(0.1, i.options.threshold ?? 0.5)), refine_iterations: gpuTier(i.device, i.vramMb) === 'big' ? 2 : 1, individual_masks: false,
   };
   const posPts = pts.filter((p) => !p.neg).map(({ x, y }) => ({ x, y }));
   const negPts = pts.filter((p) => p.neg).map(({ x, y }) => ({ x, y }));
   if (posPts.length) inputs.positive_coords = JSON.stringify(posPts);
   if (negPts.length) inputs.negative_coords = JSON.stringify(negPts);
-  if (text) inputs.conditioning = o(b.add('CLIPTextEncode', { clip: o(ckpt, 1), text }));
+  // SAM3 CLIP đọc "tên:N" = tối đa N vật (mặc định 1 — đo 2026-12-18: "person" trên ảnh 5 bé chỉ
+  // trả 1 bé). Dấu ":" / "," trong tên sẽ bị hiểu thành cú pháp → bỏ đi.
+  const maxDet = Math.min(50, Math.max(1, Math.round(i.options.maxDetections ?? 1)));
+  const clean = text.replace(/[:,()]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (text) inputs.conditioning = o(b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: maxDet > 1 ? `${clean}:${maxDet}` : clean }));
   const det = b.add('SAM3_Detect', inputs, 'Tìm vật thể');
   return b.done(o(b.add('MaskToImage', { mask: o(det, 0) })));
 }
