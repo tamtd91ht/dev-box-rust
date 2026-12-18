@@ -56,6 +56,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Script đo không còn dùng chung / tắt engine của app.** 2026-12-18 14:36 app desktop thật của người dùng bật
+  engine (sidecar `next start -p 3211`) và đang dùng tab Ảnh, thì `check:image-auto` của agent NHẬN luôn engine đó
+  (`ensureRunning` đọc `.devbox-run.json`) — hai bên tranh GPU / RAM, bước vẽ lại chậm tới 33–57 s/bước — và nếu chạy
+  xong bình thường thì `stopEngine` sẽ TẮT engine giữa phiên người dùng. Giờ `check:image-auto` / `check:image` dừng ngay
+  khi engine của tiến trình khác đang chạy (`foreignEnginePid`), trừ khi thêm `--shared` (và khi đó không tắt engine).
+  Đã kiểm: script báo "Engine (pid …) đang chạy cho app" và không đụng engine. Có thể đây cũng là nguồn của các lần
+  "engine dừng giữa chừng" không rõ lý do trước đó (app và script cùng bật / tắt một engine) — chưa chứng minh.
+  Phiên dùng thật của người dùng trong `engine.log` (14:36–14:44: xoá vật, chọn vùng, vẽ lại) không có lỗi.
 - **Ảnh › Vòng tự kiểm của trợ lý nhận số đo của engine.** Trước đây trợ lý chỉ thấy ảnh trước / sau: khi một bước
   chọn nhầm vật (thẻ tên) nó chỉ thấy "gần như không khác" và tăng mức. Giờ server ghi kèm: chỉnh vóc dáng — vùng người
   cao bao nhiêu % ảnh, phủ bao nhiêu %, bao nhiêu % điểm ảnh thay đổi; xoá / vẽ lại — vùng phủ bao nhiêu % ảnh. Câu hỏi

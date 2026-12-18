@@ -7,7 +7,8 @@
 //   npm run check:image-auto -- --image=<file> --wish="bỏ cái cốc" --keep=<thư mục>
 //   npm run check:image-auto -- --image=<cảnh> --ref=<ảnh người> --wish="ghép người này vào"
 //   npm run check:image-auto -- --plan='{"steps":[…]}'     (bỏ qua trợ lý, chỉ thử engine)
-//   thêm --no-review để bỏ vòng kiểm lại; --leave để không tắt engine khi xong.
+//   thêm --no-review để bỏ vòng kiểm lại; --leave để không tắt engine khi xong; --shared để chạy chung engine app đang dùng
+//   (mặc định script DỪNG nếu engine của tiến trình khác đang chạy, và không bao giờ tắt engine đó).
 //
 // Cần: engine đã cài + gói model của các công cụ kế hoạch dùng, và `claude` CLI
 // đã đăng nhập (trừ khi dùng --plan). Bật engine thật — đừng chạy khi máy bận.
@@ -20,7 +21,7 @@ import sharp from 'sharp';
 import { ask, poll } from '../lib/aiChatServer';
 import type { AutoStep } from '../lib/image';
 import { autoPlanQuestion, autoReviewQuestion, parseAutoPlan, parseAutoVerdict, type AutoPlan } from '../lib/imageAssist';
-import { engineView, isInstalled, stopEngine } from '../lib/imageEngine';
+import { engineView, foreignEnginePid, isInstalled, stopEngine } from '../lib/imageEngine';
 import { _readVersion, docOpen, runAutoStart, runPoll, versionImage } from '../lib/imageServer';
 
 const arg = (k: string): string | undefined => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
@@ -79,6 +80,13 @@ function vramPeak(): { stop: () => number | null } {
 
 async function main(): Promise<void> {
   if (!isInstalled()) throw new Error('Engine chưa cài — chạy `npm run image:setup` trước.');
+
+  // Engine của app (hoặc tiến trình khác) đang chạy: đừng dùng chung, đừng tắt nó.
+  const foreign = foreignEnginePid();
+  const shared = process.argv.includes('--shared');
+  if (foreign && !shared) {
+    throw new Error(`Engine (pid ${foreign}) đang chạy cho app / tiến trình khác — đo lúc này sẽ tranh GPU / RAM và làm chậm cả hai. Chờ engine tự tắt (rảnh 10 phút) rồi chạy lại, hoặc thêm --shared để chạy chung (khi xong sẽ KHÔNG tắt engine).`);
+  }
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'devbox-auto-'));
   const keep = arg('keep');
   let src = arg('image');
@@ -159,7 +167,7 @@ async function main(): Promise<void> {
     await fs.writeFile(path.join(keep, 'final.png'), await _readVersion(doc.id, final));
   }
   console.log(failed ? '\n✗ Hỏng.' : '\n✓ Xong.');
-  if (!flag('leave')) await stopEngine();
+  if (!flag('leave') && !foreign) await stopEngine();
   await fs.rm(tmp, { recursive: true, force: true });
   process.exit(failed ? 1 : 0);
 }

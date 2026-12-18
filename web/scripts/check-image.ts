@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { MODELS, TOOLS, type ToolId } from '../lib/image';
-import { engineView, ensureRunning, isInstalled, stopEngine } from '../lib/imageEngine';
+import { engineView, ensureRunning, foreignEnginePid, isInstalled, stopEngine } from '../lib/imageEngine';
 import { _readVersion, basicApply, docOpen, docSave, runPoll, runStart, versionImage } from '../lib/imageServer';
 import { buildGraph, type BuildInput } from '../lib/imageWorkflows';
 
@@ -151,7 +151,11 @@ async function main(): Promise<void> {
 
   if (!isInstalled()) {
     console.log('\nEngine chưa cài — bỏ qua phần graph. Chạy `npm run image:setup` trước.');
+  } else if (foreignEnginePid() && !process.argv.includes('--shared')) {
+    // Engine của app đang chạy: dùng chung thì tranh GPU / RAM, tắt lúc xong thì ngắt phiên người dùng.
+    bad(`Engine (pid ${foreignEnginePid()}) đang chạy cho app / tiến trình khác — bỏ qua phần graph. Chờ engine tự tắt hoặc thêm --shared (khi xong sẽ không tắt engine).`);
   } else {
+    const foreign = foreignEnginePid();
     console.log('\nĐối chiếu graph với /object_info');
     const base = await ensureRunning();
     const info = await (await fetch(`${base}/object_info`)).json() as Record<string, NodeInfo>;
@@ -253,7 +257,7 @@ async function main(): Promise<void> {
         } else ok(`${t.tool} xong (${secs})`);
       }
     }
-    if (!process.argv.includes('--leave')) await stopEngine();
+    if (!process.argv.includes('--leave') && !foreign) await stopEngine();
   }
 
   await fs.rm(tmp, { recursive: true, force: true });

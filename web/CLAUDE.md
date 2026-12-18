@@ -28,7 +28,10 @@ GTX 1050 3 GB (2026-12-01) và lý do của từng con số trong code. Điểm 
 
 Đo bằng `npm run check:image -- --run` (thời gian + đỉnh VRAM từng công cụ, kiểm
 pixel ngoài vùng tô không đổi) và `npm run check:image-auto` ("Làm giúp" trọn
-luồng). Cả hai bật engine thật — báo người dùng trước khi chạy.
+luồng). Cả hai bật engine thật — báo người dùng trước khi chạy. Nếu app của
+người dùng đang chạy engine thì hai script tự dừng (đừng thêm `--shared` khi
+người dùng đang dùng tab Ảnh); log engine của cả app lẫn script ở
+`data/comfyui/engine.log`.
 
 ## Quy ước khi làm việc trong repo
 

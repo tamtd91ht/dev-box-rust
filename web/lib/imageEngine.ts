@@ -446,6 +446,20 @@ export async function ensureRunning(): Promise<string> {
 
 /** Tiến trình engine còn sống không (kể cả khi tạm không trả lời HTTP: đang nạp model từ
  *  ổ HDD, Windows đang đẩy RAM xuống đĩa). pid = 0 = đã thoát / chưa bật. */
+/** Engine của TIẾN TRÌNH KHÁC đang chạy (app desktop / server khác cùng thư mục engine)?
+ *  Script đo phải hỏi trước: `ensureRunning` sẽ NHẬN engine đó (dùng chung → hai bên tranh
+ *  GPU / RAM, chậm cả hai) và `stopEngine` lúc xong sẽ TẮT nó giữa phiên của người dùng
+ *  (gặp 2026-12-18). Trả pid nếu có, 0 nếu không. */
+export function foreignEnginePid(): number {
+  if (store().child) return 0;
+  try {
+    const prev = JSON.parse(readFileSync(RUN_FILE, 'utf8')) as { pid?: number };
+    if (!prev.pid) return 0;
+    process.kill(prev.pid, 0);
+    return prev.pid;
+  } catch { return 0; }
+}
+
 /** Ghi một dòng chẩn đoán của server vào log engine (RAM + file). */
 export function engineNote(text: string): void { pushLog(`[devbox] ${text}`); }
 
