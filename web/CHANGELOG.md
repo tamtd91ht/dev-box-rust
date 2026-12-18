@@ -8,6 +8,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › Làm giúp › Chỉnh vóc dáng (`reshape`)**: "cho bé áo xanh thon hơn một chút". SAM tách đúng người
+  trợ lý chỉ, rồi kéo hai mép thân vào trong / ra ngoài theo dáng thật từng hàng (kiểu liquify), cả người
+  hoặc một dải (eo, chân, tay, mặt). Ảnh không bị vẽ lại nên mặt giữ đúng người; nền xa hơn ~2,2 lần nửa
+  bề ngang người thì giữ nguyên. Không đổi được tư thế (trợ lý được dặn từ chối). Đo trên GTX 1050: bé váy
+  xanh thon 15%, 50 s, mặt và bạn bên cạnh không méo. Chưa thử: người đứng nghiêng / chồng lên người khác,
+  mức chỉnh "đầy ra", trợ lý tự chọn `band`.
+- **Ảnh › Ghép một người từ ảnh kèm có nhiều người (`refPoint`)**: trợ lý chỉ một điểm trên người cần lấy,
+  SAM chọn đúng người đó, giữ viền tóc mềm của BiRefNet. Đo: lấy riêng bé bên phải trong ảnh 3 bé, 308 s
+  (phần lớn là engine khởi động chậm). Đỉnh tóc còn ám xanh nhạt.
+- **Elastic › Dữ liệu: truy vấn alias, wildcard hoặc nhiều index một lượt.** Ô chọn index trên đầu giờ là ô _đích
+  truy vấn_, nhận đúng cú pháp `<target>` của ES: `idx_a, idx_b`, `logs-*`, alias. Gợi ý áp cho phần đang gõ (sau
+  dấu phẩy cuối); Enter mở, Tab hoặc nút ＋ thêm vào danh sách để gõ tên tiếp, Ctrl+Enter mở đúng chữ đã gõ. Cây bên
+  trái có thêm nhóm Alias (action mới `aliases` = `_cat/aliases`, bỏ alias hệ thống), Shift+click thêm index vào danh
+  sách, Enter ở ô lọc mở nguyên chữ đã gõ. Đích không phải một index đơn thì có chip "alias → 5 index · 1.2M docs"
+  (bấm để sang Info, nơi liệt kê từng index và tổng). Thêm/bớt index trong danh sách thì **giữ** body query; đổi sang
+  dữ liệu khác hẳn thì làm mới như trước. Tên tab gọn thành `đầu-tiên +2`. Server không đổi: `requireIndex` đã nhận
+  danh sách phẩy. _Đã kiểm:_ `tsc`, hàm giải đích (`lib/esTarget.ts`) với dữ liệu giả. _Chưa kiểm:_ chưa bấm thử
+  trong app thật với cluster thật; cluster chặn quyền `_cat/aliases` thì chỉ mất gợi ý alias (gõ tay vẫn chạy).
+
+### Fixed
+
 - **Ảnh › Ghép chủ thể bị ám màu**: bước khớp màu chỉnh riêng từng kênh R/G/B theo cảnh, mà màu trung bình của
   người ghép do quần áo quyết định (áo vàng) nên tóc đen bị đẩy sang xanh. Giờ khớp độ sáng đầy đủ, màu chỉ nhích
   25% về tông cảnh (tối đa ±10). Đo lại cùng ảnh: tóc về nâu đen, da ấm theo đèn phòng; 120 s. Còn: túi ni-lông
