@@ -181,6 +181,8 @@ function relight(b: Builder, i: BuildInput): Graph {
 // ── Đổi tư thế: SD 1.5 + ControlNet OpenPose ───────────────────────────────
 // image = khung xương OpenPose (nền đen, chi màu chuẩn) do server vẽ, cỡ = options.size.
 // Vẽ người MỚI từ ảnh trống theo mô tả — mặt thật được server dán lại sau.
+// GTX 1050 3 GB: ControlNet 688 MB + UNet 1,6 GB không vừa VRAM (5–7 s/bước, đo 2026-12-18) →
+// ControlNet chỉ 60% bước đầu (dáng định hình sớm, sau đó khỏi chạy nó) + 16 bước.
 function repose(b: Builder, i: BuildInput): Graph {
   const [w, h] = i.options.size ?? [512, 768];
   const pose = b.add('LoadImage', { image: i.image });
@@ -189,12 +191,12 @@ function repose(b: Builder, i: BuildInput): Graph {
   const pos = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: (i.prompt ?? '').trim() || 'a person standing, full body photo' }, 'Đọc mô tả');
   const neg = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: `${NEGATIVE}, bad anatomy, bad hands, extra limbs, extra fingers, cropped, out of frame, sitting, multiple people, dark background, curtains, patterned background, see-through clothes` });
   const apply = b.add('ControlNetApplyAdvanced', {
-    positive: o(pos), negative: o(neg), control_net: o(cn), image: o(pose), strength: 1, start_percent: 0, end_percent: 1, vae: o(ckpt, 2),
+    positive: o(pos), negative: o(neg), control_net: o(cn), image: o(pose), strength: 1, start_percent: 0, end_percent: 0.6, vae: o(ckpt, 2),
   });
   const lat = b.add('EmptyLatentImage', { width: w, height: h, batch_size: 1 });
   const sample = b.add('KSampler', {
     model: o(ckpt, 0), seed: seedOf(i.options), positive: o(apply, 0), negative: o(apply, 1), latent_image: o(lat), denoise: 1,
-    steps: gpuTier(i.device, i.vramMb) === 'big' ? 28 : 22, cfg: 7, sampler_name: 'dpmpp_2m', scheduler: 'karras',
+    steps: gpuTier(i.device, i.vramMb) === 'big' ? 28 : 16, cfg: 7, sampler_name: 'dpmpp_2m', scheduler: 'karras',
   }, 'Vẽ người theo tư thế mới');
   return b.done(o(b.add('VAEDecode', { samples: o(sample), vae: o(ckpt, 2) }, 'Giải mã')));
 }

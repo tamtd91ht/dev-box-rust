@@ -21,7 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Trợ lý không bao giờ ghép mặt người này lên người khác.
   Đo lại (GTX 1050, 553 s): áo đúng ren xanh navy, mặt hoà màu; nhấn mô tả quá mạnh (1.3)
   làm nền tối có rèm ren và quần thành ren xuyên thấu → hạ còn 1.15, ép nền xám trơn, cấm nền
-  tối / rèm / đồ xuyên thấu (chưa đo lại).
+  tối / rèm / đồ xuyên thấu. **Nhanh gần gấp đôi:** ControlNet chỉ áp 60% bước đầu + 16 bước
+  (card 3 GB không chứa nổi ControlNet + UNet, 5–7 s/bước), bỏ lượt SAM tìm mặt ảnh kèm khi trợ
+  lý đã chỉ khung (trả rỗng cả 3 lần, ~60 s). Đo lại: **553 s → 300 s**, đỉnh VRAM 2896 → 2675 MB;
+  nền xám trơn, áo ren xanh navy đúng, quần bình thường, mặt hoà màu.
 - **Hộp Xuất Excel (Elastic, Mongo, PG… dùng chung): mở ra là danh sách cấu hình thu gọn.** Danh sách gồm bản đang
   làm dở của tab, cấu hình đã lưu (📌) và **lịch sử xuất** (🕘 — mỗi lần xuất thành công tự ghi lại, cùng nội dung
   thì gộp, giữ 30 mục gần nhất). Mỗi dòng một cấu hình (tên, số cột, vài cột đầu, lúc dùng, số dòng lần trước); bấm

@@ -1306,7 +1306,10 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
   // 1) Mặt thật trong ảnh kèm: SAM "face", lấy mảng gần khung mặt trợ lý chỉ (hoặc gần đỉnh người).
   job.stage = 'Tìm khuôn mặt trong ảnh kèm';
   job.progress = null;
-  const fr = await runTask(job, await getBase(), { tool: 'select', doc: ref.doc, v: ref.v, mask: null, prompt: '', options: { text: 'face' }, tag: `${tag}f` });
+  // Trợ lý đã chỉ khung mặt → dùng luôn (SAM "face" trên ảnh kèm trẻ nhỏ trả rỗng cả 3 lần đo
+  // 2026-12-18, mất ~60 s mỗi lần). Không có khung mới hỏi SAM.
+  const fr = step.refFace ? { mask: null as Buffer | null }
+    : await runTask(job, await getBase(), { tool: 'select', doc: ref.doc, v: ref.v, mask: null, prompt: '', options: { text: 'face' }, tag: `${tag}f` });
   const hint = step.refFace
     ? [(step.refFace[0] + step.refFace[2]) / 2 * rv.w, (step.refFace[1] + step.refFace[3]) / 2 * rv.h]
     : step.refPoint ? [step.refPoint[0] * rv.w, Math.max(0, step.refPoint[1] - 0.2) * rv.h] : [rv.w / 2, rv.h * 0.3];
@@ -1318,11 +1321,11 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
   }
   if (face) notes.push('Đổi tư thế: mặt thật lấy theo vùng SAM tìm được');
   else if (step.refFace) {
-    // SAM "face" hay trả rỗng với mặt trẻ nhỏ / nghiêng → dùng khung trợ lý đọc từ lưới, co
+    // Khung trợ lý đọc từ lưới (SAM "face" hay trả rỗng với mặt trẻ nhỏ / nghiêng), co
     // lại 10% mỗi bên (khung trợ lý thường rộng ra tóc / nền).
     const [a0, b0, a1, b1] = step.refFace, dx = (a1 - a0) * 0.1, dy = (b1 - b0) * 0.06;
     face = ellipseBox(rv.w, rv.h, (a0 + dx) * rv.w, (b0 + dy) * rv.h, (a1 - dx) * rv.w, (b1 - dy) * rv.h);
-    notes.push('Đổi tư thế: SAM không tìm ra mặt — dùng khung mặt trợ lý chỉ');
+    notes.push('Đổi tư thế: mặt thật lấy theo khung trợ lý chỉ');
   }
   if (!face) throw new Error('Không tìm thấy khuôn mặt của người cần ghép trong ảnh kèm — thử ảnh rõ mặt hơn.');
 
