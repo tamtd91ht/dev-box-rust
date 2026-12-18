@@ -367,7 +367,7 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
           for (const ver of j.versions?.length ? j.versions : [j.version]) push(ver);
           clearMask();
           setNote(`Xong trong ${j.seconds} giây.${j.note ? ` ${j.note}` : ''}`);
-          if (jobKind.current === 'auto' && autoFrom.current) reviewAuto(autoFrom.current, j.version.v);
+          if (jobKind.current === 'auto' && autoFrom.current) reviewAuto(autoFrom.current, j.version.v, j.note);
         }
         return;
       }
@@ -652,12 +652,12 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
   };
   /** Trợ lý kiểm kết quả; chưa đạt mà sửa được thì chạy lại MỘT lần với kế hoạch
    *  đã sửa (từ ảnh gốc của lượt này). Lượt đầu vẫn nằm trong lịch sử. */
-  const reviewAuto = (run: AutoRun, after: number) => {
+  const reviewAuto = (run: AutoRun, after: number, notes?: string | null) => {
     if (!doc) return;
     const ac = new AbortController();
     assistAbort.current = ac;
     setAssist((a) => ({ ...a, busy: 'review', review: null, err: null }));
-    reviewAutoRun(doc.id, run.v, after, run.wish, run.steps, ac.signal, run.ref).then(async (verdict) => {
+    reviewAutoRun(doc.id, run.v, after, run.wish, run.steps, ac.signal, run.ref, notes).then(async (verdict) => {
       const retry = !verdict.ok && verdict.steps.length > 0 && run.round < AUTO_ROUNDS;
       setAssist((a) => ({
         ...a, busy: null,

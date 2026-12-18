@@ -1467,7 +1467,7 @@ function componentNear(m: Buffer, w: number, h: number, x: number, y: number): B
   return out;
 }
 
-async function autoReshape(job: Job, getBase: GetBase, step: AutoStep, v: number, tag: string): Promise<VersionView> {
+async function autoReshape(job: Job, getBase: GetBase, step: AutoStep, v: number, tag: string, notes: string[]): Promise<VersionView> {
   const { ver, file } = await versionOf(job.doc, v);
   const W = ver.w, H = ver.h;
   const tries: RunOptions[] = [];
@@ -1544,6 +1544,11 @@ async function autoReshape(job: Job, getBase: GetBase, step: AutoStep, v: number
     const alpha = await sharp(file, { limitInputPixels: MAX_PIXELS }).extractChannel('alpha').toColourspace('b-w').raw().toBuffer();
     full = full.joinChannel(alpha, { raw: { width: W, height: H, channels: 1 } });
   }
+  // Số đo cho vòng tự kiểm của trợ lý: vùng chọn quá nhỏ / ảnh gần như không đổi = chọn NHẦM
+  // (vd cái thẻ tên), phải đổi điểm chứ không phải tăng mức.
+  let moved = 0;
+  for (let q = 0; q < out.length; q += 3) if (Math.abs(out[q] - src[q]) + Math.abs(out[q + 1] - src[q + 1]) + Math.abs(out[q + 2] - src[q + 2]) > 30) moved++;
+  notes.push(`Chỉnh vóc dáng: vùng người chọn được cao ${Math.round(((bot - top + 1) / H) * 100)}% ảnh, phủ ${(coverage(mask) * 100).toFixed(1)}% ảnh; ${(moved / (W * H) * 100).toFixed(2)}% điểm ảnh thay đổi`);
   return addVersion(job.doc, full, `Chỉnh vóc dáng (${amount > 0 ? 'thon' : 'đầy'} ${Math.round(Math.abs(amount) * 100)}%)`);
 }
 
@@ -1583,7 +1588,7 @@ async function executeAuto(job: Job): Promise<void> {
     let version: VersionView | null;
     try {
       if (step.tool === 'reshape') {
-        version = await autoReshape(job, getBase, step, v, tag);
+        version = await autoReshape(job, getBase, step, v, tag, notes);
       } else if (step.tool === 'adjust') {
         job.stage = 'Áp chỉnh màu';
         version = await basicApply(job.doc, v, { type: 'adjust', ...step.adjust });
@@ -1619,7 +1624,12 @@ async function executeAuto(job: Job): Promise<void> {
         version = (await runTask(job, await getBase(), { tool: step.tool, v, mask: null, prompt: '', options, tag })).version;
       } else {
         const region = await autoRegion(job, getBase, step, v, tag);
-        notes.push(`${def?.label ?? step.tool}: ${region.how}`);
+        {
+          const mk = await sharp(region.mask).toColourspace('b-w').raw().toBuffer();
+          let on = 0;
+          for (let k = 0; k < mk.length; k++) if (mk[k] > 127) on++;
+          notes.push(`${def?.label ?? step.tool}: ${region.how} (vùng phủ ${(on / mk.length * 100).toFixed(1)}% ảnh)`);
+        }
         if (protect) {
           const { data, info } = await sharp(region.mask).toColourspace('b-w').resize(protect.w, protect.h, { fit: 'fill' }).raw().toBuffer({ resolveWithObject: true });
           let left = 0, cut = 0;

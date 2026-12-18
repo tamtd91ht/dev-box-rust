@@ -56,6 +56,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Vòng tự kiểm của trợ lý nhận số đo của engine.** Trước đây trợ lý chỉ thấy ảnh trước / sau: khi một bước
+  chọn nhầm vật (thẻ tên) nó chỉ thấy "gần như không khác" và tăng mức. Giờ server ghi kèm: chỉnh vóc dáng — vùng người
+  cao bao nhiêu % ảnh, phủ bao nhiêu %, bao nhiêu % điểm ảnh thay đổi; xoá / vẽ lại — vùng phủ bao nhiêu % ảnh. Câu hỏi
+  tự kiểm nhận số đo đó (đánh dấu là dữ liệu đo) và được dặn: vùng quá nhỏ = chọn nhầm → đổi "point" / "target", đừng
+  chỉ tăng mức. Đo trên ảnh các bé đứng: trợ lý đọc "vùng cao 70% ảnh" → biết chọn đúng, chỉ tăng mức 8% → 15% và giữ
+  điểm; trợ lý lập kế hoạch cũng tự tránh thẻ tên. Chưa có lượt chọn nhầm thật để thấy trợ lý đổi điểm.
 - **Ảnh: báo rõ khi chạy chậm vì máy thiếu RAM.** Log engine mới (2026-12-18) cho thấy một lượt xoá người mất 524 s:
   engine khởi động chỉ 20 s, nhưng bước vẽ lại nền chạy 21,4 s/bước (bình thường 1,8 s) vì máy còn ~1 GB RAM trống —
   card 3 GB không chứa hết model nên trọng số bị kéo qua bộ nhớ ảo trên ổ HDD. Giờ bước lặp chậm hơn 8 s mà RAM trống

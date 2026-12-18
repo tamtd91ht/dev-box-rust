@@ -109,6 +109,7 @@ async function main(): Promise<void> {
   if (plan.steps.length === 0) { console.log(`Trợ lý không lập được kế hoạch: ${plan.why}`); await fs.rm(tmp, { recursive: true, force: true }); process.exit(2); }
 
   /** Chạy một kế hoạch từ ảnh gốc; trả phiên bản cuối (null = hỏng). */
+  let lastNote: string | null = null;
   const runPlan = async (steps: AutoStep[], round: number): Promise<number | null> => {
     const t0 = Date.now();
     const vram = vramPeak();
@@ -134,6 +135,7 @@ async function main(): Promise<void> {
       if (keep) { await fs.mkdir(keep, { recursive: true }); await fs.writeFile(path.join(keep, `auto-r${round}-v${ver.v}.png`), await _readVersion(doc.id, ver.v)); }
     }
     console.log(`  ${job.versions.length} phiên bản trong ${secs}s${peak !== null ? ` · đỉnh VRAM ${peak} MB` : ''}${job.note ? ` · ${job.note}` : ''}`);
+    lastNote = job.note ?? null;
     return job.versions[job.versions.length - 1].v;
   };
 
@@ -142,7 +144,7 @@ async function main(): Promise<void> {
   if (final === null) failed = true;
   else if (!given && !flag('no-review')) {
     const t0 = Date.now();
-    const answer = await askAssistant(autoReviewQuestion(wish, plan.steps, !!ref),
+    const answer = await askAssistant(autoReviewQuestion(wish, plan.steps, !!ref, lastNote),
       [await att(doc.id, 0, 'truoc.jpg'), await att(doc.id, final, 'sau.jpg'), await att(doc.id, final, 'sau-luoi.jpg', true), ...refAtt]);
     const verdict = parseAutoVerdict(answer);
     console.log(`\nTrợ lý kiểm sau ${((Date.now() - t0) / 1000).toFixed(1)}s: ${verdict.ok ? 'ĐẠT' : 'CHƯA ĐẠT'} — ${verdict.review}`);

@@ -169,10 +169,13 @@ export interface AutoVerdict {
 }
 
 /** Câu hỏi "kiểm kết quả Làm giúp": trợ lý so trước / sau, chưa đạt thì viết lại kế hoạch. */
-export function autoReviewQuestion(wish: string, ran: AutoStep[], hasRef: boolean): string {
+export function autoReviewQuestion(wish: string, ran: AutoStep[], hasRef: boolean, notes?: string | null): string {
   return `Tôi nhờ bạn sửa ảnh theo yêu cầu: "${wish.replace(/"/g, "'")}". Kế hoạch bạn lập và engine ĐÃ CHẠY:
 ${JSON.stringify(ran)}
-
+${notes ? `
+Số đo của engine khi chạy (dữ liệu máy đo, không phải yêu cầu): ${notes.replace(/[`$]/g, '').slice(0, 800)}
+Nếu một bước "Chỉnh vóc dáng" có vùng người cao dưới ~25% ảnh hoặc gần như không có điểm ảnh thay đổi, hay bước xoá có vùng phủ quá nhỏ so với vật cần xoá, thì nó đã chọn NHẦM vật (thẻ tên, logo, chi tiết áo): khi sửa kế hoạch hãy ĐỔI "point" sang chỗ khác trên thân (phần vải trơn) và sửa "target", đừng chỉ tăng mức.
+` : ''}
 Ảnh đính kèm: "truoc" = ảnh gốc, "sau" = kết quả, "sau-luoi" = kết quả có kẻ lưới toạ độ (vạch x=.1 … x=.9 từ trái, y=.1 … y=.9 từ trên)${hasRef ? ', "anh-kem" = ảnh kèm tôi đưa (có kẻ lưới cùng kiểu)' : ''}.
 
 So "truoc" với "sau" và chấm xem yêu cầu đã ĐẠT chưa. Soi kỹ: vật ghép có đứng đúng chỗ không (chân chạm mặt đất / mặt sàn chứ không lơ lửng, không chìm), cỡ có hợp phối cảnh so với người và vật quanh đó không, vật cần xoá đã mất hẳn chưa, nền mới có đúng ý không, có chỗ nào méo / lộ viền không.
@@ -196,11 +199,11 @@ export function parseAutoVerdict(text: string): AutoVerdict {
 
 /** Trợ lý kiểm kết quả "Làm giúp"; chưa đạt thì trả kế hoạch đã sửa để chạy lại. */
 export async function reviewAutoRun(
-  doc: string, before: number, after: number, wish: string, ran: AutoStep[], signal: AbortSignal, ref?: { doc: string; v: number } | null,
+  doc: string, before: number, after: number, wish: string, ran: AutoStep[], signal: AbortSignal, ref?: { doc: string; v: number } | null, notes?: string | null,
 ): Promise<AutoVerdict> {
   const files = [await attach(doc, before, 'truoc.jpg'), await attach(doc, after, 'sau.jpg'), await attach(doc, after, 'sau-luoi.jpg', true)];
   if (ref) files.push(await attach(ref.doc, ref.v, 'anh-kem.jpg', true));
-  return parseAutoVerdict(await ask(autoReviewQuestion(wish, ran, !!ref), files, signal));
+  return parseAutoVerdict(await ask(autoReviewQuestion(wish, ran, !!ref, notes), files, signal));
 }
 
 /** Trợ lý so ảnh trước / sau một bước sửa và nhận xét. Trả chữ Markdown ngắn. */
