@@ -1333,10 +1333,20 @@ async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number,
   const rgba = Buffer.alloc(nw * nh * 4);
   for (let p = 0, q = 0, o = 0; p < a.length; p++, q += 3, o += 4) { rgba[o] = rgb[q]; rgba[o + 1] = rgb[q + 1]; rgba[o + 2] = rgb[q + 2]; rgba[o + 3] = a[p]; }
   const layers: OverlayOptions[] = [];
-  if (step.shadow) {
-    const rx = Math.round(nw * 0.42), ry = Math.max(3, Math.round(nw * 0.07)), blur = Math.max(2, Math.round(ry * 0.6));
-    const cx = left + nw / 2, cy = Math.min(ver.h - ry, top + nh - ry * 0.4);
-    layers.push({ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${ver.w}" height="${ver.h}"><defs><filter id="b" x="-50%" y="-200%" width="200%" height="500%"><feGaussianBlur stdDeviation="${blur}"/></filter></defs><ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="#000" opacity="0.38" filter="url(#b)"/></svg>`), left: 0, top: 0 });
+  // Bóng tiếp đất: tự bật khi thấy đủ tới chân (không bị cắt ở dưới) và chân không nằm sát
+  // mép dưới ảnh — đo 2026-12-18: trợ lý để "shadow": false cho bé đứng giữa sàn → trông lơ lửng.
+  const grounded = !cut.bottom && top + nh < ver.h * 0.97;
+  if (step.shadow || grounded) {
+    // Đo bề ngang bàn chân ở 6% hàng dưới cùng của chủ thể (không theo cả người — tay dang
+    // ra làm bóng rộng quá).
+    let fx0 = nw, fx1 = -1;
+    for (let y = Math.max(0, Math.floor(nh * 0.94)); y < nh; y++) for (let x = 0; x < nw; x++) if (a[y * nw + x] > 128) { if (x < fx0) fx0 = x; if (x > fx1) fx1 = x; }
+    const feet = fx1 >= fx0 ? fx1 - fx0 + 1 : nw * 0.5;
+    const fcx = fx1 >= fx0 ? left + (fx0 + fx1) / 2 : left + nw / 2;
+    const rx = Math.round(Math.min(nw * 0.5, Math.max(feet * 0.75, nw * 0.2))), ry = Math.max(3, Math.round(rx * 0.16)), blur = Math.max(2, Math.round(ry * 0.6));
+    const cy = Math.min(ver.h - ry, top + nh - ry * 0.3);
+    // Hai lớp: bóng loang mềm + lõi tối sát chân (chỗ tiếp xúc).
+    layers.push({ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${ver.w}" height="${ver.h}"><defs><filter id="b" x="-50%" y="-200%" width="200%" height="500%"><feGaussianBlur stdDeviation="${blur}"/></filter><filter id="c" x="-50%" y="-200%" width="200%" height="500%"><feGaussianBlur stdDeviation="${Math.max(1, Math.round(blur * 0.4))}"/></filter></defs><ellipse cx="${fcx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="#000" opacity="0.32" filter="url(#b)"/><ellipse cx="${fcx}" cy="${cy - ry * 0.15}" rx="${Math.round(feet * 0.55)}" ry="${Math.max(2, Math.round(ry * 0.45))}" fill="#000" opacity="0.45" filter="url(#c)"/></svg>`), left: 0, top: 0 });
   }
   layers.push({ input: await rawPng(rgba, nw, nh, 4), left, top });
   let out = sharp(await sharp(base, { raw: { width: ver.w, height: ver.h, channels: 3 } }).composite(layers).png({ compressionLevel: 1 }).toBuffer());

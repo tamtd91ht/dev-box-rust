@@ -56,6 +56,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Ghép người thấy đủ chân: bóng tiếp đất tự bật.** Thử ghép một bé đứng thấy cả bàn chân vào giữa sàn lớp học
+  (trợ lý tự lập kế hoạch): trợ lý để `"shadow": false` nên bé trông lơ lửng; vòng tự kiểm thấy lỗi. Giờ server tự bật
+  bóng khi chủ thể không bị cắt ở dưới và chân không sát mép dưới ảnh; bóng đo theo bề ngang BÀN CHÂN (6% hàng dưới
+  cùng), hai lớp: loang mềm + lõi tối sát chân. Đo lại cùng kế hoạch (`shadow: false`): có bóng dưới chân; 165 s,
+  VRAM 2534 MB. Còn yếu: ảnh kèm chụp từ trên cao nên bàn chân chúi xuống, ghép vào cảnh máy ảnh ngang tầm vẫn hơi
+  như đang nhón / lơ lửng — lệch góc máy không sửa được khi không vẽ lại người.
 - **Ảnh › Script đo không còn dùng chung / tắt engine của app.** 2026-12-18 14:36 app desktop thật của người dùng bật
   engine (sidecar `next start -p 3211`) và đang dùng tab Ảnh, thì `check:image-auto` của agent NHẬN luôn engine đó
   (`ensureRunning` đọc `.devbox-run.json`) — hai bên tranh GPU / RAM, bước vẽ lại chậm tới 33–57 s/bước — và nếu chạy
