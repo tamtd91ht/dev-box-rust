@@ -1433,20 +1433,51 @@ async function refineBackground(job: Job, getBase: GetBase, v: number, bgMask: B
  *  vẽ lại — chỉ dời pixel (lấy mẫu song tuyến) — nên mặt, chữ, chi tiết vẫn đúng người.
  *  Biến dạng bám theo dáng thật từng hàng (tâm + nửa bề ngang của người ở hàng đó),
  *  giảm mượt ra nền; xa hơn ~1,6 lần nửa bề ngang thì nền giữ nguyên. Cả người thì chừa đầu. */
+/** Mảng liền (4 hướng) của mask chứa điểm (x, y); điểm nằm ngoài mask thì lấy mảng có
+ *  pixel gần điểm nhất. */
+function componentNear(m: Buffer, w: number, h: number, x: number, y: number): Buffer {
+  let seed = -1;
+  const cx = Math.min(w - 1, Math.max(0, x)), cy = Math.min(h - 1, Math.max(0, y));
+  if (m[cy * w + cx]) seed = cy * w + cx;
+  else {
+    let best = Infinity;
+    for (let p = 0; p < m.length; p += 3) if (m[p]) { const d = (p % w - cx) ** 2 + (((p / w) | 0) - cy) ** 2; if (d < best) { best = d; seed = p; } }
+  }
+  const out = Buffer.alloc(m.length);
+  if (seed < 0) return out;
+  const q = [seed]; out[seed] = 255;
+  for (let k = 0; k < q.length; k++) {
+    const p = q[k], px = p % w;
+    for (const n of [px > 0 ? p - 1 : -1, px < w - 1 ? p + 1 : -1, p - w, p + w]) if (n >= 0 && n < m.length && m[n] && !out[n]) { out[n] = 255; q.push(n); }
+  }
+  return out;
+}
+
 async function autoReshape(job: Job, getBase: GetBase, step: AutoStep, v: number, tag: string): Promise<VersionView> {
   const { ver, file } = await versionOf(job.doc, v);
   const W = ver.w, H = ver.h;
   const tries: RunOptions[] = [];
   if (step.point) tries.push({ points: [{ x: step.point[0] * W, y: step.point[1] * H }] });
   if (step.target) tries.push({ text: step.target });
-  let mask: Buffer | null = null;
+  // Vùng phải cỡ MỘT NGƯỜI. Đo 2026-12-18: điểm trợ lý chỉ rơi đúng thẻ tên trên ngực →
+  // SAM chọn cái thẻ, "thon 20%" chỉ bóp cái thẻ. Vùng thấp hơn 15% chiều cao ảnh thì thử
+  // cách sau; mask theo tên (có thể chọn cả hàng người) chỉ giữ mảng liền chứa / gần điểm.
+  const px = step.point ? Math.round(step.point[0] * W) : -1, py = step.point ? Math.round(step.point[1] * H) : -1;
+  let mask: Buffer | null = null, fallback: Buffer | null = null;
   for (const [i, options] of tries.entries()) {
     job.stage = 'Tìm người cần chỉnh dáng';
     job.progress = null;
     const r = await runTask(job, await getBase(), { tool: 'select', v, mask: null, prompt: '', options, tag: `${tag}r${i}` });
-    const cov = r.mask ? coverage(r.mask) : 0;
-    if (r.mask && cov >= 0.002 && cov <= 0.8) { mask = r.mask; break; }
+    if (!r.mask) continue;
+    const comp = px >= 0 ? componentNear(r.mask, W, H, px, py) : r.mask;
+    const cov = coverage(comp);
+    if (cov < 0.002 || cov > 0.8) continue;
+    let y0 = H, y1 = -1;
+    for (let p = 0; p < comp.length; p++) if (comp[p]) { const y = (p / W) | 0; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (y1 - y0 >= H * 0.15) { mask = comp; break; }
+    fallback ??= comp;
   }
+  mask ??= fallback;
   if (!mask) throw new Error('Không tìm thấy người cần chỉnh dáng — thử chỉ rõ hơn (vd "bé áo xanh bên trái").');
 
   job.stage = 'Chỉnh vóc dáng';

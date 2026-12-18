@@ -56,6 +56,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Chỉnh vóc dáng chỉ bóp cái thẻ tên**: thử trên ảnh các bé ĐỨNG xếp hàng, tay đặt vai nhau (trợ lý tự lập
+  kế hoạch): bé gái tóc dài thon đúng, nhưng bé trai ngoài cùng gần như không đổi kể cả khi trợ lý tự tăng lên 20% —
+  điểm trợ lý chỉ rơi đúng thẻ tên trên ngực nên SAM chọn cái thẻ. Giờ vùng phải cao ≥ 15% ảnh mới coi là một người,
+  không thì thử theo tên và chỉ giữ mảng liền chứa / gần điểm (không lấy cả hàng); trợ lý được dặn tránh đặt điểm vào
+  thẻ / logo. Đo lại: bé trai thon 15%, mặt + mũ giữ nguyên, bé bên cạnh không đổi. Vòng tự kiểm của trợ lý đã thấy
+  "gần như không khác" nhưng chỉ biết tăng mức — chưa có cách tự đổi điểm chọn.
 - **Ảnh › Chỉnh vóc dáng cả người làm bè mặt**: thử "đầy 10%" cả người thì mặt cũng bè ra (đổi diện mạo) và bé
   ngồi sát bên bị kéo méo. Giờ chỉnh cả người thì chừa phần đầu (17% chiều cao trên cùng, chuyển mượt ở cổ); trợ lý
   chỉ đặt `band` phủ mặt khi yêu cầu nói rõ. Tầm ảnh hưởng hai bên giảm từ 2,2 xuống 1,6 lần nửa bề ngang người.
