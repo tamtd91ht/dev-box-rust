@@ -6,6 +6,7 @@
 //   npm run check:image-auto
 //   npm run check:image-auto -- --image=<file> --wish="bỏ cái cốc" --keep=<thư mục>
 //   npm run check:image-auto -- --image=<cảnh> --ref=<ảnh người> --wish="ghép người này vào"
+//   --cloud: cho bước đổi tư thế dùng OpenAI (GỬI ảnh kèm ra ngoài — chỉ khi người dùng đồng ý)
 //   npm run check:image-auto -- --plan='{"steps":[…]}'     (bỏ qua trợ lý, chỉ thử engine)
 //   thêm --no-review để bỏ vòng kiểm lại; --leave để không tắt engine khi xong; --shared để chạy chung engine app đang dùng
 //   (mặc định script DỪNG nếu engine của tiến trình khác đang chạy, và không bao giờ tắt engine đó).
@@ -107,7 +108,7 @@ async function main(): Promise<void> {
   if (given) {
     plan = parseAutoPlan(given);
   } else {
-    const ready = Object.fromEntries(view.tools.map((t) => [t.id, t.ready]));
+    const ready: Record<string, boolean> = { ...Object.fromEntries(view.tools.map((t) => [t.id, t.ready])), cloud: process.argv.includes('--cloud') };
     const t0 = Date.now();
     const answer = await askAssistant(autoPlanQuestion(wish, v0.w, v0.h, ready, !!ref),
       [await att(doc.id, 0, 'anh-dang-sua.jpg'), await att(doc.id, 0, 'anh-luoi.jpg', true), ...refAtt]);
@@ -121,7 +122,7 @@ async function main(): Promise<void> {
   const runPlan = async (steps: AutoStep[], round: number): Promise<number | null> => {
     const t0 = Date.now();
     const vram = vramPeak();
-    const { id } = await runAutoStart({ doc: doc.id, v: 0, steps, ref });
+    const { id } = await runAutoStart({ doc: doc.id, v: 0, steps, ref, cloud: process.argv.includes('--cloud') });
     let last = '';
     let job = runPoll(id);
     for (;;) {

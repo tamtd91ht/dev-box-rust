@@ -11,8 +11,9 @@
 //     cần engine.
 
 /** 'relight' không có nút ở cột trái: "Làm giúp" tự chạy nó sau bước ghép chủ thể. */
-export type ToolId = 'remove' | 'cutout' | 'upscale' | 'inpaint' | 'harmonize' | 'edit' | 'select' | 'relight';
-export type PackId = 'basic' | 'inpaint' | 'select' | 'edit' | 'relight';
+/** 'repose' cũng vậy: "Làm giúp" dùng nó để vẽ lại người trong ảnh kèm ở tư thế đứng trước khi ghép. */
+export type ToolId = 'remove' | 'cutout' | 'upscale' | 'inpaint' | 'harmonize' | 'edit' | 'select' | 'relight' | 'repose';
+export type PackId = 'basic' | 'inpaint' | 'select' | 'edit' | 'relight' | 'repose';
 export type Device = 'cuda' | 'cpu';
 
 export interface GpuInfo { name: string; vramMb: number }
@@ -81,6 +82,14 @@ export const MODELS = {
     label: 'DreamShaper 8 (SD 1.5) — nền cho IC-Light', license: 'CreativeML OpenRAIL-M',
     url: 'https://huggingface.co/Lykon/DreamShaper/resolve/main/DreamShaper_8_pruned.safetensors',
   },
+  // ControlNet OpenPose (SD 1.5, fp16): vẽ người theo khung xương — "Làm giúp" dùng để đổi
+  // người ngồi trong ảnh kèm thành dáng ĐỨNG trước khi ghép vào ảnh gia đình. Dùng chung
+  // sd15Base với IC-Light. Giấy phép: ControlNet 1.1 (lllyasviel) — OpenRAIL.
+  controlOpenpose: {
+    file: 'control_v11p_sd15_openpose_fp16.safetensors', dir: 'controlnet', bytes: 722_601_100,
+    label: 'ControlNet OpenPose (SD 1.5) — vẽ theo tư thế', license: 'OpenRAIL',
+    url: 'https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/main/control_v11p_sd15_openpose_fp16.safetensors',
+  },
   qwenEdit: {
     file: 'qwen_image_edit_2511_fp8mixed.safetensors', dir: 'diffusion_models', bytes: 20_533_762_817,
     label: 'Qwen-Image-Edit 2511', license: 'Apache-2.0',
@@ -134,6 +143,8 @@ export const PACKS: PackDef[] = [
   // Chỉ GPU: lấy mẫu SD 1.5 đủ bước trên CPU mất vài phút một lượt. Đo trên GTX 1050 3 GB.
   { id: 'relight', label: 'Ánh sáng theo cảnh', models: ['icLightFbc', 'sd15Base'], minVramMb: 3_000,
     desc: 'ĐANG TẠM TẮT — chưa đạt chất lượng, tải về chưa dùng được. Khi "Làm giúp" ghép người từ ảnh kèm: chỉnh ánh sáng của người đó cho hợp cảnh (IC-Light), giữ nguyên nét mặt.' },
+  { id: 'repose', label: 'Đổi tư thế người ghép', models: ['controlOpenpose', 'sd15Base'], minVramMb: 3_000,
+    desc: 'Khi "Làm giúp" ghép người từ ảnh kèm mà người đó đang ngồi / khác tư thế: vẽ lại người đó ĐỨNG (SD 1.5 + ControlNet OpenPose) rồi dán lại đúng khuôn mặt thật. Quần áo và dáng người do AI vẽ lại theo mô tả — có thể khác đồ thật.' },
   {
     id: 'edit', label: 'Sửa theo câu lệnh', models: ['qwenEdit', 'qwenText', 'qwenVae', 'qwenLightning'], minVramMb: EDIT_MIN_VRAM_MB,
     desc: 'Mô tả điều muốn đổi, không cần tô vùng. Cũng nâng chất lượng "Vẽ lại vùng chọn". Cần GPU NVIDIA.',
@@ -194,6 +205,8 @@ export interface RunOptions {
   halfInput?: boolean;
   /** Chỉ server đặt (bước vẽ lại nền sau khi xoá): thêm vào negative prompt của SD 1.5. */
   avoid?: string;
+  /** Chỉ server đặt (repose): cỡ ảnh vẽ [rộng, cao], bội của 8. */
+  size?: [number, number];
   /** cutout: nền sau khi tách. */
   background?: 'transparent' | 'white' | 'black' | 'blur' | string;
   /** edit: chỉ lấy phần thực sự đổi, phần còn lại giữ pixel gốc. */
@@ -248,6 +261,13 @@ export interface AutoStep {
   /** insert: mô tả tiếng Anh NGẮN của chủ thể được ghép (vd "three little girls in yellow shirts") — cho bước
    *  "Ánh sáng theo cảnh" (IC-Light), chạy tự động khi máy có gói đó. */
   relightPrompt?: string;
+  /** insert: người trong ảnh kèm đang ngồi / khác tư thế → vẽ lại ĐỨNG trước khi ghép (gói "Đổi tư thế"
+   *  trên máy, hoặc OpenAI khi người dùng cho phép gửi ảnh kèm ra ngoài). */
+  repose?: boolean;
+  /** insert + repose: mô tả tiếng Anh người đó (tuổi, giới, tóc, quần áo + màu) để vẽ lại cơ thể. */
+  look?: string;
+  /** insert + repose: khung mặt [x0, y0, x1, y1] (0..1) trên ẢNH KÈM của đúng người cần lấy. */
+  refFace?: [number, number, number, number];
   /** insert: vẽ bóng tiếp đất dưới chân (chủ thể đứng trên mặt đất, thấy chân). */
   shadow?: boolean;
   /** reshape: dải chiều cao [y0, y1] (0..1 trên ảnh đang sửa) của phần người cần chỉnh — cả người, eo, chân, mặt… */

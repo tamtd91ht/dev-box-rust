@@ -21,8 +21,8 @@ export const imageApi = {
   run: (doc: string, v: number, tool: ToolId, extra: { mask?: string; prompt?: string; options?: RunOptions }) =>
     post<{ id: string }>({ action: 'run', doc, v, tool, ...extra }, 120_000),
   /** "Làm giúp": chạy chuỗi bước trợ lý đã lập trong một job (poll như `run`). */
-  auto: (doc: string, v: number, steps: AutoStep[], ref?: { doc: string; v: number } | null) =>
-    post<{ id: string }>({ action: 'auto', doc, v, steps, ref: ref ?? undefined }, 120_000),
+  auto: (doc: string, v: number, steps: AutoStep[], ref?: { doc: string; v: number } | null, cloud?: boolean) =>
+    post<{ id: string }>({ action: 'auto', doc, v, steps, ref: ref ?? undefined, cloud: cloud === true }, 120_000),
   poll: (id: string) => post<JobView>({ action: 'run.poll', id }, 30_000),
   cancel: (id: string) => post<void>({ action: 'run.cancel', id }, 15_000),
 

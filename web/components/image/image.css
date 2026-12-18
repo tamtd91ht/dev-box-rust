@@ -208,6 +208,9 @@ p.ie-ok { margin: 0; padding: 8px 10px; border-radius: 9px; background: var(--ok
 .ie-ref { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }
 .ie-ref img { width: 44px; height: 44px; object-fit: cover; border-radius: 7px; flex: none; }
 .ie-ref span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ie-cloud { display: flex; align-items: flex-start; gap: 6px; font-size: 11.5px; line-height: 1.35; color: var(--muted, #667); cursor: pointer; }
+.ie-cloud input { margin-top: 2px; flex: none; }
+.ie-cloud b { color: var(--warn, #b45309); font-weight: 600; }
 
 .ie-box.pan { cursor: grab; }
 .ie-box.pan:active { cursor: grabbing; }

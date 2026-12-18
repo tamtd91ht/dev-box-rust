@@ -56,6 +56,34 @@ async function apiError(r: Response, key: string): Promise<Error> {
   return new Error(scrub(msg, key));
 }
 
+/** Sửa ảnh bằng model ảnh của OpenAI (gpt-image-1, endpoint /images/edits) — dùng cho tab
+ *  Ảnh khi người dùng CHO PHÉP gửi ảnh ra ngoài (hướng C: vẽ lại người trong ảnh kèm ở tư thế
+ *  đứng). Gửi đúng một ảnh PNG; trả PNG. Khoá không lộ ra lỗi. `profileId` rỗng = cấu hình mặc định. */
+export async function imageEdit(profileId: unknown, png: Buffer, prompt: string, size: '1024x1536' | '1024x1024' | '1536x1024' = '1024x1536'): Promise<Buffer> {
+  const c = pick(await readStore(), profileId);
+  const h = headers(c);
+  delete h['Content-Type'];   // FormData tự đặt boundary
+  const form = new FormData();
+  form.append('model', 'gpt-image-1');
+  form.append('prompt', prompt.slice(0, 4000));
+  form.append('size', size);
+  form.append('n', '1');
+  form.append('image', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'person.png');
+  const r = await fetch(`${(c.baseUrl || OPENAI_DEFAULT_BASE).replace(/\/+$/, '')}/images/edits`, {
+    method: 'POST', headers: h, body: form, signal: AbortSignal.timeout(RUN_TIMEOUT_MS),
+  });
+  if (!r.ok) throw await apiError(r, c.apiKey);
+  const j = await r.json() as { data?: { b64_json?: string }[] };
+  const b64 = j.data?.[0]?.b64_json;
+  if (!b64) throw new Error('OpenAI không trả ảnh.');
+  return Buffer.from(b64, 'base64');
+}
+
+/** Có cấu hình OpenAI kèm khoá chưa (không trả khoá). */
+export async function hasImageProfile(): Promise<boolean> {
+  try { return !!pick(await readStore(), '').apiKey; } catch { return false; }
+}
+
 /** Danh sách model dùng được cho chat của một cấu hình. `draft`: thử cấu hình chưa lưu
  *  (có `id` = đè lên cấu hình đó; không có = cấu hình mới chưa lưu). */
 export async function listModels(profileId: unknown, draft?: unknown): Promise<string[]> {

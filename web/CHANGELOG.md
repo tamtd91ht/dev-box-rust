@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › Ghép người ĐỔI TƯ THẾ (ngồi → đứng) vào ảnh gia đình.** Khi người trong ảnh kèm
+  đang ngồi / khác tư thế mà ảnh đang sửa mọi người đều đứng, "Làm giúp" vẽ lại người đó
+  **đứng thẳng thấy đủ tới chân** rồi **dán lại đúng khuôn mặt thật** (pixel ảnh kèm, khớp
+  tông da), sau đó ghép như thường (đúng cỡ, khớp màu, bóng dưới chân). Hai cách:
+  - **Trên máy** (gói mới "Đổi tư thế": ControlNet OpenPose 723 MB + DreamShaper 8 có sẵn):
+    khung xương đứng chuẩn (người lớn / trẻ em) → SD 1.5 vẽ thân theo mô tả trợ lý đọc từ
+    ảnh kèm. Quần áo **có thể khác đồ thật**.
+  - **OpenAI** (ô tick "Đổi tư thế bằng OpenAI" dưới ảnh kèm, mặc định TẮT): gửi **chỉ phần
+    ảnh kèm quanh người đó** lên gpt-image-1, giữ quần áo tốt hơn; ảnh đang sửa không rời
+    máy. Cần cấu hình OpenAI có khoá (tab OpenAI).
+  Trợ lý không bao giờ ghép mặt người này lên người khác.
 - **Hộp Xuất Excel (Elastic, Mongo, PG… dùng chung): mở ra là danh sách cấu hình thu gọn.** Danh sách gồm bản đang
   làm dở của tab, cấu hình đã lưu (📌) và **lịch sử xuất** (🕘 — mỗi lần xuất thành công tự ghi lại, cùng nội dung
   thì gộp, giữ 30 mục gần nhất). Mỗi dòng một cấu hình (tên, số cột, vài cột đầu, lúc dùng, số dòng lần trước); bấm

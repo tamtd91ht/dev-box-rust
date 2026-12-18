@@ -178,6 +178,27 @@ function relight(b: Builder, i: BuildInput): Graph {
   return b.done(o(b.add('VAEDecode', { samples: o(sample), vae: o(ckpt, 2) }, 'Giải mã')));
 }
 
+// ── Đổi tư thế: SD 1.5 + ControlNet OpenPose ───────────────────────────────
+// image = khung xương OpenPose (nền đen, chi màu chuẩn) do server vẽ, cỡ = options.size.
+// Vẽ người MỚI từ ảnh trống theo mô tả — mặt thật được server dán lại sau.
+function repose(b: Builder, i: BuildInput): Graph {
+  const [w, h] = i.options.size ?? [512, 768];
+  const pose = b.add('LoadImage', { image: i.image });
+  const ckpt = b.add('CheckpointLoaderSimple', { ckpt_name: MODELS.sd15Base.file }, 'Nạp model vẽ');
+  const cn = b.add('ControlNetLoader', { control_net_name: MODELS.controlOpenpose.file }, 'Nạp ControlNet tư thế');
+  const pos = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: (i.prompt ?? '').trim() || 'a person standing, full body photo' }, 'Đọc mô tả');
+  const neg = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: `${NEGATIVE}, bad anatomy, bad hands, extra limbs, extra fingers, cropped, out of frame, sitting, multiple people` });
+  const apply = b.add('ControlNetApplyAdvanced', {
+    positive: o(pos), negative: o(neg), control_net: o(cn), image: o(pose), strength: 1, start_percent: 0, end_percent: 1, vae: o(ckpt, 2),
+  });
+  const lat = b.add('EmptyLatentImage', { width: w, height: h, batch_size: 1 });
+  const sample = b.add('KSampler', {
+    model: o(ckpt, 0), seed: seedOf(i.options), positive: o(apply, 0), negative: o(apply, 1), latent_image: o(lat), denoise: 1,
+    steps: gpuTier(i.device, i.vramMb) === 'big' ? 28 : 22, cfg: 7, sampler_name: 'dpmpp_2m', scheduler: 'karras',
+  }, 'Vẽ người theo tư thế mới');
+  return b.done(o(b.add('VAEDecode', { samples: o(sample), vae: o(ckpt, 2) }, 'Giải mã')));
+}
+
 // ── Qwen-Image-Edit (GPU) ────────────────────────────────────────────────────
 // Dây nối theo template chính thức image_qwen_image_edit_2511 của ComfyUI
 // (nhánh Lightning 4 bước, cfg 1). CHƯA chạy thật được trên máy viết ra nó
@@ -279,5 +300,6 @@ export function buildGraph(i: BuildInput): Graph {
     case 'edit': return i.mask ? qwenRegion(b, i) : qwenWhole(b, i);
     case 'select': return select(b, i);
     case 'relight': return relight(b, i);
+    case 'repose': return repose(b, i);
   }
 }

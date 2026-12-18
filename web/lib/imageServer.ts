@@ -24,6 +24,7 @@ import {
 } from './image';
 import { ENGINE_DIR, engineAlive, engineNote, ensureRunning, hardware, hold, packReady, toolState } from './imageEngine';
 import { useQwen } from './imageWorkflows';
+import { hasImageProfile, imageEdit } from './openaiServer';
 import { buildGraph, type Graph } from './imageWorkflows';
 import { atomicWrite } from './officeFiles';
 
@@ -299,6 +300,8 @@ interface Job {
   auto: AutoStep[] | null;
   /** "Làm giúp": ảnh kèm (người / nền muốn ghép vào) — một tài liệu khác. */
   ref: { doc: string; v: number } | null;
+  /** "Làm giúp": người dùng đã TICK cho phép gửi ảnh kèm lên OpenAI (hướng C) cho bước đổi tư thế. */
+  cloud: boolean;
   /** Mọi phiên bản job này tạo ra, theo thứ tự (job thường: một; auto: mỗi bước một). */
   versions: VersionView[];
   /** Ghi chú cho người dùng khi job xong (auto: vùng nào đã chọn bằng cách nào…). */
@@ -358,13 +361,13 @@ export async function runStart(body: Record<string, unknown>): Promise<{ id: str
   return enqueue({ doc: doc.id, v: ver.v, tool, prompt, options, mask, auto: null, ref: null });
 }
 
-function enqueue(init: Pick<Job, 'doc' | 'v' | 'tool' | 'prompt' | 'options' | 'mask' | 'auto' | 'ref'>): { id: string } {
+function enqueue(init: Pick<Job, 'doc' | 'v' | 'tool' | 'prompt' | 'options' | 'mask' | 'auto' | 'ref'> & { cloud?: boolean }): { id: string } {
   const s = jobs();
   const now = Date.now();
   for (const [id, j] of s.jobs) if (j.endedAt && now - j.endedAt > KEEP_JOB_MS) s.jobs.delete(id);
   const job: Job = {
     id: `img_${now.toString(36)}${Math.random().toString(36).slice(2, 8)}`,
-    ...init, status: 'queued', stage: 'Chờ lượt', progress: null,
+    ...init, cloud: init.cloud === true, status: 'queued', stage: 'Chờ lượt', progress: null,
     preview: 0, previewBuf: null, previewType: 'image/jpeg', error: null, createdAt: now, startedAt: null, endedAt: null,
     version: null, maskOut: null, promptId: null, cancel: false, base: null, versions: [], note: null, stagePrefix: '',
   };
@@ -861,6 +864,14 @@ function parseSteps(raw: unknown): AutoStep[] {
       const [x, y] = [unit(o.refPoint[0], 0, 1), unit(o.refPoint[1], 0, 1)];
       if (x !== null && y !== null) step.refPoint = [x, y];
     }
+    if (step.tool === 'insert' && o.repose === true) {
+      step.repose = true;
+      if (typeof o.look === 'string') step.look = o.look.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 240) || undefined;
+      if (Array.isArray(o.refFace) && o.refFace.length === 4) {
+        const f = o.refFace.map((x) => unit(x, 0, 1));
+        if (f.every((x) => x !== null) && f[2]! - f[0]! > 0.01 && f[3]! - f[1]! > 0.01) step.refFace = f as [number, number, number, number];
+      }
+    }
     if (step.tool === 'insert' && typeof o.relightPrompt === 'string') step.relightPrompt = o.relightPrompt.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 200) || undefined;
     if (typeof o.prompt === 'string') step.prompt = o.prompt.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 1500);
     const st = unit(o.strength, 0.15, 0.75);
@@ -911,7 +922,7 @@ export async function runAutoStart(body: Record<string, unknown>): Promise<{ id:
   const need = new Set<ToolId>();
   for (const [i, s] of steps.entries()) {
     if ((s.tool === 'insert' || s.source === 'attached') && !ref) throw new Error(`Bước ${i + 1} cần ảnh kèm — bấm "Ảnh kèm" trong ô Trợ lý để đưa ảnh vào.`);
-    if (s.tool === 'insert') need.add('cutout');
+    if (s.tool === 'insert') { need.add('cutout'); if (s.repose) { need.add('select'); if (body.cloud !== true) need.add('repose'); } }
     else if (s.tool === 'background') { need.add('cutout'); if (s.source !== 'attached') need.add('inpaint'); }
     else if (s.tool === 'reshape') need.add('select');
     else if (s.tool !== 'adjust') need.add(s.tool);
@@ -924,7 +935,10 @@ export async function runAutoStart(body: Record<string, unknown>): Promise<{ id:
       throw new Error(`${id === 'select' ? 'Chọn vật thể' : TOOLS.find((t) => t.id === id)?.label ?? id}: ${st.reason ?? 'chưa sẵn sàng'}`);
     }
   }
-  return enqueue({ doc: doc.id, v: ver.v, tool: 'select', prompt: '', options: {}, mask: null, auto: steps, ref });
+  if (body.cloud === true && steps.some((s) => s.repose) && !(await hasImageProfile())) {
+    throw new Error('Chưa có cấu hình OpenAI kèm khoá API — vào tab OpenAI › ⚙ thêm khoá, hoặc bỏ tick "dùng OpenAI".');
+  }
+  return enqueue({ doc: doc.id, v: ver.v, tool: 'select', prompt: '', options: {}, mask: null, auto: steps, ref, cloud: body.cloud === true });
 }
 
 /** Tỉ lệ pixel trắng của mask 0/255. */
@@ -1229,6 +1243,183 @@ async function autoRelight(job: Job, getBase: GetBase, v: number, bgV: number, b
     full = full.joinChannel(alpha, { raw: { width: W, height: H, channels: 1 } });
   }
   return addVersion(job.doc, full, 'Ánh sáng theo cảnh (IC-Light)');
+}
+
+// ── Đổi tư thế người ghép (hướng A trên máy / hướng C qua OpenAI) ─────────────
+
+/** Khung xương OpenPose 18 điểm, người ĐỨNG thẳng nhìn thẳng, tay buông — vẽ theo màu chuẩn
+ *  của bộ vẽ OpenPose (controlnet_aux) vì ControlNet học trên đúng bảng màu đó. Toạ độ
+ *  0..1 trên khung `w`×`h` dọc. Trẻ em (`child`): đầu to, chân ngắn hơn. */
+function poseSkeleton(w: number, h: number, child: boolean): Buffer {
+  const k = child
+    ? { head: 0.19, neck: 0.29, sh: 0.31, el: 0.44, wr: 0.56, hip: 0.59, kn: 0.76, an: 0.92, shw: 0.115, hw: 0.06 }
+    : { head: 0.13, neck: 0.20, sh: 0.21, el: 0.35, wr: 0.48, hip: 0.50, kn: 0.70, an: 0.90, shw: 0.11, hw: 0.055 };
+  // 0 mũi,1 cổ,2 vai P,3 khuỷu P,4 cổ tay P,5 vai T,6 khuỷu T,7 cổ tay T,8 hông P,9 gối P,10 cổ chân P,
+  // 11 hông T,12 gối T,13 cổ chân T,14 mắt P,15 mắt T,16 tai P,17 tai T. "P" = bên phải NGƯỜI = bên trái ảnh.
+  const P: [number, number][] = [
+    [0.5, k.head], [0.5, k.neck], [0.5 - k.shw, k.sh], [0.5 - k.shw - 0.03, k.el], [0.5 - k.shw - 0.04, k.wr],
+    [0.5 + k.shw, k.sh], [0.5 + k.shw + 0.03, k.el], [0.5 + k.shw + 0.04, k.wr], [0.5 - k.hw, k.hip], [0.5 - k.hw, k.kn],
+    [0.5 - k.hw, k.an], [0.5 + k.hw, k.hip], [0.5 + k.hw, k.kn], [0.5 + k.hw, k.an], [0.48, k.head - 0.015], [0.52, k.head - 0.015],
+    [0.46, k.head - 0.005], [0.54, k.head - 0.005],
+  ];
+  const limbs = [[2, 3], [2, 6], [3, 4], [4, 5], [6, 7], [7, 8], [2, 9], [9, 10], [10, 11], [2, 12], [12, 13], [13, 14], [2, 1], [1, 15], [15, 17], [1, 16], [16, 18]];
+  const col = [[255, 0, 0], [255, 85, 0], [255, 170, 0], [255, 255, 0], [170, 255, 0], [85, 255, 0], [0, 255, 0], [0, 255, 85], [0, 255, 170], [0, 255, 255], [0, 170, 255], [0, 85, 255], [0, 0, 255], [85, 0, 255], [170, 0, 255], [255, 0, 255], [255, 0, 170], [255, 0, 85]];
+  const sw = Math.max(3, Math.round(w / 128));
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="#000"/>`;
+  limbs.forEach(([a, b], i) => {
+    const [x1, y1] = P[a - 1], [x2, y2] = P[b - 1];
+    const [r, g, bl] = col[i].map((c) => Math.round(c * 0.6));
+    svg += `<line x1="${x1 * w}" y1="${y1 * h}" x2="${x2 * w}" y2="${y2 * h}" stroke="rgb(${r},${g},${bl})" stroke-width="${sw * 2}" stroke-linecap="round"/>`;
+  });
+  P.forEach(([x, y], i) => { svg += `<circle cx="${x * w}" cy="${y * h}" r="${sw}" fill="rgb(${col[i].join(',')})"/>`; });
+  return Buffer.from(`${svg}</svg>`);
+}
+
+/** Mặt dựng từ một khung (khi SAM không ra): elip nội tiếp khung — mép mềm do bước dán làm. */
+function ellipseBox(w: number, h: number, x0: number, y0: number, x1: number, y1: number): { x0: number; y0: number; x1: number; y1: number; mask: Buffer } {
+  const bx0 = Math.max(0, Math.round(x0)), by0 = Math.max(0, Math.round(y0)), bx1 = Math.min(w - 1, Math.round(x1)), by1 = Math.min(h - 1, Math.round(y1));
+  const m = Buffer.alloc(w * h), cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2, rx = Math.max(1, (bx1 - bx0) / 2), ry = Math.max(1, (by1 - by0) / 2);
+  for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1) m[y * w + x] = 255;
+  return { x0: bx0, y0: by0, x1: bx1, y1: by1, mask: m };
+}
+
+/** Khung bao của mảng liền gần (cx, cy) nhất trong mask; null nếu mask rỗng. */
+function boxNear(m: Buffer, w: number, h: number, cx: number, cy: number): { x0: number; y0: number; x1: number; y1: number; mask: Buffer } | null {
+  const comp = componentNear(m, w, h, Math.round(cx), Math.round(cy));
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let p = 0; p < comp.length; p++) if (comp[p]) { const x = p % w, y = (p / w) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return x1 < 0 ? null : { x0, y0, x1, y1, mask: comp };
+}
+
+/** Vẽ lại người trong ảnh kèm ở tư thế ĐỨNG trên nền xám, dán lại đúng khuôn mặt thật của
+ *  họ, trả tài liệu mới dùng làm "ảnh kèm" cho bước ghép. Thân / quần áo do model vẽ theo
+ *  `look` (A: SD 1.5 + ControlNet OpenPose trên máy) hoặc theo chính ảnh kèm (C: OpenAI —
+ *  CHỈ khi người dùng tick cho phép; chỉ gửi phần ảnh kèm quanh người đó, ảnh đang sửa không
+ *  rời máy). Mặt là pixel thật từ ảnh kèm — không vẽ lại. */
+async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string, notes: string[]): Promise<{ doc: string; v: number }> {
+  const ref = job.ref!;
+  const { ver: rv, file: rfile } = await versionOf(ref.doc, ref.v);
+  const child = /\b(child|kid|boy|girl|toddler|baby|little)\b/i.test(step.look ?? '');
+  // Trẻ: khung vẽ thấp hơn (2:3 → 3:4 bè ra) và nói rõ tuổi để SD không vẽ thành thiếu niên.
+  const kidWords = child ? 'small child, toddler proportions, chubby cheeks, short legs, ' : '';
+
+  // 1) Mặt thật trong ảnh kèm: SAM "face", lấy mảng gần khung mặt trợ lý chỉ (hoặc gần đỉnh người).
+  job.stage = 'Tìm khuôn mặt trong ảnh kèm';
+  job.progress = null;
+  const fr = await runTask(job, await getBase(), { tool: 'select', doc: ref.doc, v: ref.v, mask: null, prompt: '', options: { text: 'face' }, tag: `${tag}f` });
+  const hint = step.refFace
+    ? [(step.refFace[0] + step.refFace[2]) / 2 * rv.w, (step.refFace[1] + step.refFace[3]) / 2 * rv.h]
+    : step.refPoint ? [step.refPoint[0] * rv.w, Math.max(0, step.refPoint[1] - 0.2) * rv.h] : [rv.w / 2, rv.h * 0.3];
+  let face = fr.mask ? boxNear(fr.mask, rv.w, rv.h, hint[0], hint[1]) : null;
+  if (face && step.refFace) {
+    // Mảng SAM phải chạm khung trợ lý chỉ — không thì là mặt NGƯỜI KHÁC.
+    const [fx0, fy0, fx1, fy1] = [step.refFace[0] * rv.w, step.refFace[1] * rv.h, step.refFace[2] * rv.w, step.refFace[3] * rv.h];
+    if (face.x1 < fx0 || face.x0 > fx1 || face.y1 < fy0 || face.y0 > fy1) face = null;
+  }
+  if (face) notes.push('Đổi tư thế: mặt thật lấy theo vùng SAM tìm được');
+  else if (step.refFace) {
+    // SAM "face" hay trả rỗng với mặt trẻ nhỏ / nghiêng → dùng khung trợ lý đọc từ lưới, co
+    // lại 10% mỗi bên (khung trợ lý thường rộng ra tóc / nền).
+    const [a0, b0, a1, b1] = step.refFace, dx = (a1 - a0) * 0.1, dy = (b1 - b0) * 0.06;
+    face = ellipseBox(rv.w, rv.h, (a0 + dx) * rv.w, (b0 + dy) * rv.h, (a1 - dx) * rv.w, (b1 - dy) * rv.h);
+    notes.push('Đổi tư thế: SAM không tìm ra mặt — dùng khung mặt trợ lý chỉ');
+  }
+  if (!face) throw new Error('Không tìm thấy khuôn mặt của người cần ghép trong ảnh kèm — thử ảnh rõ mặt hơn.');
+
+  // 2) Vẽ người đứng.
+  let body: Buffer;
+  if (job.cloud) {
+    job.stage = 'Gửi ảnh người cần ghép lên OpenAI để vẽ dáng đứng';
+    // Chỉ phần quanh người đó (khung mặt nới rộng xuống dưới), không gửi nguyên ảnh kèm.
+    const fw = face.x1 - face.x0 + 1, fh = face.y1 - face.y0 + 1;
+    const cx0 = Math.max(0, Math.round(face.x0 - fw * 2.2)), cx1 = Math.min(rv.w, Math.round(face.x1 + fw * 2.2));
+    const cy0 = Math.max(0, Math.round(face.y0 - fh * 0.8)), cy1 = Math.min(rv.h, Math.round(face.y1 + fh * 7));
+    const crop = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract({ left: cx0, top: cy0, width: cx1 - cx0, height: cy1 - cy0 }).png().toBuffer();
+    body = await imageEdit('', crop,
+      `Full-body photo of this exact same person standing upright on both feet, facing the camera, arms relaxed at the sides, whole body visible from head to feet, on a plain light grey studio background, soft even light. Keep the same face, hair, age, body type and the same clothes and colours. ${step.look ?? ''}`.trim());
+    notes.push('Đổi tư thế: dáng đứng do OpenAI vẽ (đã gửi phần ảnh kèm quanh người đó ra ngoài)');
+  } else {
+    const { device, gpu } = hardware();
+    const [w, h] = gpuTier(device, gpu?.vramMb ?? 0) === 'big' ? (child ? [720, 960] : [640, 960]) : (child ? [576, 768] : [512, 768]);
+    const base = await getBase();
+    await freeOnSwitch(job, base, 'repose');
+    const poseName = await upload(base, await sharp(poseSkeleton(w, h, child)).png().toBuffer(), `${tag}-pose.png`);
+    job.stage = 'Vẽ người theo tư thế đứng';
+    body = await runGraphSafe(job, base, buildGraph({
+      tool: 'repose', image: poseName,
+      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ')}:1.3), ${kidWords}full body photo, standing upright, facing the camera, arms relaxed at sides, plain light grey studio background, soft even light, realistic photo, sharp focus`,
+      options: { size: [w, h] }, device, vramMb: gpu?.vramMb ?? 0, hasEditPack: false,
+    }));
+    notes.push('Đổi tư thế: dáng đứng + quần áo do SD 1.5 vẽ lại theo mô tả (có thể khác đồ thật), mặt là ảnh thật');
+  }
+
+  // 3) Mặt trong ảnh vừa vẽ → thay bằng mặt thật.
+  const dbg = process.env.DEVBOX_IMAGE_DEBUG_DIR;
+  if (dbg) await sharp(body).png().toFile(path.join(dbg, `${tag}-body.png`)).catch(() => {});
+  const gdoc = await createDoc(await sharp(body).removeAlpha().png().toBuffer(), 'dang-dung.png', '');
+  const { ver: gv, file: gfile } = await versionOf(gdoc.id, 0);
+  job.stage = 'Tìm khuôn mặt trong người vừa vẽ';
+  const gr = await runTask(job, await getBase(), { tool: 'select', doc: gdoc.id, v: 0, mask: null, prompt: '', options: { text: 'face' }, tag: `${tag}g` });
+  const headY = child ? 0.17 : 0.13;
+  let gface = gr.mask ? boxNear(gr.mask, gv.w, gv.h, gv.w / 2, gv.h * headY) : null;
+  if (gface && (gface.y0 > gv.h * 0.4 || gface.x1 - gface.x0 > gv.w * 0.6)) gface = null;
+  if (!gface && !job.cloud) {
+    // Trên máy: đầu nằm đúng chỗ khung xương đặt (mũi ở (0.5, headY)) → mặt quanh đó, rộng
+    // theo tỉ lệ mặt / ảnh kèm khi vẽ đầu cỡ chuẩn (~13% bề ngang khung với trẻ em, 11% người lớn).
+    const fw = gv.w * (child ? 0.13 : 0.11), fh = fw * Math.min(1.5, Math.max(1, (face.y1 - face.y0 + 1) / (face.x1 - face.x0 + 1)));
+    gface = ellipseBox(gv.w, gv.h, gv.w / 2 - fw / 2, gv.h * headY - fh * 0.55, gv.w / 2 + fw / 2, gv.h * headY + fh * 0.45);
+    notes.push('Đổi tư thế: mặt người vẽ đặt theo khung xương');
+  }
+  if (!gface) throw new Error('Người vừa vẽ không rõ mặt — chạy lại thử (mỗi lần vẽ khác nhau).');
+
+  job.stage = 'Dán khuôn mặt thật';
+  const fW = face.x1 - face.x0 + 1, fH = face.y1 - face.y0 + 1;
+  const tW = gface.x1 - gface.x0 + 1, tH = gface.y1 - gface.y0 + 1;
+  // Cỡ theo bề ngang mặt (đầu vẽ ra hay thiếu / thừa tóc phía trên), canh tâm hai khung.
+  const sc = tW / fW;
+  const nw = Math.max(8, Math.round(fW * sc)), nh = Math.max(8, Math.round(fH * sc));
+  const pad = Math.round(Math.max(fW, fH) * 0.12);
+  const ex = { left: Math.max(0, face.x0 - pad), top: Math.max(0, face.y0 - pad) };
+  const ew = Math.min(rv.w, face.x1 + 1 + pad) - ex.left, eh = Math.min(rv.h, face.y1 + 1 + pad) - ex.top;
+  const pw = Math.max(8, Math.round(ew * sc)), ph = Math.max(8, Math.round(eh * sc));
+  const fRgb = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract({ left: ex.left, top: ex.top, width: ew, height: eh }).resize(pw, ph).raw().toBuffer();
+  const fMaskFull = Buffer.alloc(rv.w * rv.h);
+  face.mask.copy(fMaskFull);
+  const r0 = Math.max(1, Math.round(Math.min(fW, fH) * 0.05));
+  const fMask = await gray(erode(fMaskFull, rv.w, rv.h, r0), rv.w, rv.h).extract({ left: ex.left, top: ex.top, width: ew, height: eh })
+    .resize(pw, ph).blur(Math.max(1, r0 * sc * 0.8)).toColourspace('b-w').raw().toBuffer();
+  const gRgb = await sharp(gfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
+  const ox = Math.round(gface.x0 + tW / 2 - (face.x0 - ex.left + fW / 2) * sc), oy = Math.round(gface.y0 + tH / 2 - (face.y0 - ex.top + fH / 2) * sc);
+  // Khớp tông mặt thật với DA MẶT vừa vẽ (cổ / tay liền màu với nó): so trung bình từng kênh
+  // của mặt thật (lõi mask) với phần GIỮA khung mặt vẽ (bỏ mái tóc / nền — lấy cả vùng quanh
+  // làm mặt tối + ám vàng, đo 2026-12-18), dịch 60% chênh lệch, tối đa ±40 mỗi kênh.
+  {
+    const gx0 = Math.round(gface.x0 + tW * 0.25), gx1 = Math.round(gface.x1 - tW * 0.25);
+    const gy0 = Math.round(gface.y0 + tH * 0.35), gy1 = Math.round(gface.y1 - tH * 0.15);
+    const tm = [0, 0, 0], sm = [0, 0, 0]; let tn = 0, sn = 0;
+    for (let y = gy0; y < gy1; y++) for (let x = gx0; x < gx1; x++) { const i = (y * gv.w + x) * 3; for (let c = 0; c < 3; c++) tm[c] += gRgb[i + c]; tn++; }
+    for (let p = 0; p < fMask.length; p++) if (fMask[p] > 220) { for (let c = 0; c < 3; c++) sm[c] += fRgb[p * 3 + c]; sn++; }
+    if (tn > 20 && sn > 50) {
+      const d = [0, 1, 2].map((c) => Math.min(40, Math.max(-40, (tm[c] / tn - sm[c] / sn) * 0.6)));
+      for (let q = 0; q < fRgb.length; q += 3) for (let c = 0; c < 3; c++) fRgb[q + c] = Math.min(255, Math.max(0, Math.round(fRgb[q + c] + d[c])));
+    }
+  }
+  for (let y = 0; y < ph; y++) {
+    const gy = oy + y;
+    if (gy < 0 || gy >= gv.h) continue;
+    for (let x = 0; x < pw; x++) {
+      const gx = ox + x;
+      if (gx < 0 || gx >= gv.w) continue;
+      const t = fMask[y * pw + x] / 255;
+      if (!t) continue;
+      const q = (gy * gv.w + gx) * 3, f = (y * pw + x) * 3;
+      for (let c = 0; c < 3; c++) gRgb[q + c] = Math.round(gRgb[q + c] * (1 - t) + fRgb[f + c] * t);
+    }
+  }
+  const outPng = await rawPng(gRgb, gv.w, gv.h, 3);
+  if (dbg) await fs.writeFile(path.join(dbg, `${tag}-faced.png`), outPng).catch(() => {});
+  const out = await createDoc(outPng, 'dang-dung-mat-that.png', '');
+  return { doc: out.id, v: 0 };
 }
 
 /** "insert": tách chủ thể khỏi ảnh kèm, đặt vào khung trợ lý chỉ (giữ tỉ lệ, canh
@@ -1603,7 +1794,17 @@ async function executeAuto(job: Job): Promise<void> {
         job.stage = 'Áp chỉnh màu';
         version = await basicApply(job.doc, v, { type: 'adjust', ...step.adjust });
       } else if (step.tool === 'insert' || step.tool === 'background') {
-        const r = step.tool === 'insert' ? await autoInsert(job, getBase, step, v, tag) : await autoBackground(job, getBase, step, v, tag);
+        let r: { version: VersionView; bin: Buffer | null; w: number; h: number };
+        if (step.tool === 'insert' && step.repose) {
+          // Đổi tư thế: vẽ lại người trong ảnh kèm ĐỨNG (trên máy / OpenAI), dán mặt thật, rồi
+          // ghép người MỚI đó như ảnh kèm bình thường (refPoint / refCut thuộc ảnh kèm cũ → bỏ).
+          const stood = await reposeRef(job, getBase, step, `${tag}p`, notes);
+          const keep = job.ref;
+          job.ref = stood;
+          try { r = await autoInsert(job, getBase, { ...step, refPoint: undefined, refCut: undefined }, v, tag); } finally { job.ref = keep; }
+        } else {
+          r = step.tool === 'insert' ? await autoInsert(job, getBase, step, v, tag) : await autoBackground(job, getBase, step, v, tag);
+        }
         version = r.version;
         if (r.bin) {
           const on = r.bin.reduce((n, x) => n + (x ? 1 : 0), 0);

@@ -85,7 +85,7 @@ function dragRect(start: Rect, mode: string, a: { x: number; y: number }, p: { x
 }
 
 /** Một lượt "Làm giúp" đang chạy: ảnh nguồn, yêu cầu, kế hoạch, ảnh kèm, lượt thứ mấy. */
-interface AutoRun { v: number; wish: string; steps: AutoStep[]; ref: { doc: string; v: number } | null; round: number }
+interface AutoRun { v: number; wish: string; steps: AutoStep[]; ref: { doc: string; v: number } | null; round: number; cloud?: boolean }
 /** Số lượt tối đa: 1 lượt chính + 1 lượt trợ lý tự sửa. */
 const AUTO_ROUNDS = 2;
 
@@ -150,6 +150,9 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
   const autoFrom = useRef<AutoRun | null>(null);
   /** Ảnh kèm cho "Làm giúp" (người / vật / nền muốn lấy sang) — một tài liệu riêng phía server. */
   const [refImg, setRefImg] = useState<{ doc: string; name: string } | null>(null);
+  /** Hướng C: cho phép gửi ẢNH KÈM (phần quanh người cần ghép) lên OpenAI để vẽ lại dáng đứng.
+   *  Mặc định TẮT; không nhớ qua lần mở — mỗi phiên người dùng tự tick. */
+  const [cloud, setCloud] = useState(false);
   const [refBusy, setRefBusy] = useState(false);
   const refInput = useRef<HTMLInputElement | null>(null);
 
@@ -631,7 +634,7 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
     jobKind.current = 'auto';
     autoFrom.current = run;
     lastRun.current = null;
-    const { id } = await imageApi.auto(doc.id, run.v, run.steps, run.ref);
+    const { id } = await imageApi.auto(doc.id, run.v, run.steps, run.ref, run.cloud);
     setJob(null);
     setJobId(id);
   };
@@ -639,11 +642,11 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
     if (!doc || !cur || !wish.trim() || locked) return;
     const ac = new AbortController();
     assistAbort.current = ac;
-    const from = { v: cur.v, wish: wish.trim(), ref: refImg ? { doc: refImg.doc, v: 0 } : null };
+    const from = { v: cur.v, wish: wish.trim(), ref: refImg ? { doc: refImg.doc, v: 0 } : null, cloud: !!refImg && cloud };
     setErr(null); setNote(null);
     setAssist({ busy: 'auto', plan: null, auto: null, review: null, err: null });
     warmEngine();
-    const ready = Object.fromEntries((engine?.tools ?? []).map((t) => [t.id, t.ready]));
+    const ready: Record<string, boolean> = { ...Object.fromEntries((engine?.tools ?? []).map((t) => [t.id, t.ready])), cloud: from.cloud };
     planAuto(doc.id, cur.v, cur.w, cur.h, from.wish, ready, ac.signal, from.ref).then(async (auto) => {
       setAssist({ busy: null, plan: null, auto, review: null, err: null });
       if (auto.steps.length === 0) return;
@@ -866,6 +869,12 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
                   <span title={refImg.name}>Ảnh kèm: {refImg.name}</span>
                   <button className="ghost sm" disabled={locked} onClick={() => setRefImg(null)} title="Bỏ ảnh kèm">✕</button>
                 </div>
+              ) : null}
+              {refImg ? (
+                <label className="ie-cloud" title="Chỉ dùng khi người trong ảnh kèm cần đổi tư thế (vd đang ngồi → đứng). Bỏ tick = vẽ trên máy (SD 1.5, quần áo có thể khác đồ thật).">
+                  <input type="checkbox" checked={cloud} disabled={locked} onChange={(e) => setCloud(e.target.checked)} />
+                  Đổi tư thế bằng OpenAI (đẹp hơn) — <b>gửi phần ảnh kèm quanh người đó ra ngoài</b>; ảnh đang sửa không rời máy
+                </label>
               ) : (
                 <button className="ie-link" disabled={refBusy || locked} onClick={() => refInput.current?.click()}
                   title="Đưa thêm một ảnh để lấy người / vật / nền từ đó — hoặc dán ảnh (Ctrl+V) vào ô trên">
