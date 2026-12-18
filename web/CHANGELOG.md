@@ -56,6 +56,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › IC-Light không còn đổi màu da** (vẫn TẮT mặc định, `DEVBOX_RELIGHT=1` để bật): chỉ lấy tỉ lệ độ sáng
+  mờ(relight)/mờ(gốc), chuẩn hoá trung bình trong người = 1, kẹp 0,7–1,3, nhân đều 3 kênh. Đo cùng ảnh: màu trung
+  bình vùng mặt gần như không đổi (R/G/B 107,9/97,7/83,4 → 107,2/97,0/83,1), độ sáng lệch trung bình 15/255 theo
+  hướng đèn (dưới-phải tối hơn), mặt giữ đúng người; tổng 310 s (engine khởi động lạnh), VRAM 2854 MB. Hiệu quả
+  còn nhẹ, chưa đáng thêm ~1 phút mỗi lần ghép nên chưa bật.
 - **Ảnh › Ghép người cầm đồ trong suốt**: BiRefNet cho túi ni-lông trong tay alpha 0 / loãng nên cảnh mới lộ qua
   (vệt đen của bếp giữa túi). Lỗ kín nhỏ (< 0,5% diện tích người) được lấp đặc, alpha loãng nằm xa nền bên ngoài cũng
   làm đặc, giữ màu ảnh kèm; khe lớn (giữa tay và người) và viền tóc giữ nguyên. Đo lại: túi hiện như ảnh gốc. Chưa

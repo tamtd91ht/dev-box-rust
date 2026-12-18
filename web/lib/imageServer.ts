@@ -1171,11 +1171,24 @@ async function autoRelight(job: Job, getBase: GetBase, v: number, bgV: number, b
   const [lowR, lowO] = await Promise.all([blur(relit), blur(comp)]);
   // Chỉ trong chủ thể (mask hơi co để mép không ăn màu nền xám của ảnh điều kiện).
   const inner = await gray(erode(bin, W, H, Math.max(1, Math.round(sigma * 0.5))), W, H).extract(region).blur(Math.max(1, sigma * 0.5)).toColourspace('b-w').raw().toBuffer();
+  // CHỈ lấy sáng / tối theo hướng đèn: tỉ lệ độ sáng mờ(relight) / mờ(gốc), chuẩn hoá để
+  // trung bình trong chủ thể = 1 (độ sáng chung đã do matchTone lo), kẹp 0,7–1,3, nhân
+  // đều 3 kênh → giữ nguyên MÀU. Hai cách trước (cộng hiệu RGB mờ; hiệu trừ trung bình)
+  // đều đổi màu da: nhợt / xám xanh (đo 2026-12-18).
+  const lum = (b: Buffer, q: number) => 0.299 * b[q] + 0.587 * b[q + 1] + 0.114 * b[q + 2];
+  const logR = new Float32Array(inner.length);
+  let sw = 0, sl = 0;
+  for (let p = 0, q = 0; p < inner.length; p++, q += 3) {
+    logR[p] = Math.log((lum(lowR, q) + 8) / (lum(lowO, q) + 8));
+    if (inner[p] > 200) { sw++; sl += logR[p]; }
+  }
+  const mean = sw ? sl / sw : 0;
   const res = Buffer.from(comp);
   for (let p = 0, q = 0; p < inner.length; p++, q += 3) {
-    const t = (inner[p] / 255) * 0.9;
+    const t = inner[p] / 255;
     if (!t) continue;
-    for (let c = 0; c < 3; c++) res[q + c] = Math.min(255, Math.max(0, Math.round(comp[q + c] + (lowR[q + c] - lowO[q + c]) * t)));
+    const r = Math.exp(Math.min(Math.log(1.3), Math.max(Math.log(0.7), logR[p] - mean)) * t);
+    for (let c = 0; c < 3; c++) res[q + c] = Math.min(255, Math.max(0, Math.round(comp[q + c] * r)));
   }
   let full = sharp(await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha()
     .composite([{ input: await rawPng(res, cw, ch, 3), left: cx0, top: cy0 }]).png({ compressionLevel: 1 }).toBuffer());
