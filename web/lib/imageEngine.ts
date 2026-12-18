@@ -1,7 +1,9 @@
 // Engine chỉnh ảnh (ComfyUI) — vòng đời tiến trình + model. Phía server.
 //
 // NGUYÊN TẮC: engine KHÔNG chạy cùng app. Nó chỉ được spawn khi một công cụ AI
-// của tab Ảnh thực sự được bấm (ensureRunning), và tự tắt sau IDLE_STOP_MS
+// của tab Ảnh thực sự được bấm (ensureRunning) — hoặc sớm hơn một chút khi đã chắc
+// sắp dùng AI: bấm "Làm giúp" / đưa ảnh kèm vào (warmEngine trong ImageWorkspace) —
+// và tự tắt sau IDLE_STOP_MS
 // không có việc — torch + model chiếm vài GB RAM, máy 16 GB đang mở Zalo không
 // gánh nổi một engine nằm chờ.
 //
@@ -421,6 +423,14 @@ export async function ensureRunning(): Promise<string> {
     throw e;
   }).finally(() => { s.starting = null; });
   return s.starting;
+}
+
+/** Tiến trình engine còn sống không (kể cả khi tạm không trả lời HTTP: đang nạp model từ
+ *  ổ HDD, Windows đang đẩy RAM xuống đĩa). pid = 0 = đã thoát / chưa bật. */
+export function engineAlive(): boolean {
+  const pid = store().pid;
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
 export async function stopEngine(): Promise<void> {

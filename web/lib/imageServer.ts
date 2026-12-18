@@ -21,7 +21,7 @@ import {
   AUTO_LABELS, AUTO_MAX_STEPS, IMAGE_EXT_RE, MAX_PIXELS, MAX_UPLOAD_BYTES, TOOLS, gpuTier,
   type AutoStep, type BasicOp, type DocView, type JobStatus, type JobView, type RunOptions, type ToolId, type VersionView,
 } from './image';
-import { ENGINE_DIR, ensureRunning, hardware, hold, packReady, toolState } from './imageEngine';
+import { ENGINE_DIR, engineAlive, ensureRunning, hardware, hold, packReady, toolState } from './imageEngine';
 import { useQwen } from './imageWorkflows';
 import { buildGraph, type Graph } from './imageWorkflows';
 import { atomicWrite } from './officeFiles';
@@ -489,12 +489,16 @@ async function runGraph(job: Job, base: string, graph: Graph): Promise<Buffer> {
     // Kênh WS chỉ để lấy tiến độ. Chuyện XONG hay CHƯA thì hỏi thêm /history
     // định kỳ: WS đứt giữa chừng (engine bận nạp model 20 GB…) không được làm
     // job treo, và engine chết hẳn (hết RAM) phải thành lỗi đọc được.
-    let misses = 0;
+    // Không trả lời ≠ chết: lúc nạp model từ ổ HDD hoặc khi máy thiếu RAM (Windows đẩy
+    // bộ nhớ xuống đĩa) engine có thể im 10–40 s. Bản cũ báo "dừng giữa chừng" sau 4 lần
+    // hỏi trượt (đo 2026-12-18: 2 lần, cùng ở bước nạp LaMa, chạy lại thì được). Giờ chỉ báo
+    // khi tiến trình đã thoát thật, hoặc im quá 3 phút.
+    let misses = 0, silentSince = 0;
     poll = setInterval(() => {
       void (async () => {
         try {
           const h = await fetch(`${base}/history/${job.promptId}`, { signal: AbortSignal.timeout(8000) });
-          misses = 0;
+          misses = 0; silentSince = 0;
           const hist = await h.json() as Record<string, { status?: { completed?: boolean; status_str?: string; messages?: [string, { exception_message?: string }][] } }>;
           const st = hist[job.promptId!]?.status;
           if (st?.completed) settle(null);
@@ -503,7 +507,16 @@ async function runGraph(job: Job, base: string, graph: Graph): Promise<Buffer> {
             settle(new Error((err ?? 'Engine báo lỗi khi chạy.').trim()));
           }
         } catch {
-          if (++misses >= 4) settle(new Error('Engine dừng giữa chừng — thường là hết RAM. Thử vùng nhỏ hơn hoặc đóng bớt ứng dụng.'));
+          if (++misses < 4) return;
+          silentSince ||= Date.now();
+          const alive = engineAlive();
+          if (!alive || Date.now() - silentSince > 180_000) {
+            settle(new Error(alive
+              ? 'Engine không trả lời hơn 3 phút — máy có thể đang thiếu RAM. Đóng bớt ứng dụng rồi thử lại.'
+              : 'Engine dừng giữa chừng — thường là hết RAM. Thử vùng nhỏ hơn hoặc đóng bớt ứng dụng.'));
+          } else {
+            job.stage = `${job.stage.replace(/ · engine đang bận.*$/, '')} · engine đang bận (${Math.round((Date.now() - silentSince) / 1000)}s không trả lời, vẫn chạy)`;
+          }
         }
       })();
     }, 2500);
@@ -1582,7 +1595,9 @@ async function executeAuto(job: Job): Promise<void> {
             const fill = (await runTask(job, await getBase(), {
               tool: 'harmonize', v: version.v, mask: region.mask,
               prompt: step.prompt || 'empty background, natural continuation of the surroundings, no people',
-              options: { strength: 0.6 }, tag: `${tag}f`,
+              // Không cho model "điền" người / đồ vật mới vào chỗ trống (đo 2026-12-18: còn một
+              // bóng tối hình đồ chơi trên kệ sau khi xoá bé trai).
+              options: { strength: 0.6, avoid: 'person, people, child, figure, silhouette, toy, object, dark shape, shadow' }, tag: `${tag}f`,
             })).version;
             // Giữ bản LaMa làm phiên bản riêng: bản vẽ lại hỏng / xấu thì lùi một bước.
             if (fill) { job.versions.push(version); version = fill; }

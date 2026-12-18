@@ -142,7 +142,8 @@ function sd15(b: Builder, i: BuildInput, denoise: number): Graph {
   let model: Ref = o(ckpt, 0);
   if (cpu) model = o(b.add('ModelSamplingDiscrete', { model, sampling: 'lcm', zsnr: false }));
   const pos = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: (i.prompt ?? '').trim() || 'high quality, detailed, natural lighting' }, 'Đọc mô tả');
-  const neg = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: NEGATIVE });
+  const avoid = typeof i.options.avoid === 'string' ? i.options.avoid.replace(/[^\w ,-]/g, '').slice(0, 200) : '';
+  const neg = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: avoid ? `${NEGATIVE}, ${avoid}` : NEGATIVE });
   // Nở mask vài pixel cho model: mép vật thể mới cần chỗ để hoà vào nền.
   const grown = b.add('GrowMask', { mask: o(crop, 1), expand: 6, tapered_corners: true });
   const cond = b.add('InpaintModelConditioning', {

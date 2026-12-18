@@ -192,6 +192,8 @@ export interface RunOptions {
   /** upscale ×2, do server tự đặt cho ảnh lớn: thu ảnh vào còn ½ rồi mới ×4 (nhanh ~4×)
    *  thay vì ×4 rồi thu ½. Người dùng không đặt được. */
   halfInput?: boolean;
+  /** Chỉ server đặt (bước vẽ lại nền sau khi xoá): thêm vào negative prompt của SD 1.5. */
+  avoid?: string;
   /** cutout: nền sau khi tách. */
   background?: 'transparent' | 'white' | 'black' | 'blur' | string;
   /** edit: chỉ lấy phần thực sự đổi, phần còn lại giữ pixel gốc. */

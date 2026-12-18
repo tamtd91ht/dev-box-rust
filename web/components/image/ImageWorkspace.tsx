@@ -607,7 +607,17 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
   };
   /** "Làm giúp": trợ lý lập chuỗi bước rồi engine TỰ CHẠY — tự tìm vùng, không
    *  cần tô. Đây là đường sửa-theo-câu-lệnh cho máy không chạy nổi Qwen. */
+  /** Bật engine SỚM khi chắc chắn sắp dùng AI (bấm "Làm giúp", đưa ảnh kèm vào): engine
+   *  khởi động song song lúc trợ lý lập kế hoạch / người dùng gõ yêu cầu, thay vì đợi kế
+   *  hoạch xong mới bật. Trên ổ HDD khởi động lạnh mất vài phút (đo 2026-12-18). Không bật
+   *  lúc chỉ mở ảnh — engine chiếm vài GB RAM; vẫn tự tắt sau IDLE_STOP_MS nếu không dùng. */
+  const warmEngine = () => {
+    const ph = engine?.phase;
+    if (!ph || ph === 'absent' || ph === 'installing' || ph === 'starting' || ph === 'running') return;
+    void imageApi.engine('start').catch(() => {});
+  };
   const attachRef = (f: Blob, name: string) => {
+    warmEngine();
     setRefBusy(true);
     setAssist((a) => ({ ...a, err: null }));
     imageApi.upload(f, name).then((d) => setRefImg({ doc: d.id, name: d.name }))
@@ -632,6 +642,7 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
     const from = { v: cur.v, wish: wish.trim(), ref: refImg ? { doc: refImg.doc, v: 0 } : null };
     setErr(null); setNote(null);
     setAssist({ busy: 'auto', plan: null, auto: null, review: null, err: null });
+    warmEngine();
     const ready = Object.fromEntries((engine?.tools ?? []).map((t) => [t.id, t.ready]));
     planAuto(doc.id, cur.v, cur.w, cur.h, from.wish, ready, ac.signal, from.ref).then(async (auto) => {
       setAssist({ busy: null, plan: null, auto, review: null, err: null });

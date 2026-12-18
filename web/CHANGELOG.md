@@ -56,6 +56,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh: "Engine dừng giữa chừng" báo nhầm.** Lỗi này tái hiện lần 2 (2026-12-18), cùng ở bước nạp LaMa, chạy lại
+  thì được. Server kết luận engine chết sau 4 lần hỏi `/history` trượt (~10–40 s im lặng) — mà engine nạp model từ
+  ổ HDD hay khi Windows đẩy RAM xuống đĩa có thể im lâu hơn thế dù vẫn sống. Giờ hỏi trượt thì kiểm tiến trình:
+  còn sống thì chờ tiếp (thanh tiến độ ghi "engine đang bận (Ns không trả lời, vẫn chạy)"), chỉ báo lỗi khi tiến
+  trình đã thoát hoặc im quá 3 phút. Chưa bắt được log của một lượt hỏng nên chưa CHẮC đây là nguyên nhân; engine
+  chết thật thì vẫn báo như cũ.
+- **Ảnh › Xoá người còn để lại bóng đồ vật**: bước vẽ lại nền sau khi xoá giờ cấm thêm (negative prompt, tuỳ chọn
+  `avoid` chỉ server đặt) người / bóng / đồ chơi / mảng tối. Đo lại cùng ảnh: hết bóng tối hình đồ chơi, chỗ bé trai
+  thành vách gỗ + giỏ + giá để đồ; 197 s (engine khởi động lạnh).
+- **Ảnh: bật engine sớm hơn** khi chắc chắn sắp dùng AI — bấm "Làm giúp" (engine khởi động song song lúc trợ lý lập
+  kế hoạch) hoặc đưa ảnh kèm vào. Mở ảnh thôi thì vẫn KHÔNG bật (engine chiếm vài GB RAM); không dùng thì vẫn tự tắt
+  sau 10 phút. Chưa bấm thử trong giao diện.
 - **Ảnh › IC-Light không còn đổi màu da** (vẫn TẮT mặc định, `DEVBOX_RELIGHT=1` để bật): chỉ lấy tỉ lệ độ sáng
   mờ(relight)/mờ(gốc), chuẩn hoá trung bình trong người = 1, kẹp 0,7–1,3, nhân đều 3 kênh. Đo cùng ảnh: màu trung
   bình vùng mặt gần như không đổi (R/G/B 107,9/97,7/83,4 → 107,2/97,0/83,1), độ sáng lệch trung bình 15/255 theo
