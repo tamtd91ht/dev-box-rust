@@ -21,10 +21,7 @@ GTX 1050 3 GB (2026-12-01) và lý do của từng con số trong code. Điểm 
   **thay nền** (`background`). Hai điều đừng phá: (1) không vẽ lại bên trong
   chủ thể được ghép — SD 1.5 đổi mặt người; (2) trợ lý phải nhận bản ảnh có
   **kẻ lưới toạ độ** (`?grid=1`), không có nó thì đặt vật sai chỗ.
-- Còn tồn đọng: "Làm giúp" đã chạy trọn qua giao diện (next dev + Edge) và vòng tự
-  sửa đã chạy thật (2026-12-18), nhưng chưa thử trong app desktop thật; IC-Light đang
-  tắt (`DEVBOX_RELIGHT=1` để đo); engine trên ổ HDD khởi động lạnh rất chậm (mục 6 của
-  file bàn giao).
+- Còn tồn đọng — làm tiếp từ mục 8 của `comfy/GPU-3GB-HANDOFF.md`.
 
 Đo bằng `npm run check:image -- --run` (thời gian + đỉnh VRAM từng công cụ, kiểm
 pixel ngoài vùng tô không đổi) và `npm run check:image-auto` ("Làm giúp" trọn
