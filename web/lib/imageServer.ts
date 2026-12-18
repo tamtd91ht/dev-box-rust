@@ -14,6 +14,7 @@
 
 import { promises as fs } from 'node:fs';
 import { existsSync, readFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import sharp, { type Metadata, type OverlayOptions, type Sharp } from 'sharp';
@@ -21,7 +22,7 @@ import {
   AUTO_LABELS, AUTO_MAX_STEPS, IMAGE_EXT_RE, MAX_PIXELS, MAX_UPLOAD_BYTES, TOOLS, gpuTier,
   type AutoStep, type BasicOp, type DocView, type JobStatus, type JobView, type RunOptions, type ToolId, type VersionView,
 } from './image';
-import { ENGINE_DIR, engineAlive, ensureRunning, hardware, hold, packReady, toolState } from './imageEngine';
+import { ENGINE_DIR, engineAlive, engineNote, ensureRunning, hardware, hold, packReady, toolState } from './imageEngine';
 import { useQwen } from './imageWorkflows';
 import { buildGraph, type Graph } from './imageWorkflows';
 import { atomicWrite } from './officeFiles';
@@ -508,9 +509,13 @@ async function runGraph(job: Job, base: string, graph: Graph): Promise<Buffer> {
           }
         } catch {
           if (++misses < 4) return;
-          silentSince ||= Date.now();
+          if (!silentSince) {
+            silentSince = Date.now();
+            engineNote(`Engine không trả lời /history (${job.stage}); tiến trình ${engineAlive() ? 'còn sống' : 'đã thoát'}; RAM trống ${Math.round(os.freemem() / 1048576)} MB.`);
+          }
           const alive = engineAlive();
           if (!alive || Date.now() - silentSince > 180_000) {
+            engineNote(`Báo lỗi sau ${Math.round((Date.now() - silentSince) / 1000)}s im lặng; tiến trình ${alive ? 'còn sống' : 'đã thoát'}.`);
             settle(new Error(alive
               ? 'Engine không trả lời hơn 3 phút — máy có thể đang thiếu RAM. Đóng bớt ứng dụng rồi thử lại.'
               : 'Engine dừng giữa chừng — thường là hết RAM. Thử vùng nhỏ hơn hoặc đóng bớt ứng dụng.'));
@@ -1427,7 +1432,7 @@ async function refineBackground(job: Job, getBase: GetBase, v: number, bgMask: B
  *  (amount > 0, thon) hoặc ra ngoài (< 0, đầy) trong dải chiều cao `band`. Ảnh KHÔNG bị
  *  vẽ lại — chỉ dời pixel (lấy mẫu song tuyến) — nên mặt, chữ, chi tiết vẫn đúng người.
  *  Biến dạng bám theo dáng thật từng hàng (tâm + nửa bề ngang của người ở hàng đó),
- *  giảm mượt ra nền; xa hơn ~2,2 lần nửa bề ngang thì nền giữ nguyên. */
+ *  giảm mượt ra nền; xa hơn ~1,6 lần nửa bề ngang thì nền giữ nguyên. Cả người thì chừa đầu. */
 async function autoReshape(job: Job, getBase: GetBase, step: AutoStep, v: number, tag: string): Promise<VersionView> {
   const { ver, file } = await versionOf(job.doc, v);
   const W = ver.w, H = ver.h;
@@ -1463,9 +1468,12 @@ async function autoReshape(job: Job, getBase: GetBase, step: AutoStep, v: number
     scx[y] = n ? a / n : NaN; shw[y] = n ? b / n : 0;
   }
   // Dải chỉnh: mặc định cả người. Hai đầu dải chuyển mượt (10% chiều cao dải).
-  const by0 = step.band ? Math.round(step.band[0] * H) : top, by1 = step.band ? Math.round(step.band[1] * H) : bot;
+  // Cả người (không có band): CHỪA ĐẦU — đo 2026-12-18: "đầy 10%" cả người làm mặt bè ra,
+  // đổi diện mạo. Muốn chỉnh mặt thì trợ lý phải chỉ band riêng cho mặt.
+  const by0 = step.band ? Math.round(step.band[0] * H) : Math.round(top + (bot - top) * 0.17), by1 = step.band ? Math.round(step.band[1] * H) : bot;
   const ramp = Math.max(4, Math.round((by1 - by0) * 0.1));
-  const amount = step.amount ?? 0.1, R = 2.2;
+  // Tầm ảnh hưởng 1,6 × nửa bề ngang: 2,2 làm méo cả người ngồi sát bên (đo 2026-12-18).
+  const amount = step.amount ?? 0.1, R = 1.6;
   const src = await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
   const out = Buffer.from(src);
   for (let y = Math.max(0, by0 - ramp); y < Math.min(H, by1 + ramp); y++) {

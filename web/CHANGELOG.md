@@ -56,6 +56,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Chỉnh vóc dáng cả người làm bè mặt**: thử "đầy 10%" cả người thì mặt cũng bè ra (đổi diện mạo) và bé
+  ngồi sát bên bị kéo méo. Giờ chỉnh cả người thì chừa phần đầu (17% chiều cao trên cùng, chuyển mượt ở cổ); trợ lý
+  chỉ đặt `band` phủ mặt khi yêu cầu nói rõ. Tầm ảnh hưởng hai bên giảm từ 2,2 xuống 1,6 lần nửa bề ngang người.
+  Đo lại: mặt giữ đúng bề rộng, thân + tay đầy ra; 17 s. Chế độ chỉ chỉnh một dải (chân bé váy tím, thon 15%) cũng
+  đã chạy; khác biệt nhẹ, chưa thử với người đứng.
+- **Ảnh: log engine luôn ghi ra file** `data/comfyui/engine.log` (giờ máy, quá 2 MB thì đổi sang `engine.log.1`), kèm
+  dòng `[devbox]` khi engine thoát ("tắt chủ động" / "NGOÀI Ý MUỐN" + RAM trống) và khi engine không trả lời. Lần
+  "engine dừng giữa chừng" tới sẽ có log để tìm nguyên nhân thật.
 - **Ảnh: "Engine dừng giữa chừng" báo nhầm.** Lỗi này tái hiện lần 2 (2026-12-18), cùng ở bước nạp LaMa, chạy lại
   thì được. Server kết luận engine chết sau 4 lần hỏi `/history` trượt (~10–40 s im lặng) — mà engine nạp model từ
   ổ HDD hay khi Windows đẩy RAM xuống đĩa có thể im lâu hơn thế dù vẫn sống. Giờ hỏi trượt thì kiểm tiến trình:

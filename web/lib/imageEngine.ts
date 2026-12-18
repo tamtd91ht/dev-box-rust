@@ -75,6 +75,25 @@ const store = (): Store => (g.__imageEngine ??= {
   busy: 0, lastUse: 0, freed: true, timer: null, downloads: new Map(), packErrors: new Map(), gpu: undefined,
 });
 
+/** Log engine LUÔN ghi ra `data/comfyui/engine.log` (kèm giờ), quá 2 MB thì đổi sang
+ *  `engine.log.1`. Log trong RAM chỉ giữ dòng cuối và mất khi app tắt — lỗi "engine dừng
+ *  giữa chừng" (2026-12-18) chưa bắt được log lần nào. Script đo có thể đặt
+ *  DEVBOX_ENGINE_LOG để ghi thêm vào file riêng. */
+const ENGINE_LOG = path.join(ENGINE_DIR, 'engine.log');
+const ENGINE_LOG_MAX = 2 * 1024 * 1024;
+let logBytes = -1;
+function logToFile(line: string): void {
+  try {
+    if (!existsSync(ENGINE_DIR)) return;
+    if (logBytes < 0) logBytes = existsSync(ENGINE_LOG) ? statSync(ENGINE_LOG).size : 0;
+    if (logBytes > ENGINE_LOG_MAX) { renameSync(ENGINE_LOG, `${ENGINE_LOG}.1`); logBytes = 0; }
+    const out = `${new Date().toLocaleTimeString('en-GB', { hour12: false })} ${line}\n`;
+    appendFileSync(ENGINE_LOG, out);
+    logBytes += Buffer.byteLength(out);
+  } catch { /* log hỏng không được làm hỏng engine */ }
+  if (process.env.DEVBOX_ENGINE_LOG) try { appendFileSync(process.env.DEVBOX_ENGINE_LOG, line + '\n'); } catch { /* bỏ qua */ }
+}
+
 function pushLog(text: string): void {
   const s = store();
   // eslint-disable-next-line no-control-regex
@@ -82,8 +101,7 @@ function pushLog(text: string): void {
     const line = raw.replace(/\x1b\[[0-9;]*m/g, '').trimEnd();
     if (!line.trim()) continue;
     s.log.push(line);
-    // Chỉ script đo đặt biến này: giữ trọn log engine ra file (log trong RAM chỉ giữ dòng cuối).
-    if (process.env.DEVBOX_ENGINE_LOG) try { appendFileSync(process.env.DEVBOX_ENGINE_LOG, line + '\n'); } catch { /* bỏ qua */ }
+    logToFile(line);
     // Trình cài báo bước mới bằng dòng "▶ …" — giữ lại để UI hiện "đang làm gì".
     if (s.installer && s.install && line.startsWith('▶')) {
       s.install.step = line.replace(/^▶\s*/, '');
@@ -388,6 +406,7 @@ async function start(): Promise<string> {
   child.on('error', (e) => { exited = e.message; });
   child.on('exit', (code, signal) => {
     exited = signal ? `tín hiệu ${signal}` : `mã ${code}`;
+    pushLog(`[devbox] Engine thoát (${exited})${s.phase === 'stopped' ? ' — tắt chủ động' : ' — NGOÀI Ý MUỐN'}; RAM trống ${Math.round(os.freemem() / 1048576)} MB.`);
     if (s.child !== child) return;
     s.child = null; s.pid = 0; s.port = 0;
     rmSync(RUN_FILE, { force: true });
@@ -427,6 +446,9 @@ export async function ensureRunning(): Promise<string> {
 
 /** Tiến trình engine còn sống không (kể cả khi tạm không trả lời HTTP: đang nạp model từ
  *  ổ HDD, Windows đang đẩy RAM xuống đĩa). pid = 0 = đã thoát / chưa bật. */
+/** Ghi một dòng chẩn đoán của server vào log engine (RAM + file). */
+export function engineNote(text: string): void { pushLog(`[devbox] ${text}`); }
+
 export function engineAlive(): boolean {
   const pid = store().pid;
   if (!pid) return false;
