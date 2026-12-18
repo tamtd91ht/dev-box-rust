@@ -189,7 +189,7 @@ function repose(b: Builder, i: BuildInput): Graph {
   const ckpt = b.add('CheckpointLoaderSimple', { ckpt_name: MODELS.sd15Base.file }, 'Nạp model vẽ');
   const cn = b.add('ControlNetLoader', { control_net_name: MODELS.controlOpenpose.file }, 'Nạp ControlNet tư thế');
   const pos = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: (i.prompt ?? '').trim() || 'a person standing, full body photo' }, 'Đọc mô tả');
-  const neg = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: `${NEGATIVE}, bad anatomy, bad hands, extra limbs, extra fingers, cropped, out of frame, sitting, multiple people, dark background, curtains, patterned background, see-through clothes` });
+  const neg = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: `${NEGATIVE}, bad anatomy, bad hands, extra limbs, extra fingers, cropped, out of frame, sitting, multiple people, dark background, curtains, patterned background, see-through clothes, back view, from behind, looking away` });
   const apply = b.add('ControlNetApplyAdvanced', {
     positive: o(pos), negative: o(neg), control_net: o(cn), image: o(pose), strength: 1, start_percent: 0, end_percent: 0.6, vae: o(ckpt, 2),
   });

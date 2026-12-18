@@ -1062,14 +1062,17 @@ function matchTone(rgb: Buffer, a: Buffer, base: Buffer, bw: number, box: number
   if (!tn || sn < 50) return;
   const k = 0.7, tm = tL / tn, sm = sL / sn;
   const ts = Math.sqrt(Math.max(1, tQ / tn - tm * tm)), ss = Math.sqrt(Math.max(1, sQ / sn - sm * sm));
-  const g = 1 + (Math.min(1.3, Math.max(0.75, ts / ss)) - 1) * k;
-  const dm = Math.min(45, Math.max(-45, (tm - sm) * k));
-  // Ám màu: 25% chênh lệch sắc trung bình, tối đa ±10 mỗi kênh.
+  const g = 1 + (Math.min(1.2, Math.max(0.9, ts / ss)) - 1) * k;
+  // Phơi sáng NHÂN (như chỉnh EV), không CỘNG: cộng một lượng cố định nâng đồ đen thành xám
+  // (áo navy ghép vào lớp sáng thành xanh xám, đo 2026-12-18). Nhân giữ chỗ tối vẫn tối.
+  const e = Math.min(1.4, Math.max(0.7, Math.pow(Math.max(1, tm) / Math.max(1, sm), k)));
+  // Ám màu: 25% chênh lệch sắc trung bình, tối đa ±10 mỗi kênh — giảm dần ở vùng tối.
   const cast = [0, 1, 2].map((c) => Math.min(10, Math.max(-10, (tC[c] / tn - sC[c] / sn) * 0.25)));
   for (let q = 0; q < rgb.length; q += 3) {
     const l = L(rgb[q], rgb[q + 1], rgb[q + 2]);
-    const d = (l - sm) * g + sm + dm - l;
-    for (let c = 0; c < 3; c++) rgb[q + c] = Math.min(255, Math.max(0, Math.round(rgb[q + c] + d + cast[c])));
+    const d = Math.max(0, ((l - sm) * g + sm) * e) - l;
+    const w = Math.min(1, l / 60);
+    for (let c = 0; c < 3; c++) rgb[q + c] = Math.min(255, Math.max(0, Math.round(rgb[q + c] + d + cast[c] * w)));
   }
 }
 
@@ -1262,6 +1265,8 @@ function poseSkeleton(w: number, h: number, child: boolean): Buffer {
     [0.5 - k.hw, k.an], [0.5 + k.hw, k.hip], [0.5 + k.hw, k.kn], [0.5 + k.hw, k.an], [0.48, k.head - 0.015], [0.52, k.head - 0.015],
     [0.46, k.head - 0.005], [0.54, k.head - 0.005],
   ];
+  // KHÔNG nghiêng đầu (hạ mũi / nâng tai) để khớp mặt cúi: thử 2026-12-18, model hiểu thành người
+  // QUAY LƯNG và mặt thật bị dán lên gáy.
   const limbs = [[2, 3], [2, 6], [3, 4], [4, 5], [6, 7], [7, 8], [2, 9], [9, 10], [10, 11], [2, 12], [12, 13], [13, 14], [2, 1], [1, 15], [15, 17], [1, 16], [16, 18]];
   const col = [[255, 0, 0], [255, 85, 0], [255, 170, 0], [255, 255, 0], [170, 255, 0], [85, 255, 0], [0, 255, 0], [0, 255, 85], [0, 255, 170], [0, 255, 255], [0, 170, 255], [0, 85, 255], [0, 0, 255], [85, 0, 255], [170, 0, 255], [255, 0, 255], [255, 0, 170], [255, 0, 85]];
   const sw = Math.max(3, Math.round(w / 128));
@@ -1350,7 +1355,7 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     job.stage = 'Vẽ người theo tư thế đứng';
     body = await runGraphSafe(job, base, buildGraph({
       tool: 'repose', image: poseName,
-      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ')}:1.15), ${kidWords}full body photo, standing upright, facing the camera, arms relaxed at sides, (plain empty light grey studio background:1.2), soft even light, realistic photo, sharp focus`,
+      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ')}:1.15), ${kidWords}full body photo, standing upright, front view, facing the camera, arms relaxed at sides, (plain empty light grey studio background:1.2), soft even light, realistic photo, sharp focus`,
       options: { size: [w, h] }, device, vramMb: gpu?.vramMb ?? 0, hasEditPack: false,
     }));
     notes.push('Đổi tư thế: dáng đứng + quần áo do SD 1.5 vẽ lại theo mô tả (có thể khác đồ thật), mặt là ảnh thật');
@@ -1374,6 +1379,15 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     notes.push('Đổi tư thế: mặt người vẽ đặt theo khung xương');
   }
   if (!gface) throw new Error('Người vừa vẽ không rõ mặt — chạy lại thử (mỗi lần vẽ khác nhau).');
+  {
+    // Chặn người vẽ ra QUAY LƯNG: lõi khung mặt phải là da (sáng), không phải tóc (tối).
+    const gRaw = await sharp(gfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
+    const cx0 = Math.round(gface.x0 + (gface.x1 - gface.x0) * 0.3), cx1 = Math.round(gface.x1 - (gface.x1 - gface.x0) * 0.3);
+    const cy0 = Math.round(gface.y0 + (gface.y1 - gface.y0) * 0.4), cy1 = Math.round(gface.y1 - (gface.y1 - gface.y0) * 0.2);
+    let sum = 0, n = 0;
+    for (let y = cy0; y < cy1; y++) for (let x = cx0; x < cx1; x++) { const i = (y * gv.w + x) * 3; sum += 0.299 * gRaw[i] + 0.587 * gRaw[i + 1] + 0.114 * gRaw[i + 2]; n++; }
+    if (n && sum / n < 55) throw new Error('Người vừa vẽ bị quay lưng / che mặt — chạy lại thử (mỗi lần vẽ khác nhau).');
+  }
 
   job.stage = 'Dán khuôn mặt thật';
   const fW = face.x1 - face.x0 + 1, fH = face.y1 - face.y0 + 1;

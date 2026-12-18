@@ -25,6 +25,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (card 3 GB không chứa nổi ControlNet + UNet, 5–7 s/bước), bỏ lượt SAM tìm mặt ảnh kèm khi trợ
   lý đã chỉ khung (trả rỗng cả 3 lần, ~60 s). Đo lại: **553 s → 300 s**, đỉnh VRAM 2896 → 2675 MB;
   nền xám trơn, áo ren xanh navy đúng, quần bình thường, mặt hoà màu.
+  Chặn người vẽ ra **quay lưng** (thử nghiêng đầu khung xương cho khớp mặt cúi → model vẽ người
+  quay lưng, mặt dán lên gáy — đã bỏ): cấm "back view / from behind", và nếu lõi khung mặt là
+  tóc (tối) chứ không phải da thì báo lỗi, không dán.
 - **Hộp Xuất Excel (Elastic, Mongo, PG… dùng chung): mở ra là danh sách cấu hình thu gọn.** Danh sách gồm bản đang
   làm dở của tab, cấu hình đã lưu (📌) và **lịch sử xuất** (🕘 — mỗi lần xuất thành công tự ghi lại, cùng nội dung
   thì gộp, giữ 30 mục gần nhất). Mỗi dòng một cấu hình (tên, số cột, vài cột đầu, lúc dùng, số dòng lần trước); bấm
@@ -73,6 +76,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Ghép người: quần áo tối không còn bạc màu khi ghép vào cảnh sáng.** Khớp độ sáng
+  trước đây CỘNG một lượng cố định vào mọi điểm ảnh → đồ đen / navy thành xám xanh. Giờ NHÂN
+  theo tỉ lệ (như chỉnh phơi sáng), ám màu giảm dần ở vùng tối. Đo trên GTX 1050: áo navy giữ
+  đúng navy, quần đen vẫn đen (ghép đổi tư thế, 262 s).
 - **Ảnh › Ghép người thấy đủ chân: bóng tiếp đất tự bật.** Thử ghép một bé đứng thấy cả bàn chân vào giữa sàn lớp học
   (trợ lý tự lập kế hoạch): trợ lý để `"shadow": false` nên bé trông lơ lửng; vòng tự kiểm thấy lỗi. Giờ server tự bật
   bóng khi chủ thể không bị cắt ở dưới và chân không sát mép dưới ảnh; bóng đo theo bề ngang BÀN CHÂN (6% hàng dưới
