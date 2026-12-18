@@ -3035,6 +3035,34 @@ pre.kafka-drawer-body {
    mình đang ở đâu (Enter sẽ mở đúng dòng này). */
 .es-ixpick-menu button.on { background: var(--accent-solid); color: #fff; }
 .es-ixpick-menu button.on span { color: inherit !important; }
+/* Đích nhiều index: ô nở rộng khi đang gõ, menu đủ chỗ cho tên + số liệu. */
+.es-sess-bar .es-ixpick:focus-within { flex-basis: 460px; }
+.es-ixpick-menu { min-width: 380px; max-height: 360px; }
+.es-ixpick-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.es-ixpick-meta { margin-left: auto; padding-left: 8px; color: var(--muted); font-size: 11px; flex-shrink: 0; }
+.es-ixpick-add {
+  flex-shrink: 0; width: 20px; text-align: center; border-radius: 4px; opacity: 0;
+  color: var(--muted); font-size: 12px;
+}
+.es-ixpick-menu button:hover .es-ixpick-add, .es-ixpick-menu button.on .es-ixpick-add { opacity: 1; }
+.es-ixpick-add:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
+.es-ixpick-menu button.es-ixpick-raw { font-family: var(--sans, inherit); border: 1px dashed var(--glass-brd); }
+.es-ixpick-raw b { font-family: var(--mono); }
+.es-ixpick-empty { padding: 6px 8px; color: var(--muted); font-size: 12px; }
+.es-ixpick-foot {
+  position: sticky; bottom: -4px; margin: 2px -4px -4px; padding: 5px 8px;
+  display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 10.5px; color: var(--muted);
+  background: var(--panel, var(--bg)); border-top: 1px solid var(--glass-brd);
+}
+.es-ixpick-foot kbd {
+  font-family: var(--mono); font-size: 10px; padding: 0 4px; border-radius: 3px;
+  border: 1px solid var(--glass-brd); background: var(--glass-bg);
+}
+.es-target-sum { white-space: nowrap; font-size: 11.5px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.es-target-sum.warn { color: var(--warn, #e0a040); border-color: currentColor; }
+.es-target-parts { display: flex; flex-wrap: wrap; gap: 6px; }
+.es-target-parts .badge b { font-family: var(--mono); }
+.es-part-unknown { color: var(--warn, #e0a040); }
 .es-db-list { list-style: none; margin: 0; padding: 0; }
 .es-db-item {
   display: flex; align-items: center; gap: 4px; width: 100%; text-align: left;
@@ -3351,6 +3379,15 @@ pre.kafka-drawer-body {
 }
 .es-idx-item:hover { background: var(--glass-bg); color: var(--text); }
 .es-idx-item.active { background: var(--glass-bg); color: var(--text); font-weight: 600; }
+/* Index nằm trong đích nhiều index / alias của tab đang xem. */
+.es-idx-item.inset { color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.es-idx-count { float: right; padding-left: 6px; color: var(--muted); font-size: 11px; font-weight: 400; }
+.es-kind-alias { color: var(--accent); font-weight: 700; }
+.es-tree-sec {
+  display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; padding: 0 4px;
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+}
+.es-tree-sec span { font-variant-numeric: tabular-nums; opacity: .8; }
 
 /* Export-report modal: the column-mapper list scrolls INSIDE the modal so a
    collection/index with many fields never pushes the title/footer off-screen.

@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Elastic › Dữ liệu: truy vấn alias, wildcard hoặc nhiều index một lượt.** Ô chọn index trên đầu giờ là ô _đích
+  truy vấn_, nhận đúng cú pháp `<target>` của ES: `idx_a, idx_b`, `logs-*`, alias. Gợi ý áp cho phần đang gõ (sau
+  dấu phẩy cuối); Enter mở, Tab hoặc nút ＋ thêm vào danh sách để gõ tên tiếp, Ctrl+Enter mở đúng chữ đã gõ. Cây bên
+  trái có thêm nhóm Alias (action mới `aliases` = `_cat/aliases`, bỏ alias hệ thống), Shift+click thêm index vào danh
+  sách, Enter ở ô lọc mở nguyên chữ đã gõ. Đích không phải một index đơn thì có chip "alias → 5 index · 1.2M docs"
+  (bấm để sang Info, nơi liệt kê từng index và tổng). Thêm/bớt index trong danh sách thì **giữ** body query; đổi sang
+  dữ liệu khác hẳn thì làm mới như trước. Tên tab gọn thành `đầu-tiên +2`. Server không đổi: `requireIndex` đã nhận
+  danh sách phẩy. _Đã kiểm:_ `tsc`, hàm giải đích (`lib/esTarget.ts`) với dữ liệu giả. _Chưa kiểm:_ chưa bấm thử
+  trong app thật với cluster thật; cluster chặn quyền `_cat/aliases` thì chỉ mất gợi ý alias (gõ tay vẫn chạy).
+
 ### Fixed
 
 - **Ảnh › Làm giúp › Ghép người bị vật che (mép bàn…): hết "nửa người lơ lửng".** Bước insert có thêm trường

@@ -331,6 +331,28 @@ export async function listIndices(conn: EsConnection): Promise<EsIndexInfo[]> {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export interface EsAliasInfo {
+  alias: string;
+  /** Index mà alias trỏ tới, đã sắp xếp. */
+  indices: string[];
+}
+
+/** _cat/aliases, gom theo alias. Alias hệ thống (bắt đầu bằng '.') bị lọc, như listIndices. */
+export async function listAliases(conn: EsConnection): Promise<EsAliasInfo[]> {
+  const rows = await esFetch<Record<string, string>[]>(conn, '/_cat/aliases?format=json&h=alias,index');
+  const by = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const alias = String(r.alias ?? '');
+    const index = String(r.index ?? '');
+    if (!alias || !index || alias.startsWith('.')) continue;
+    if (!by.has(alias)) by.set(alias, new Set());
+    by.get(alias)!.add(index);
+  }
+  return [...by.entries()]
+    .map(([alias, set]) => ({ alias, indices: [...set].sort((a, b) => a.localeCompare(b)) }))
+    .sort((a, b) => a.alias.localeCompare(b.alias));
+}
+
 /** Full mapping of one index, pretty-printed (capped). */
 export async function getMapping(conn: EsConnection, index: string): Promise<{ json: string; truncated: boolean }> {
   const idx = requireIndex(index);

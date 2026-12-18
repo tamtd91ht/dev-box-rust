@@ -11,6 +11,10 @@
 // TỰ ẨN cho rộng chỗ đọc kết quả — đổi index bằng combobox trên đầu (gõ để lọc,
 // Enter chọn), hoặc ☰ để mở lại cây.
 //
+// "Index" của một tab thực ra là ĐÍCH truy vấn kiểu `<target>` của ES: một index,
+// một alias, wildcard `logs-*`, hoặc danh sách cách nhau dấu phẩy (TargetPicker,
+// lib/esTarget). Thêm/bớt một index trong danh sách thì body query được giữ lại.
+//
 // Everything here is read-only: _search / _count / _mapping, all bounded
 // server-side (size ≤200, from+size ≤10k, 15s timeout, scripting rejected).
 
@@ -18,6 +22,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   listEsIndices,
+  listEsAliases,
   esMapping,
   searchEs,
   countEs,
@@ -26,10 +31,12 @@ import {
   fmtCount,
   deriveEsFieldNames,
   type EsIndexInfo,
+  type EsAliasInfo,
   type EsSearchResult,
   type WireDoc,
 } from '@/lib/es';
 import { flattenEsMapping, type EsField } from '@/lib/esDsl';
+import { normalizeTarget, resolveTarget, sameData, splitTarget, type ResolvedTarget } from '@/lib/esTarget';
 import ExportModal from './ExportModal';
 import { dropExportDrafts, exportDraftKey, pruneExportDrafts } from '@/lib/exportDrafts';
 import QueryEditor from './QueryEditor';
@@ -76,6 +83,12 @@ interface Tab {
 
 const newTab = (index = '', body = ''): Tab => ({ id: `t_${Math.random().toString(36).slice(2, 9)}`, index, body });
 const tabTitle = (t: Tab) => t.title || t.index || 'Tab mới';
+/** Nhãn hiển thị trên tab: danh sách nhiều index thì gọn thành `đầu-tiên +2` (đủ cả danh sách ở tooltip). */
+const tabLabel = (t: Tab) => {
+  if (t.title) return t.title;
+  const parts = splitTarget(t.index);
+  return parts.length > 1 ? `${parts[0]} +${parts.length - 1}` : t.index || 'tab mới';
+};
 const storeKey = (connectionId: string) => `es.tabs.${connectionId}`;
 const SAVE_DEBOUNCE_MS = 400;
 
@@ -148,20 +161,24 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
   // Danh sách indices nạp MỘT LẦN cho cả cluster rồi chia cho mọi tab dùng —
   // mỗi tab tự gọi _cat/indices thì mở 5 tab là 5 lần gọi y hệt nhau.
   const [indices, setIndices] = useState<EsIndexInfo[]>([]);
+  /** Alias của cluster — để gợi ý và giải alias ra index. Lỗi (quyền _cat/aliases) thì coi như không có, không chặn gì. */
+  const [aliases, setAliases] = useState<EsAliasInfo[]>([]);
   const [idxLoading, setIdxLoading] = useState(false);
   const [idxError, setIdxError] = useState<string | null>(null);
 
   const loadIndices = useCallback(async () => {
     setIdxLoading(true); setIdxError(null);
+    const al = listEsAliases(connectionId).catch(() => [] as EsAliasInfo[]);
     try { setIndices(await listEsIndices(connectionId)); }
     catch (e) { setIdxError((e as Error).message); }
-    finally { setIdxLoading(false); }
+    finally { setAliases(await al); setIdxLoading(false); }
   }, [connectionId]);
 
   useEffect(() => { void loadIndices(); }, [loadIndices]);
 
-  const setTabIndex = useCallback((id: string, index: string) => {
-    setTabs((list) => list.map((t) => (t.id === id ? { ...t, index, ...(t.index !== index ? { body: '' } : {}) } : t)));
+  /** `keepBody` = đích mới cùng dữ liệu với đích cũ (thêm/bớt index trong danh sách) — giữ body query đang gõ. */
+  const setTabIndex = useCallback((id: string, index: string, keepBody = false) => {
+    setTabs((list) => list.map((t) => (t.id === id ? { ...t, index, ...(t.index !== index && !keepBody ? { body: '' } : {}) } : t)));
   }, []);
 
   /** Tăng lên mỗi lần ghi một phiên — buộc SessionHistory đọc lại danh sách. */
@@ -282,7 +299,7 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
                 onClick={() => setActiveId(t.id)}
                 onDoubleClick={() => setRenaming({ id: t.id, draft: tabTitle(t) })}
               >
-                {t.title || t.index || 'tab mới'}
+                {tabLabel(t)}
               </button>
             )}
             <button
@@ -327,8 +344,9 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
             connectionId={connectionId}
             tabId={t.id}
             index={t.index}
-            onPickIndex={(ix) => setTabIndex(t.id, ix)}
+            onPickIndex={(ix, keep) => setTabIndex(t.id, ix, keep)}
             indices={indices}
+            aliases={aliases}
             idxLoading={idxLoading}
             onReloadIndices={loadIndices}
             onOpenInNewTab={addTab}
@@ -364,10 +382,11 @@ interface BrowserSessionProps {
   connectionId: string;
   /** Id tab — vào khoá model Monaco để hai tab không dùng chung nội dung. */
   tabId: string;
-  /** Index của tab này ('' = chưa chọn). Đổi giá trị này là reset phiên. */
+  /** Đích truy vấn của tab ('' = chưa chọn): một index, alias, wildcard hoặc danh sách cách nhau dấu phẩy. */
   index: string;
-  onPickIndex: (name: string) => void;
+  onPickIndex: (name: string, keepBody: boolean) => void;
   indices: EsIndexInfo[];
+  aliases: EsAliasInfo[];
   idxLoading: boolean;
   onReloadIndices: () => void;
   onOpenInNewTab: (index: string) => void;
@@ -392,7 +411,7 @@ interface BrowserSessionProps {
 /** Một phiên truy vấn: index + body + kết quả + mapping của riêng một tab. */
 function BrowserSession({
   connectionId, tabId, index: selected, onPickIndex,
-  indices, idxLoading, onReloadIndices, onOpenInNewTab,
+  indices, aliases, idxLoading, onReloadIndices, onOpenInNewTab,
   restoreBody, onRecordSession, toolbarSlot, vars, insertVar, tabRefs, initialBody, onBodyChange,
 }: BrowserSessionProps) {
   /** Tiền tố khoá model Monaco cho mọi khung JSON của phiên này. Gồm cả index
@@ -535,13 +554,20 @@ function BrowserSession({
     finally { setBusy(false); }
   }, [connectionId, selected]);
 
-  const selectIndex = useCallback((name: string) => {
-    onPickIndex(name);
+  /**
+   * Đổi đích truy vấn. Nhận cả `a, b`, alias, `logs-*` (đã chuẩn hoá ở đây). Đích mới cùng dữ liệu với đích
+   * cũ (thêm/bớt một index trong danh sách, alias ↔ index của nó) thì GIỮ body; khác hẳn thì làm mới như trước.
+   */
+  const selectIndex = useCallback((raw: string) => {
+    const name = normalizeTarget(raw);
+    if (!name) return;
+    const keep = name === selected || sameData(selected, name, indices, aliases);
+    onPickIndex(name, keep);
     setShowTree(false); // nhường chỗ cho kết quả — mở lại bằng ☰
     setIdxTab('docs');
-    setBody('');
+    if (!keep) setBody('');
     setResult(null); setCountInfo(null); setMapping(null); setFields([]); setError(null); setResolved(null);
-  }, [onPickIndex]);
+  }, [onPickIndex, selected, indices, aliases]);
 
   // Mapping nạp ngầm ngay khi chọn index (không chặn UI, lỗi thì im lặng) — cần
   // sớm vì nó là nguồn gợi ý tên field cho ô body, không chỉ cho tab Mapping.
@@ -567,11 +593,25 @@ function BrowserSession({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, connectionId]);
 
-  const selectedInfo = indices.find((i) => i.name === selected) ?? null;
+  const target = useMemo(() => resolveTarget(selected, indices, aliases), [selected, indices, aliases]);
+  const selectedInfo = target.single ? target.indices[0] ?? null : null;
+  // Ô lọc nhận cả danh sách `a, b, lo` — lọc theo phần đang gõ (sau dấu phẩy cuối).
+  const treeNeedle = treeFilter.slice(treeFilter.lastIndexOf(',') + 1).trim().toLowerCase();
   const filteredIndices = useMemo(
-    () => indices.filter((i) => !treeFilter || i.name.includes(treeFilter)),
-    [indices, treeFilter],
+    () => indices.filter((i) => !treeNeedle || i.name.toLowerCase().includes(treeNeedle)),
+    [indices, treeNeedle],
   );
+  const filteredAliases = useMemo(
+    () => aliases.filter((a) => !treeNeedle || a.alias.toLowerCase().includes(treeNeedle)),
+    [aliases, treeNeedle],
+  );
+  /** Bấm một dòng ở cây: thường = mở; Shift = thêm vào danh sách của tab; Ctrl/⌘ = mở ở tab mới. */
+  const pickFromTree = (name: string, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
+    if (e.ctrlKey || e.metaKey) onOpenInNewTab(name);
+    else if (e.shiftKey && selected) selectIndex(`${selected},${name}`);
+    else selectIndex(name);
+  };
+  const treeTip = '\n\nShift+click: thêm vào danh sách đang truy vấn · Ctrl+click (hoặc chuột giữa): mở ở tab mới';
   const treeVisible = showTree || !selected;
 
   return (
@@ -587,22 +627,55 @@ function BrowserSession({
             className="input"
             value={treeFilter}
             onChange={(e) => setTreeFilter(e.target.value)}
-            placeholder="lọc index…"
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return;
+              const t = treeFilter.trim();
+              if (!t) return;
+              e.preventDefault();
+              // Gõ một phần tên và chỉ còn đúng một dòng khớp → mở dòng đó; còn lại mở nguyên chữ đã gõ
+              // (danh sách `a,b`, wildcard, alias/index chưa có trong danh sách).
+              const plain = !t.includes(',') && !t.includes('*');
+              const only = filteredAliases.length + filteredIndices.length === 1
+                ? (filteredAliases[0]?.alias ?? filteredIndices[0]?.name) : null;
+              const name = plain && only ? only : t;
+              if (e.ctrlKey || e.metaKey) onOpenInNewTab(normalizeTarget(name));
+              else selectIndex(name);
+            }}
+            placeholder="lọc… · Enter mở a, b / alias / logs-*"
+            title={'Gõ để lọc danh sách.\nEnter: mở đúng chữ đã gõ — một index, một alias, wildcard (logs-*) hoặc nhiều index cách nhau dấu phẩy.\nCtrl+Enter: mở ở tab mới.'}
             style={{ margin: '6px 0' }}
           />
           {idxLoading && indices.length === 0 && <p className="empty"><span className="spinner" /> Đang tải…</p>}
+          {filteredAliases.length > 0 && (
+            <>
+              <div className="es-tree-sec">Alias <span>{filteredAliases.length}</span></div>
+              <ul className="es-idx-list">
+                {filteredAliases.map((a) => (
+                  <li key={`a:${a.alias}`}>
+                    <button
+                      className={`es-idx-item${selected === a.alias ? ' active' : ''}`}
+                      onClick={(e) => pickFromTree(a.alias, e)}
+                      onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onOpenInNewTab(a.alias); } }}
+                      title={`Alias → ${a.indices.length} index:\n${a.indices.slice(0, 30).join('\n')}${a.indices.length > 30 ? '\n…' : ''}${treeTip}`}
+                    >
+                      <span className="es-kind-alias">⤳</span>{' '}
+                      {a.alias}
+                      <span className="es-idx-count">{a.indices.length}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <div className="es-tree-sec">Index <span>{filteredIndices.length}</span></div>
+            </>
+          )}
           <ul className="es-idx-list">
             {filteredIndices.map((ix) => (
               <li key={ix.name}>
                 <button
-                  className={`es-idx-item${selected === ix.name ? ' active' : ''}`}
-                  // Ctrl/⌘+click hoặc chuột giữa: mở index ở TAB MỚI, như trình duyệt.
-                  onClick={(e) => {
-                    if (e.ctrlKey || e.metaKey) onOpenInNewTab(ix.name);
-                    else selectIndex(ix.name);
-                  }}
+                  className={`es-idx-item${selected === ix.name ? ' active' : ''}${!target.single && target.indices.some((i) => i.name === ix.name) ? ' inset' : ''}`}
+                  onClick={(e) => pickFromTree(ix.name, e)}
                   onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onOpenInNewTab(ix.name); } }}
-                  title={`${fmtCount(ix.docsCount)} docs · ${fmtBytes(ix.sizeBytes)}\n\nCtrl+click (hoặc chuột giữa) để mở ở tab mới`}
+                  title={`${fmtCount(ix.docsCount)} docs · ${fmtBytes(ix.sizeBytes)}${treeTip}`}
                 >
                   <span style={{ color: healthColor(ix.health) }}>●</span>{' '}
                   {ix.name}
@@ -616,7 +689,11 @@ function BrowserSession({
       {/* ── Query + results ──────────────────────────────────────────── */}
       <div className="es-main">
         {!selected ? (
-          <p className="empty" style={{ margin: 'auto' }}>Chọn một index ở danh sách bên trái để truy vấn.</p>
+          <p className="empty" style={{ margin: 'auto', textAlign: 'center' }}>
+            Chọn một index hoặc alias ở danh sách bên trái để truy vấn.<br />
+            <span className="es-hint">Muốn truy vấn nhiều index một lượt: gõ <code>idx_a, idx_b</code> hoặc <code>logs-*</code> vào ô lọc rồi Enter,
+              hoặc Shift+click để thêm index vào danh sách.</span>
+          </p>
         ) : (
           <>
             {(() => {
@@ -627,8 +704,9 @@ function BrowserSession({
                     title={treeVisible ? 'Ẩn danh sách indices' : 'Hiện danh sách indices'}
                     onClick={() => setShowTree((v) => !v)}
                   >☰</button>
-                  <IndexPicker indices={indices} value={selected} onPick={selectIndex} />
-                  <button className="chip-btn" title="Mở index này ở một tab mới để so sánh"
+                  <TargetPicker indices={indices} aliases={aliases} value={selected} onPick={selectIndex} />
+                  {!target.single && indices.length > 0 && <TargetSummary target={target} onClick={() => setIdxTab('info')} />}
+                  <button className="chip-btn" title="Mở đích truy vấn này ở một tab mới để so sánh"
                     onClick={() => onOpenInNewTab(selected)}>⧉</button>
                   <div className="es-subnav es-subnav-sm">
                     <button className={idxTab === 'docs' ? 'on' : ''} onClick={() => setIdxTab('docs')}>Documents</button>
@@ -819,7 +897,7 @@ function BrowserSession({
             )}
 
             {idxTab === 'info' && (
-              selectedInfo ? (
+              !target.single ? <TargetInfo target={target} /> : selectedInfo ? (
                 <table className="es-table">
                   <tbody>
                     <tr><td>Health</td><td style={{ textAlign: 'left' }}>{selectedInfo.health}</td></tr>
@@ -897,93 +975,247 @@ function parseAggs(json: string): Record<string, unknown> | null {
 }
 
 /**
- * Combobox đổi index khi cây indices đang ẩn: hiện tên index đang chọn, focus
- * vào là gõ để lọc, ↑/↓ chạy trong danh sách, Enter chọn dòng đang sáng, Esc
- * trả về tên cũ.
+ * Ô đích truy vấn (hiện khi cây indices đang ẩn). Nhận đúng cú pháp `<target>` của ES:
+ * một index, một alias, wildcard `logs-*`, hoặc nhiều thứ đó cách nhau dấu phẩy.
  *
- * Trước đây Enter luôn lấy list[0] và KHÔNG có dòng nào sáng lên, nên muốn lấy
- * mục thứ hai trở đi là bắt buộc phải với chuột. Giờ có con trỏ `cur` hiển thị
- * rõ mình đang đứng ở đâu — bàn phím làm được trọn vẹn.
+ * Gợi ý luôn áp cho PHẦN ĐANG GÕ (sau dấu phẩy cuối), nên gõ `idx_a, idx_` vẫn được
+ * gợi ý cho tên thứ hai. Bàn phím:
+ *   ↑/↓  chạy trong danh sách (dòng sáng là dòng Enter sẽ dùng)
+ *   Enter       dòng gợi ý → điền vào phần đang gõ rồi mở; dòng "Mở …" → mở nguyên chữ đã gõ
+ *   Tab         thêm dòng gợi ý vào danh sách, gõ tiếp tên khác (chọn nhiều index bằng bàn phím)
+ *   Ctrl+Enter  mở đúng chữ đã gõ, bỏ qua gợi ý
+ *   Esc         trả về đích cũ
+ * Chuột: bấm dòng = mở; Shift+click hoặc nút ＋ cuối dòng = thêm vào danh sách.
  */
-function IndexPicker({ indices, value, onPick }: {
+type PickRow =
+  | { kind: 'raw' }
+  | { kind: 'alias'; name: string; a: EsAliasInfo }
+  | { kind: 'index'; name: string; ix: EsIndexInfo };
+
+const showTarget = (t: string) => splitTarget(t).join(', ');
+
+function TargetPicker({ indices, aliases, value, onPick }: {
   indices: EsIndexInfo[];
+  aliases: EsAliasInfo[];
   value: string;
-  onPick: (name: string) => void;
+  onPick: (target: string) => void;
 }) {
-  const [text, setText] = useState(value);
+  const shown = showTarget(value);
+  const [text, setText] = useState(shown);
   const [open, setOpen] = useState(false);
   const [cur, setCur] = useState(0);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => { setText(value); }, [value]);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => { setText(shown); }, [shown]);
 
-  // Chưa gõ gì (text còn là tên đang chọn) thì hiện cả danh sách.
-  const needle = text.trim() === value ? '' : text.trim();
-  const list = useMemo(
-    () => indices.filter((i) => !needle || i.name.includes(needle)).slice(0, 50),
-    [indices, needle],
-  );
+  const untouched = text === shown;
+  const cut = text.lastIndexOf(',') + 1;
+  /** Phần đã gõ xong (trước dấu phẩy cuối). Chưa sửa gì thì "thêm" là nối vào đích hiện tại. */
+  const head = untouched ? '' : text.slice(0, cut);
+  const token = untouched ? '' : text.slice(cut).trim();
+  const needle = token.toLowerCase();
+  const typed = normalizeTarget(text);
 
-  // Lọc lại là danh sách đổi → con trỏ cũ có thể trỏ ra ngoài. Về đầu danh sách.
-  useEffect(() => { setCur(0); }, [needle]);
+  const rows = useMemo<PickRow[]>(() => {
+    const used = new Set(splitTarget(head));
+    const sug: PickRow[] = [
+      ...aliases
+        .filter((a) => !used.has(a.alias) && (!needle || a.alias.toLowerCase().includes(needle)))
+        .map((a) => ({ kind: 'alias' as const, name: a.alias, a })),
+      ...indices
+        .filter((i) => !used.has(i.name) && (!needle || i.name.toLowerCase().includes(needle)))
+        .map((ix) => ({ kind: 'index' as const, name: ix.name, ix })),
+    ].slice(0, 60);
+    if (untouched || !typed) return sug;
+    const exact = sug.some((r) => r.kind !== 'raw' && r.name === token);
+    // Dòng "Mở nguyên chữ đã gõ": cần khi đích là danh sách / wildcard / tên không có trong gợi ý.
+    const needRaw = typed.includes(',') || typed.includes('*') || !exact;
+    if (!needRaw) return sug;
+    // Đứng đầu khi phần đang gõ đã "xong" (trống, wildcard, trùng tên) — Enter là mở luôn;
+    // còn đang gõ dở thì gợi ý lên trước, dòng mở nguyên văn xuống cuối.
+    const rawFirst = !token || token.includes('*') || exact || sug.length === 0;
+    return rawFirst ? [{ kind: 'raw' }, ...sug] : [...sug, { kind: 'raw' }];
+  }, [aliases, indices, head, needle, token, typed, untouched]);
 
-  // Giữ dòng đang sáng nằm trong tầm nhìn khi chạy ↑/↓ qua danh sách dài.
+  // Gõ tiếp là danh sách đổi → về dòng đầu.
+  useEffect(() => { setCur(0); }, [text]);
   useEffect(() => {
     if (!open) return;
     menuRef.current?.querySelector<HTMLElement>('.on')?.scrollIntoView({ block: 'nearest' });
   }, [cur, open]);
 
-  const choose = (name: string, el: HTMLInputElement) => {
-    onPick(name);
+  const rawInfo = useMemo(() => (typed ? resolveTarget(typed, indices, aliases) : null), [typed, indices, aliases]);
+
+  const commit = (target: string) => {
+    const t = normalizeTarget(target);
+    if (!t) return;
+    onPick(t);
     setOpen(false);
-    el.blur();
+    inputRef.current?.blur();
+  };
+  /** Điền tên vào phần đang gõ (thay phần gõ dở). */
+  const complete = (name: string) => `${head}${name}`;
+  /** Thêm vào danh sách rồi để con trỏ ở cuối, gõ tiếp tên khác. */
+  const add = (name: string) => {
+    const base = untouched ? value : head;
+    const next = `${showTarget(normalizeTarget(`${base},${name}`))}, `;
+    setText(next);
+    setOpen(true);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (el) { el.focus(); el.setSelectionRange(next.length, next.length); }
+    });
+  };
+  const pickRow = (r: PickRow | undefined) => {
+    if (!r) { commit(text); return; }
+    commit(r.kind === 'raw' ? text : complete(r.name));
   };
 
   return (
     <div className="es-ixpick">
       <input
+        ref={inputRef}
         className="input mono"
         value={text}
         onFocus={(e) => { setOpen(true); setCur(0); e.target.select(); }}
-        onBlur={() => { setOpen(false); setText(value); }}
+        onBlur={() => { setOpen(false); setText(shown); }}
         onChange={(e) => { setText(e.target.value); setOpen(true); }}
         onKeyDown={(e) => {
-          const el = e.target as HTMLInputElement;
           if (e.key === 'ArrowDown') {
             e.preventDefault();
             setOpen(true);
-            setCur((c) => (list.length ? (c + 1) % list.length : 0));
+            setCur((c) => (rows.length ? (c + 1) % rows.length : 0));
           } else if (e.key === 'ArrowUp') {
             e.preventDefault();
             setOpen(true);
-            setCur((c) => (list.length ? (c - 1 + list.length) % list.length : 0));
+            setCur((c) => (rows.length ? (c - 1 + rows.length) % rows.length : 0));
           } else if (e.key === 'Enter') {
-            const pick = list[cur] ?? list[0];
-            if (pick) { e.preventDefault(); choose(pick.name, el); }
+            e.preventDefault();
+            if (e.ctrlKey || e.metaKey) commit(text);
+            else pickRow(rows[cur]);
+          } else if (e.key === 'Tab' && !e.shiftKey && open) {
+            const r = rows[cur];
+            if (r && r.kind !== 'raw') { e.preventDefault(); add(r.name); }
           } else if (e.key === 'Escape') {
-            el.blur();
+            (e.target as HTMLInputElement).blur();
           }
         }}
-        placeholder="gõ để tìm index…"
-        title="Đổi index — gõ để lọc, ↑/↓ chọn, Enter mở"
+        placeholder="index, alias, logs-* hoặc a, b, c"
+        title={'Đích truy vấn: một index, alias, wildcard (logs-*) hoặc nhiều index cách nhau dấu phẩy.\n'
+          + 'Enter: mở · Tab: thêm vào danh sách · Ctrl+Enter: mở đúng chữ đã gõ · Esc: huỷ'}
       />
-      {open && list.length > 0 && (
+      {open && (
         <div className="es-ixpick-menu" ref={menuRef}>
-          {list.map((ix, i) => (
-            <button
-              key={ix.name}
-              className={i === cur ? 'on' : undefined}
-              // preventDefault để input không blur trước khi click kịp chạy
-              onMouseDown={(e) => { e.preventDefault(); }}
-              onMouseEnter={() => setCur(i)}
-              onClick={() => { onPick(ix.name); setOpen(false); }}
-            >
-              <span style={{ color: healthColor(ix.health) }}>●</span>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{ix.name}</span>
-              <span style={{ marginLeft: 'auto', color: 'var(--muted)', fontSize: 11 }}>{fmtCount(ix.docsCount)}</span>
-            </button>
-          ))}
+          {rows.length === 0 && <div className="es-ixpick-empty">Không có index / alias nào khớp</div>}
+          {rows.map((r, i) => {
+            const on = i === cur ? 'on' : undefined;
+            if (r.kind === 'raw') {
+              return (
+                <button key="__raw" className={`es-ixpick-raw ${on ?? ''}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setCur(i)}
+                  onClick={() => commit(text)}>
+                  <span>↵</span>
+                  <span className="es-ixpick-name">Mở <b>{showTarget(typed)}</b></span>
+                  <span className="es-ixpick-meta">{rawInfo ? describeTarget(rawInfo) : ''}</span>
+                </button>
+              );
+            }
+            return (
+              <button key={`${r.kind}:${r.name}`} className={on}
+                onMouseDown={(e) => e.preventDefault()} // giữ focus ở ô nhập
+                onMouseEnter={() => setCur(i)}
+                onClick={(e) => { if (e.shiftKey) add(r.name); else commit(complete(r.name)); }}
+                title={r.kind === 'alias'
+                  ? `Alias → ${r.a.indices.length} index:\n${r.a.indices.slice(0, 30).join('\n')}${r.a.indices.length > 30 ? '\n…' : ''}`
+                  : `${fmtCount(r.ix.docsCount)} docs · ${fmtBytes(r.ix.sizeBytes)}`}
+              >
+                {r.kind === 'alias'
+                  ? <span className="es-kind-alias">⤳</span>
+                  : <span style={{ color: healthColor(r.ix.health) }}>●</span>}
+                <span className="es-ixpick-name">{r.name}</span>
+                <span className="es-ixpick-meta">
+                  {r.kind === 'alias' ? `alias · ${r.a.indices.length} index` : fmtCount(r.ix.docsCount)}
+                </span>
+                <span className="es-ixpick-add" title="Thêm vào danh sách (Tab / Shift+click)"
+                  onClick={(e) => { e.stopPropagation(); add(r.name); }}>＋</span>
+              </button>
+            );
+          })}
+          <div className="es-ixpick-foot">
+            <span><kbd>Enter</kbd> mở</span>
+            <span><kbd>Tab</kbd> / <kbd>＋</kbd> thêm vào danh sách</span>
+            <span><kbd>Ctrl+Enter</kbd> mở đúng chữ đã gõ</span>
+          </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** `alias → 5 index · 1.2M docs`, `3 index · 450K docs`, kèm cảnh báo phần không thấy. */
+function describeTarget(t: ResolvedTarget): string {
+  const docs = t.indices.reduce((n, i) => n + i.docsCount, 0);
+  const lead = t.parts.length === 1 && t.parts[0].kind === 'alias' ? 'alias → ' : '';
+  const unknown = t.parts.filter((p) => p.kind === 'unknown' || (p.kind === 'wildcard' && !p.indices.length)).length;
+  return `${lead}${t.indices.length} index · ${fmtCount(docs)} docs${unknown ? ` · ⚠ ${unknown} không thấy` : ''}`;
+}
+
+/** Chip cạnh ô đích khi đích không phải một index đơn: tóm tắt, bấm để xem chi tiết ở tab Info. */
+function TargetSummary({ target, onClick }: { target: ResolvedTarget; onClick: () => void }) {
+  const warn = target.parts.some((p) => p.kind === 'unknown' || (p.kind === 'wildcard' && !p.indices.length));
+  const names = target.indices.map((i) => i.name);
+  return (
+    <button className={`chip-btn es-target-sum${warn ? ' warn' : ''}`} onClick={onClick}
+      title={`${names.slice(0, 30).join('\n')}${names.length > 30 ? `\n… +${names.length - 30}` : ''}\n\nBấm để xem từng index ở tab Info`}>
+      {describeTarget(target)}
+    </button>
+  );
+}
+
+const KIND_LABEL: Record<string, string> = { index: 'index', alias: 'alias', wildcard: 'wildcard', unknown: 'không thấy' };
+
+/** Tab Info khi đích là alias / wildcard / danh sách: các phần đã gõ và bảng từng index cụ thể. */
+function TargetInfo({ target }: { target: ResolvedTarget }) {
+  const docs = target.indices.reduce((n, i) => n + i.docsCount, 0);
+  const bytes = target.indices.reduce((n, i) => n + i.sizeBytes, 0);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto' }}>
+      <div className="es-target-parts">
+        {target.parts.map((p) => (
+          <span key={p.name} className={`badge es-part-${p.kind}`}
+            title={p.kind === 'unknown'
+              ? 'Không có trong danh sách index/alias đã tải — có thể là index hệ thống, vừa tạo (bấm ↻ ở danh sách) hoặc gõ sai tên. ES sẽ báo lỗi nếu không tồn tại.'
+              : undefined}>
+            <b>{p.name}</b> · {KIND_LABEL[p.kind]}{p.kind === 'alias' || p.kind === 'wildcard' ? ` → ${p.indices.length}` : ''}
+          </span>
+        ))}
+      </div>
+      {target.indices.length > 0 ? (
+        <table className="es-table">
+          <thead>
+            <tr><th style={{ textAlign: 'left' }}>Index</th><th>Health</th><th>Documents</th><th>Store size</th><th>Shards</th></tr>
+          </thead>
+          <tbody>
+            {target.indices.map((i) => (
+              <tr key={i.name}>
+                <td style={{ textAlign: 'left' }} className="mono">{i.name}</td>
+                <td><span style={{ color: healthColor(i.health) }}>●</span> {i.health}</td>
+                <td>{fmtCount(i.docsCount)}</td>
+                <td>{fmtBytes(i.sizeBytes)}</td>
+                <td>{i.primaries}p × {i.replicas}r</td>
+              </tr>
+            ))}
+            <tr style={{ fontWeight: 600 }}>
+              <td style={{ textAlign: 'left' }}>Tổng {target.indices.length} index</td>
+              <td />
+              <td>{fmtCount(docs)}</td>
+              <td>{fmtBytes(bytes)}</td>
+              <td />
+            </tr>
+          </tbody>
+        </table>
+      ) : <p className="empty">Không giải được ra index nào từ danh sách đã tải (bấm ↻ ở danh sách indices để tải lại).</p>}
     </div>
   );
 }

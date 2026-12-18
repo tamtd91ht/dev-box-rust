@@ -5,6 +5,7 @@
 //     'ping'    { connectionId }                → { ok, result: { latencyMs } }
 //     'health'  { connectionId }                → { ok, result: EsHealthResult }
 //     'indices' { connectionId }                → { ok, result: EsIndexInfo[] }
+//     'aliases' { connectionId }                → { ok, result: EsAliasInfo[] }  (alias → index, bỏ alias hệ thống)
 //     'nodes'   { connectionId }                → { ok, result: EsNodeInfo[] }   (heap/disk/cpu/load)
 //     'mapping' { connectionId, index }         → { ok, result: { json, truncated } }
 //     'search'  { connectionId, index, body? | (query?, aggs?, source?, sort?, size?), from? } → { ok, result: EsSearchResult }
@@ -32,6 +33,7 @@ import {
   testConnection,
   clusterHealth,
   listIndices,
+  listAliases,
   listNodes,
   getMapping,
   search,
@@ -94,6 +96,9 @@ export async function POST(req: NextRequest) {
         break;
       case 'indices':
         result = await listIndices(conn);
+        break;
+      case 'aliases': // alias → các index (tab Dữ liệu cho chọn alias làm đích truy vấn)
+        result = await listAliases(conn);
         break;
       case 'nodes':
         result = await listNodes(conn);

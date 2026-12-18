@@ -63,6 +63,11 @@ export interface EsIndexInfo {
   replicas: number;
 }
 
+export interface EsAliasInfo {
+  alias: string;
+  indices: string[];
+}
+
 export interface WireDoc {
   json: string;
   truncated: boolean;
@@ -137,6 +142,10 @@ export function esHealth(connectionId: string): Promise<EsHealthResult> {
 
 export function listEsIndices(connectionId: string): Promise<EsIndexInfo[]> {
   return esAction<EsIndexInfo[]>('indices', { connectionId });
+}
+
+export function listEsAliases(connectionId: string): Promise<EsAliasInfo[]> {
+  return esAction<EsAliasInfo[]>('aliases', { connectionId });
 }
 
 export function listEsNodes(connectionId: string): Promise<EsNodeInfo[]> {
