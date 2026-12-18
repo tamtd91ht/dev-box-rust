@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › Làm giúp › Chỉnh vóc dáng (`reshape`)**: "cho bé áo xanh thon hơn một chút". SAM tách đúng người
+  trợ lý chỉ, rồi kéo hai mép thân vào trong / ra ngoài theo dáng thật từng hàng (kiểu liquify), cả người
+  hoặc một dải (eo, chân, tay, mặt). Ảnh không bị vẽ lại nên mặt giữ đúng người; nền xa hơn ~2,2 lần nửa
+  bề ngang người thì giữ nguyên. Không đổi được tư thế (trợ lý được dặn từ chối). Đo trên GTX 1050: bé váy
+  xanh thon 15%, 50 s, mặt và bạn bên cạnh không méo. Chưa thử: người đứng nghiêng / chồng lên người khác,
+  mức chỉnh "đầy ra", trợ lý tự chọn `band`.
+- **Ảnh › Ghép một người từ ảnh kèm có nhiều người (`refPoint`)**: trợ lý chỉ một điểm trên người cần lấy,
+  SAM chọn đúng người đó, giữ viền tóc mềm của BiRefNet. Đo: lấy riêng bé bên phải trong ảnh 3 bé, 308 s
+  (phần lớn là engine khởi động chậm). Đỉnh tóc còn ám xanh nhạt.
 - **Elastic › Dữ liệu: truy vấn alias, wildcard hoặc nhiều index một lượt.** Ô chọn index trên đầu giờ là ô _đích
   truy vấn_, nhận đúng cú pháp `<target>` của ES: `idx_a, idx_b`, `logs-*`, alias. Gợi ý áp cho phần đang gõ (sau
   dấu phẩy cuối); Enter mở, Tab hoặc nút ＋ thêm vào danh sách để gõ tên tiếp, Ctrl+Enter mở đúng chữ đã gõ. Cây bên
@@ -20,6 +29,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Xoá người**: LaMa lấp vùng lớn (vd một bé trai trước kệ gỗ) bằng một mảng nhoè nâu xám. Vật xoá
+  phủ từ 3% ảnh trở lên giờ được vẽ lại bằng SD (mức 0,6) theo mô tả phần nền phía sau (trợ lý kèm
+  `prompt`); bản LaMa giữ làm phiên bản riêng để lùi. Đo: 78 s, VRAM 2445 MB, ra tủ gỗ + đồ chơi hợp
+  cảnh; còn một mảng tối mờ nhỏ không rõ hình. Lượt đầu engine chết lúc nạp LaMa ("hết RAM"), chạy lại
+  thì được, không tái hiện được.
+- **Ảnh › Nền vẽ mới bị mềm**: nền vẽ ở ~512 px rồi phóng ×4,3. Giờ thu bản vẽ về cỡ đã vẽ, cho Real-ESRGAN
+  dựng lại chi tiết rồi chỉ thay phần nền (chủ thể giữ nguyên). Đo: ảnh 2560×1920, 113 s tổng, VRAM
+  2766 MB; viền cây rõ hơn, hơi có vệt "tranh vẽ". Chưa thử trên CPU.
+- `DEVBOX_ENGINE_LOG=<file>` (chỉ cho script đo): ghi trọn log engine ra file.
 - **Ảnh: engine không còn bị huỷ khi khởi động chậm, và báo rõ đang chậm vì sao.** Bấm thử "Làm giúp" trong giao
   diện thật (2026-12-18): trợ lý lập kế hoạch đúng, nhưng engine đứng ở "Khởi động engine (lần đầu mất chừng nửa
   phút)…" rồi báo "Engine không trả lời sau 300s". Tìm ra nguyên nhân bằng stack dump của Python: engine **không

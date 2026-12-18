@@ -14,7 +14,7 @@
 // thay vì bỏ mồ côi một python 3 GB rồi spawn thêm cái nữa.
 
 import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -80,6 +80,8 @@ function pushLog(text: string): void {
     const line = raw.replace(/\x1b\[[0-9;]*m/g, '').trimEnd();
     if (!line.trim()) continue;
     s.log.push(line);
+    // Chỉ script đo đặt biến này: giữ trọn log engine ra file (log trong RAM chỉ giữ dòng cuối).
+    if (process.env.DEVBOX_ENGINE_LOG) try { appendFileSync(process.env.DEVBOX_ENGINE_LOG, line + '\n'); } catch { /* bỏ qua */ }
     // Trình cài báo bước mới bằng dòng "▶ …" — giữ lại để UI hiện "đang làm gì".
     if (s.installer && s.install && line.startsWith('▶')) {
       s.install.step = line.replace(/^▶\s*/, '');

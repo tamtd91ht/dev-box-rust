@@ -208,10 +208,10 @@ export interface RunOptions {
 // tự tìm vùng (SAM theo tên / theo điểm, hoặc khung chữ nhật) và chạy các công
 // cụ nhỏ nối nhau. Trợ lý làm phần "hiểu", engine làm phần "vẽ".
 
-export type AutoTool = 'remove' | 'inpaint' | 'harmonize' | 'cutout' | 'upscale' | 'adjust' | 'insert' | 'background';
+export type AutoTool = 'remove' | 'inpaint' | 'harmonize' | 'cutout' | 'upscale' | 'adjust' | 'insert' | 'background' | 'reshape';
 
 /** Nhãn của hai bước chỉ "Làm giúp" mới có (không phải công cụ trong cột trái). */
-export const AUTO_LABELS: Partial<Record<AutoTool, string>> = { adjust: 'Chỉnh màu', insert: 'Ghép chủ thể', background: 'Thay nền' };
+export const AUTO_LABELS: Partial<Record<AutoTool, string>> = { adjust: 'Chỉnh màu', insert: 'Ghép chủ thể', background: 'Thay nền', reshape: 'Chỉnh vóc dáng' };
 
 export interface AutoStep {
   tool: AutoTool;
@@ -240,11 +240,18 @@ export interface AutoStep {
   /** insert: đường (hai điểm 0..1 trên ẢNH KÈM, trái → phải) nơi thân chủ thể bị vật che (mép bàn…) hoặc bị
    *  khung cắt. Mọi thứ DƯỚI đường bị bỏ; chủ thể được neo cho đường này trùng mép dưới ảnh đang sửa. */
   refCut?: [[number, number], [number, number]];
+  /** insert: một điểm (0..1, trên ẢNH KÈM) nằm trên ĐÚNG người / vật cần lấy khi ảnh kèm có nhiều người —
+   *  không có thì lấy cả nhóm chủ thể chính. */
+  refPoint?: [number, number];
   /** insert: mô tả tiếng Anh NGẮN của chủ thể được ghép (vd "three little girls in yellow shirts") — cho bước
    *  "Ánh sáng theo cảnh" (IC-Light), chạy tự động khi máy có gói đó. */
   relightPrompt?: string;
   /** insert: vẽ bóng tiếp đất dưới chân (chủ thể đứng trên mặt đất, thấy chân). */
   shadow?: boolean;
+  /** reshape: dải chiều cao [y0, y1] (0..1 trên ảnh đang sửa) của phần người cần chỉnh — cả người, eo, chân, mặt… */
+  band?: [number, number];
+  /** reshape: dương = thon lại, âm = đầy ra. 0.05 nhẹ … 0.25 rõ; kẹp −0.2..0.3. */
+  amount?: number;
   /** background: 'attached' = lấy ẢNH KÈM làm nền mới thay vì vẽ theo `prompt`. */
   source?: 'attached';
   /** Một câu tiếng Việt: bước này làm gì. */

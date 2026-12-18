@@ -793,7 +793,7 @@ const unit = (v: unknown, lo: number, hi: number): number | null => {
 function parseSteps(raw: unknown): AutoStep[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('Kế hoạch trống.');
   if (raw.length > AUTO_MAX_STEPS) throw new Error(`Kế hoạch quá dài (tối đa ${AUTO_MAX_STEPS} bước).`);
-  const tools = new Set(['remove', 'inpaint', 'harmonize', 'cutout', 'upscale', 'adjust', 'insert', 'background']);
+  const tools = new Set(['remove', 'inpaint', 'harmonize', 'cutout', 'upscale', 'adjust', 'insert', 'background', 'reshape']);
   return raw.map((r, i) => {
     const o = (r && typeof r === 'object' ? r : {}) as Record<string, unknown>;
     if (!tools.has(String(o.tool))) throw new Error(`Bước ${i + 1}: công cụ "${String(o.tool)}" không chạy tự động được.`);
@@ -816,6 +816,18 @@ function parseSteps(raw: unknown): AutoStep[] {
       const boxes = o.extra.slice(0, 3).map((b) => (Array.isArray(b) && b.length === 4 ? b.map((v) => unit(v, 0, 1)) : null))
         .filter((b): b is number[] => !!b && b.every((v) => v !== null) && b[2] - b[0] >= 0.005 && b[3] - b[1] >= 0.005);
       if (boxes.length) step.extra = boxes as [number, number, number, number][];
+    }
+    if (step.tool === 'reshape') {
+      if (Array.isArray(o.band) && o.band.length === 2) {
+        const [b0, b1] = [unit(o.band[0], 0, 1), unit(o.band[1], 0, 1)];
+        if (b0 !== null && b1 !== null && Math.abs(b1 - b0) >= 0.03) step.band = [Math.min(b0, b1), Math.max(b0, b1)];
+      }
+      const am = unit(o.amount, -0.2, 0.3);
+      if (am !== null && Math.abs(am) >= 0.01) step.amount = am;
+    }
+    if (step.tool === 'insert' && Array.isArray(o.refPoint) && o.refPoint.length === 2) {
+      const [x, y] = [unit(o.refPoint[0], 0, 1), unit(o.refPoint[1], 0, 1)];
+      if (x !== null && y !== null) step.refPoint = [x, y];
     }
     if (step.tool === 'insert' && typeof o.relightPrompt === 'string') step.relightPrompt = o.relightPrompt.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 200) || undefined;
     if (typeof o.prompt === 'string') step.prompt = o.prompt.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 1500);
@@ -847,6 +859,8 @@ function parseSteps(raw: unknown): AutoStep[] {
     if (step.tool === 'inpaint' && !step.prompt) throw new Error(`Bước ${i + 1}: thiếu mô tả thứ cần vẽ.`);
     if (step.tool === 'insert' && !step.box) throw new Error(`Bước ${i + 1}: không biết ghép vào chỗ nào.`);
     if (step.tool === 'background' && !step.prompt && step.source !== 'attached') throw new Error(`Bước ${i + 1}: thiếu mô tả nền mới.`);
+    if (step.tool === 'reshape' && !step.target && !step.point) throw new Error(`Bước ${i + 1}: không biết chỉnh dáng người nào.`);
+    if (step.tool === 'reshape' && step.amount === undefined) throw new Error(`Bước ${i + 1}: thiếu mức chỉnh vóc dáng.`);
     if (step.tool === 'adjust' && !Object.values(step.adjust ?? {}).some((v) => v)) throw new Error(`Bước ${i + 1}: chỉnh màu mà không đổi gì.`);
     return step;
   });
@@ -867,6 +881,7 @@ export async function runAutoStart(body: Record<string, unknown>): Promise<{ id:
     if ((s.tool === 'insert' || s.source === 'attached') && !ref) throw new Error(`Bước ${i + 1} cần ảnh kèm — bấm "Ảnh kèm" trong ô Trợ lý để đưa ảnh vào.`);
     if (s.tool === 'insert') need.add('cutout');
     else if (s.tool === 'background') { need.add('cutout'); if (s.source !== 'attached') need.add('inpaint'); }
+    else if (s.tool === 'reshape') need.add('select');
     else if (s.tool !== 'adjust') need.add(s.tool);
     if ((s.target || s.point) && (s.tool === 'remove' || s.tool === 'inpaint' || s.tool === 'harmonize')) need.add('select');
   }
@@ -1128,6 +1143,31 @@ async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number,
   const { ver: rv, file: rfile } = await versionOf(ref.doc, ref.v);
   job.stage = 'Tách chủ thể khỏi ảnh kèm';
   const matte = await subjectMatte(job, getBase, ref.doc, ref.v, `${tag}m`);
+  // Ảnh kèm có nhiều người mà chỉ lấy MỘT: BiRefNet lấy cả nhóm "chủ thể chính", nên
+  // SAM chọn đúng người ở điểm trợ lý chỉ. Giữ viền mềm của BiRefNet (tóc) trong vùng
+  // SAM nới ra; BiRefNet bỏ sót người đó thì dùng thẳng mask SAM.
+  if (step.refPoint && toolState('select').ready) {
+    job.stage = 'Chọn đúng người trong ảnh kèm';
+    const r = await runTask(job, await getBase(), {
+      tool: 'select', doc: ref.doc, v: ref.v, mask: null, prompt: '',
+      options: { points: [{ x: step.refPoint[0] * rv.w, y: step.refPoint[1] * rv.h }] }, tag: `${tag}p`,
+    });
+    const cov = r.mask ? coverage(r.mask) : 0;
+    if (r.mask && cov >= 0.001 && cov <= 0.85) {
+      const pick = dilate(r.mask, rv.w, rv.h, Math.max(4, Math.round(Math.sqrt(cov * rv.w * rv.h) * 0.03)));
+      let kept = 0, sam = 0;
+      for (let i = 0; i < matte.length; i++) {
+        if (r.mask[i]) sam++;
+        if (!pick[i]) matte[i] = 0; else if (matte[i] > 128) kept++;
+      }
+      if (kept < sam * 0.3) {
+        const soft = await gray(r.mask, rv.w, rv.h).blur(1.5).toColourspace('b-w').raw().toBuffer();
+        soft.copy(matte);
+      }
+    } else {
+      job.note = 'Không chọn riêng được người trợ lý chỉ trong ảnh kèm — ghép cả nhóm.';
+    }
+  }
   // Chỉ script kiểm tra đặt biến này: lưu matte ảnh kèm để chỉnh heuristic mà không phải bật engine lại.
   if (process.env.DEVBOX_IMAGE_DEBUG_DIR) await gray(matte, rv.w, rv.h).png().toFile(path.join(process.env.DEVBOX_IMAGE_DEBUG_DIR, `${tag}-ref-matte.png`)).catch(() => {});
   let sx0 = rv.w, sy0 = rv.h, sx1 = -1, sy1 = -1, on = 0;
@@ -1250,7 +1290,130 @@ async function autoBackground(job: Job, getBase: GetBase, step: AutoStep, v: num
   const mask = await gray(bgMask, ver.w, ver.h).png({ compressionLevel: 1 }).toBuffer();
   const r = await runTask(job, await getBase(), { tool: 'inpaint', v, mask, prompt: step.prompt ?? '', options: {}, tag });
   if (!r.version) throw new Error('Không vẽ được nền mới.');
+  // Bản vẽ thô là một phiên bản riêng; dựng lại chi tiết mà hỏng / xấu thì lùi một bước.
+  job.versions.push(r.version);
+  job.version = r.version;
+  const sharp2 = await refineBackground(job, getBase, r.version.v, bgMask, `${tag}d`).catch((e: Error) => {
+    if (e.message === '__cancelled') throw e;
+    return null;
+  });
+  if (sharp2) return { version: sharp2, bin: null, w: ver.w, h: ver.h };
+  job.versions.pop();
   return { version: r.version, bin: null, w: ver.w, h: ver.h };
+}
+
+/** Nền vẽ mới bị MỀM: model vẽ cả vùng ở ~512 px (GPU nhỏ / CPU) rồi phóng lên cỡ ảnh
+ *  (ảnh 1920×2560 → vẽ ở ~444×592, phóng ×4,3). Thu bản vẽ về đúng cỡ đã vẽ rồi cho
+ *  Real-ESRGAN dựng lại chi tiết ×4, chỉ thay phần NỀN (`bgMask` 255), chủ thể giữ
+ *  nguyên từng pixel. Vẽ gần cỡ thật (GPU lớn, ảnh nhỏ) thì bỏ qua. */
+async function refineBackground(job: Job, getBase: GetBase, v: number, bgMask: Buffer, tag: string): Promise<VersionView | null> {
+  if (!toolState('upscale').ready) return null;
+  const { ver, file } = await versionOf(job.doc, v);
+  const W = ver.w, H = ver.h;
+  const { device, gpu } = hardware();
+  const side = device !== 'cuda' || gpuTier(device, gpu?.vramMb ?? 0) === 'small' ? 512 : 768;
+  const k = Math.sqrt((side * side) / (W * H));
+  if (k >= 0.6) return null;
+  job.stage = 'Dựng lại chi tiết cho nền mới';
+  job.progress = null;
+  const ws = Math.max(64, Math.round(W * k)), hs = Math.max(64, Math.round(H * k));
+  const small = await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha().resize(ws, hs, { fit: 'fill', kernel: 'lanczos3' }).png({ compressionLevel: 1 }).toBuffer();
+  const base = await getBase();
+  await freeOnSwitch(job, base, `esrgan-${device === 'cuda' ? 'best' : 'fast'}`);
+  const name = await upload(base, small, `${tag}-i.png`);
+  const out = await runGraphSafe(job, base, buildGraph({
+    tool: 'upscale', image: name, options: { scale: 4, quality: device === 'cuda' ? 'best' : 'fast' },
+    device, vramMb: gpu?.vramMb ?? 0, hasEditPack: false,
+  }));
+  job.stage = 'Ghép chi tiết vào phần nền';
+  const up = await sharp(out).removeAlpha().resize(W, H, { fit: 'fill', kernel: 'lanczos3' }).raw().toBuffer();
+  const cur = await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
+  // Mask nền co lại vài px + mềm: sát viền chủ thể giữ bản vẽ (đã hoà với tóc / vai).
+  const r = Math.max(2, Math.round(Math.max(W, H) / 400));
+  const m = await gray(erode(bgMask, W, H, r), W, H).blur(r).toColourspace('b-w').raw().toBuffer();
+  const res = Buffer.from(cur);
+  for (let p = 0, q = 0; p < m.length; p++, q += 3) {
+    const t = m[p] / 255;
+    if (!t) continue;
+    for (let c = 0; c < 3; c++) res[q + c] = Math.round(cur[q + c] * (1 - t) + up[q + c] * t);
+  }
+  let full = sharp(await rawPng(res, W, H, 3));
+  if (ver.alpha) {
+    const alpha = await sharp(file, { limitInputPixels: MAX_PIXELS }).extractChannel('alpha').toColourspace('b-w').raw().toBuffer();
+    full = full.joinChannel(alpha, { raw: { width: W, height: H, channels: 1 } });
+  }
+  return addVersion(job.doc, full, 'Nền mới — dựng lại chi tiết');
+}
+
+/** "Chỉnh vóc dáng" kiểu liquify: SAM tách đúng người, rồi kéo hai mép thân vào trong
+ *  (amount > 0, thon) hoặc ra ngoài (< 0, đầy) trong dải chiều cao `band`. Ảnh KHÔNG bị
+ *  vẽ lại — chỉ dời pixel (lấy mẫu song tuyến) — nên mặt, chữ, chi tiết vẫn đúng người.
+ *  Biến dạng bám theo dáng thật từng hàng (tâm + nửa bề ngang của người ở hàng đó),
+ *  giảm mượt ra nền; xa hơn ~2,2 lần nửa bề ngang thì nền giữ nguyên. */
+async function autoReshape(job: Job, getBase: GetBase, step: AutoStep, v: number, tag: string): Promise<VersionView> {
+  const { ver, file } = await versionOf(job.doc, v);
+  const W = ver.w, H = ver.h;
+  const tries: RunOptions[] = [];
+  if (step.point) tries.push({ points: [{ x: step.point[0] * W, y: step.point[1] * H }] });
+  if (step.target) tries.push({ text: step.target });
+  let mask: Buffer | null = null;
+  for (const [i, options] of tries.entries()) {
+    job.stage = 'Tìm người cần chỉnh dáng';
+    job.progress = null;
+    const r = await runTask(job, await getBase(), { tool: 'select', v, mask: null, prompt: '', options, tag: `${tag}r${i}` });
+    const cov = r.mask ? coverage(r.mask) : 0;
+    if (r.mask && cov >= 0.002 && cov <= 0.8) { mask = r.mask; break; }
+  }
+  if (!mask) throw new Error('Không tìm thấy người cần chỉnh dáng — thử chỉ rõ hơn (vd "bé áo xanh bên trái").');
+
+  job.stage = 'Chỉnh vóc dáng';
+  // Tâm + nửa bề ngang của người ở từng hàng, làm mượt theo chiều dọc (tay chìa ra / khe
+  // giữa hai chân không được làm méo cả hàng).
+  const cx = new Float32Array(H).fill(NaN), hw = new Float32Array(H).fill(0);
+  let top = H, bot = -1;
+  for (let y = 0; y < H; y++) {
+    let x0 = -1, x1 = -1, n = 0, sx = 0;
+    for (let x = 0; x < W; x++) if (mask[y * W + x]) { if (x0 < 0) x0 = x; x1 = x; n++; sx += x; }
+    if (n > 2) { cx[y] = sx / n; hw[y] = Math.max(2, Math.min((x1 - x0) / 2, n / 2 * 1.15)); if (y < top) top = y; bot = y; }
+  }
+  if (bot < 0) throw new Error('Mask người rỗng.');
+  const win = Math.max(3, Math.round((bot - top) * 0.03));
+  const scx = new Float32Array(H), shw = new Float32Array(H);
+  for (let y = 0; y < H; y++) {
+    let a = 0, b = 0, n = 0;
+    for (let k = Math.max(top, y - win); k <= Math.min(bot, y + win); k++) if (!Number.isNaN(cx[k])) { a += cx[k]; b += hw[k]; n++; }
+    scx[y] = n ? a / n : NaN; shw[y] = n ? b / n : 0;
+  }
+  // Dải chỉnh: mặc định cả người. Hai đầu dải chuyển mượt (10% chiều cao dải).
+  const by0 = step.band ? Math.round(step.band[0] * H) : top, by1 = step.band ? Math.round(step.band[1] * H) : bot;
+  const ramp = Math.max(4, Math.round((by1 - by0) * 0.1));
+  const amount = step.amount ?? 0.1, R = 2.2;
+  const src = await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
+  const out = Buffer.from(src);
+  for (let y = Math.max(0, by0 - ramp); y < Math.min(H, by1 + ramp); y++) {
+    if (Number.isNaN(scx[y]) || shw[y] < 2) continue;
+    const g = y < by0 ? (y - (by0 - ramp)) / ramp : y > by1 ? ((by1 + ramp) - y) / ramp : 1;
+    const a = amount * Math.max(0, Math.min(1, g * g * (3 - 2 * g)));
+    if (!a) continue;
+    const c = scx[y], reach = shw[y] * R;
+    const xa = Math.max(0, Math.floor(c - reach)), xb = Math.min(W - 1, Math.ceil(c + reach));
+    for (let x = xa; x <= xb; x++) {
+      const d = Math.abs(x - c) / reach;
+      if (d >= 1) continue;
+      const f = (1 - d * d) * (1 - d * d);
+      // Lấy mẫu ngược: điểm ra ở x lấy từ điểm xa tâm hơn (thon) / gần tâm hơn (đầy).
+      const xs = Math.min(W - 1, Math.max(0, c + (x - c) * (1 + a * f)));
+      const xi = Math.floor(xs), t = xs - xi, xj = Math.min(W - 1, xi + 1);
+      const o = (y * W + x) * 3, p0 = (y * W + xi) * 3, p1 = (y * W + xj) * 3;
+      for (let k = 0; k < 3; k++) out[o + k] = Math.round(src[p0 + k] * (1 - t) + src[p1 + k] * t);
+    }
+  }
+  let full = sharp(await rawPng(out, W, H, 3));
+  if (ver.alpha) {
+    const alpha = await sharp(file, { limitInputPixels: MAX_PIXELS }).extractChannel('alpha').toColourspace('b-w').raw().toBuffer();
+    full = full.joinChannel(alpha, { raw: { width: W, height: H, channels: 1 } });
+  }
+  return addVersion(job.doc, full, `Chỉnh vóc dáng (${amount > 0 ? 'thon' : 'đầy'} ${Math.round(Math.abs(amount) * 100)}%)`);
 }
 
 /** Bật engine, kèm dòng trạng thái nói thật khi khởi động lâu. Engine nằm trên ổ HDD
@@ -1288,7 +1451,9 @@ async function executeAuto(job: Job): Promise<void> {
     const tag = `${job.id}-s${i}`;
     let version: VersionView | null;
     try {
-      if (step.tool === 'adjust') {
+      if (step.tool === 'reshape') {
+        version = await autoReshape(job, getBase, step, v, tag);
+      } else if (step.tool === 'adjust') {
         job.stage = 'Áp chỉnh màu';
         version = await basicApply(job.doc, v, { type: 'adjust', ...step.adjust });
       } else if (step.tool === 'insert' || step.tool === 'background') {
@@ -1339,6 +1504,25 @@ async function executeAuto(job: Job): Promise<void> {
         }
         const options: RunOptions = step.tool === 'harmonize' ? { strength: step.strength ?? 0.4 } : {};
         version = (await runTask(job, await getBase(), { tool: step.tool, v, mask: region.mask, prompt: step.prompt ?? '', options, tag })).version;
+        // Xoá vật LỚN (người…): LaMa lấp vùng rộng bằng một mảng nhoè nâu xám (đo 2026-12-18:
+        // xoá bé trai sau kệ gỗ). Vẽ lại vừa phải bằng SD theo mô tả phần nền phía sau để
+        // có vân / cạnh kệ thật. Vùng nhỏ thì LaMa đã tốt, bỏ qua (thêm ~35 s).
+        if (version && step.tool === 'remove' && toolState('harmonize').ready) {
+          const mk = await sharp(region.mask).toColourspace('b-w').raw().toBuffer();
+          let on = 0;
+          for (let k = 0; k < mk.length; k++) if (mk[k] > 127) on++;
+          const big = on / mk.length;
+          if (big >= 0.03) {
+            job.stage = 'Vẽ lại phần nền sau vật vừa xoá';
+            const fill = (await runTask(job, await getBase(), {
+              tool: 'harmonize', v: version.v, mask: region.mask,
+              prompt: step.prompt || 'empty background, natural continuation of the surroundings, no people',
+              options: { strength: 0.6 }, tag: `${tag}f`,
+            })).version;
+            // Giữ bản LaMa làm phiên bản riêng: bản vẽ lại hỏng / xấu thì lùi một bước.
+            if (fill) { job.versions.push(version); version = fill; }
+          }
+        }
       }
     } catch (e) {
       // Bước sau hỏng: các bước trước ĐÃ thành phiên bản — giữ lại, báo rõ dừng ở đâu.
@@ -1353,7 +1537,8 @@ async function executeAuto(job: Job): Promise<void> {
     v = version.v;
   }
   job.stagePrefix = '';
-  job.note = notes.length ? notes.join(' · ') : null;
+  // Gộp với ghi chú các bước đã tự đặt (vd "không chọn riêng được người…").
+  job.note = [job.note, ...notes].filter(Boolean).join(' · ') || null;
 }
 
 /** Đường dẫn file meta — cho script kiểm tra. */
