@@ -3,8 +3,17 @@
 // Hộp thoại xuất Excel DÙNG CHUNG (Mongo/ES/PG/Redis/Kafka): đặt tiêu đề, khai cột (tên · field code · định dạng · phân cách ·
 // đổi giá trị), lưu/nạp cấu hình theo tên, xác nhận số dòng rồi tải toàn bộ + dựng .xlsx ở trình duyệt (ExcelJS nạp động).
 // Từng loại chỉ cung cấp: đếm (countRows) và cách tải hết các dòng (fetchRows) — phân trang tuỳ backend.
+//
+// HAI MÀN trong cùng hộp:
+//   · DANH SÁCH (components/export/ConfigPicker) — mở hộp là thấy ngay, dạng thu gọn: bản đang làm dở của tab, cấu hình
+//     đã lưu, lịch sử các lần xuất. Chọn một mục để mở, hoặc "＋ Cấu hình mới".
+//   · KHAI CỘT — như cũ; thanh trên cùng có "← Danh sách" (thu gọn về danh sách), tên cấu hình, Lưu / Lưu bản mới.
+// Chuyển sang cấu hình khác khi bản đang khai chưa lưu → bản đó được cất vào lịch sử (không mất).
+// Mọi lần xuất thành công tự ghi vào lịch sử (lib/mongoExportConfigs `recordExportHistory`, cùng nội dung thì gộp).
+// Xoá một mục trong danh sách KHÔNG bao giờ đóng hộp; có Hoàn tác. Lỗi render bên trong hộp bị chặn ở
+// ExportErrorBoundary (báo lỗi tại chỗ) thay vì làm sập cả màn.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { buildReportXlsx, explodeRows, reportFilename, columnInput, MAX_EXPORT_ROWS, NO_COLUMN_PATH, COMPUTED_PATH } from '@/lib/mongoReport';
 import { runCellFns } from '@/lib/cellFn';
@@ -14,14 +23,42 @@ import { pickSaveTarget } from '@/lib/saveFile';
 import { loadQueryVars } from '@/lib/esQueryVars';
 import { tabQueryVars } from '@/lib/tabVars';
 import {
+  configSignature,
   loadExportConfigs,
+  recordExportHistory,
   removeExportConfig,
-  saveExportConfig,
+  renameExportConfig,
+  restoreExportConfig,
+  touchExportConfig,
+  upsertExportConfig,
+  type ExportConfigBody,
   type MongoExportConfig,
 } from '@/lib/mongoExportConfigs';
+import ConfigPicker, { type DraftSummary } from './ConfigPicker';
 import ColumnMapper, { FnOverlayContext, effectivePath, normalizeColumns, fieldExpr, hasDataColumn, initialColumns, prettyHeader, toReportColumns, type ColumnDraft } from './ColumnMapper';
 import ConfirmExportModal from './ConfirmExportModal';
 import SuggestInput, { type SuggestOption } from '../SuggestInput';
+
+/** Chặn lỗi render bên trong hộp xuất: báo tại chỗ + nút quay về danh sách, thay vì làm sập (và văng khỏi) cả màn. */
+class ExportErrorBoundary extends Component<{ children: ReactNode; onReset: () => void; onClose: () => void }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidCatch(error: Error) { console.error('[export] lỗi hiển thị hộp xuất', error); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="modal export-modal" style={{ width: 'min(560px, 96%)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <h3 style={{ margin: 0 }}>⚠ Hộp xuất gặp lỗi</h3>
+        <pre className="code" style={{ whiteSpace: 'pre-wrap', color: 'var(--err)' }}>{this.state.error.message}</pre>
+        <span className="xhint">Cấu hình đang khai vẫn được giữ ở bản nháp / lịch sử. Quay về danh sách để mở lại.</span>
+        <div className="export-modal-foot">
+          <button className="ghost sm" onClick={this.props.onClose}>Đóng</button>
+          <button className="sm" onClick={() => { this.setState({ error: null }); this.props.onReset(); }}>← Về danh sách cấu hình</button>
+        </div>
+      </div>
+    );
+  }
+}
 import JoinEditor from './JoinEditor';
 import { enrichRows, isJoinPath, isStatsJoin, joinProblem, lookupAlias, newJoin, splitJoinPath, withJoinParents, type JoinCheck, type JoinDraft, type JoinKind } from '@/lib/exportJoin';
 import { autoMetricHeader, metricFormat, metricPath, newMetric } from '@/lib/exportStats';
@@ -118,12 +155,18 @@ export default function ExportDialog(props: ExportDialogProps) {
   const [joinFields, setJoinFields] = useState<Record<string, SuggestOption[]>>({});
   const onTargetFields = useCallback((id: string, f: SuggestOption[]) => setJoinFields((m) => (m[id] === f ? m : { ...m, [id]: f })), []);
 
-  // Cấu hình đã lưu: cấu hình của đúng collection này xếp lên trước.
-  const [configs, setConfigs] = useState<MongoExportConfig[]>(() =>
-    loadExportConfigs().sort((a, b) => Number(b.target === target) - Number(a.target === target)),
-  );
+  // Cấu hình đã lưu + lịch sử xuất (ConfigPicker tự xếp: của nguồn này trước, dùng gần nhất trước).
+  const [configs, setConfigs] = useState<MongoExportConfig[]>(() => loadExportConfigs());
   const [cfgName, setCfgName] = useState('');
   const [cfgNote, setCfgNote] = useState<string | null>(null);
+  /** Hoàn tác lần xoá gần nhất. */
+  const [undo, setUndo] = useState<MongoExportConfig | null>(null);
+  /** Cấu hình đang mở trong màn khai cột (null = cấu hình mới / bản nháp chưa lưu). */
+  const [activeId, setActiveId] = useState<string | null>(null);
+  /** Màn đang hiện — mở hộp là DANH SÁCH nếu có gì để chọn; chưa có gì thì vào thẳng màn khai cột. */
+  const [view, setView] = useState<'list' | 'edit'>('edit');
+  /** Lần sửa cuối của bản đang khai (cho dòng "Đang làm dở · x phút trước"). */
+  const [editedAt, setEditedAt] = useState(() => draft?.at || Date.now());
 
   // Cột trống field code nhưng có hàm = cột tính toán (normalizeColumns) — vẫn phải có trong file.
   const validColumns = useMemo(() => normalizeColumns(columns).filter((c) => c.path.trim()), [columns]);
@@ -424,20 +467,89 @@ export default function ExportDialog(props: ExportDialogProps) {
 
   const canExport = !busy && !!title.trim() && hasDataColumn(columns) && !(allowExplode && explodeOn && !explode) && !joinError && !blocked;
 
-  const loadConfig = (c: MongoExportConfig) => {
-    setTitle(c.title || defaultTitle);
-    setColumns(c.columns.length ? withKeys(c.columns) : initialColumns());
-    if (allowExplode) { setExplodeOn(!!c.explode); setExplodePath(c.explode ?? ''); }
-    if (allowJoin) setJoins(c.joins ?? []);
-    setCfgName(c.name);
-    setCfgNote(`Đã nạp cấu hình "${c.name}"`);
+  // ── Cấu hình: danh sách / mở / lưu / xoá ─────────────────────────────────
+  /** Nội dung đang khai, dạng lưu được — dùng để lưu, so "đã sửa", ghi lịch sử. */
+  const currentBody = useMemo<ExportConfigBody>(() => ({
+    target, title, columns: toReportColumns(columns),
+    explode: explode || undefined, joins: allowJoin && joins.length ? joins : undefined,
+  }), [target, title, columns, explode, allowJoin, joins]);
+  const currentSig = useMemo(() => configSignature(currentBody), [currentBody]);
+  const active = activeId ? configs.find((c) => c.id === activeId) ?? null : null;
+  const dirty = active ? configSignature(active) !== currentSig : hasDataColumn(columns);
+
+  // Mở hộp: bản nháp trùng nội dung một cấu hình → coi như đang mở cấu hình đó. Có gì để chọn → màn danh sách.
+  const initDone = useRef(false);
+  useEffect(() => {
+    if (initDone.current) return;
+    initDone.current = true;
+    const same = configs.find((c) => configSignature(c) === currentSig);
+    if (same) { setActiveId(same.id); setCfgName(same.name); }
+    if (configs.length || hasDataColumn(columns)) setView('list');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const lastSig = useRef(currentSig);
+  useEffect(() => {
+    if (lastSig.current === currentSig) return;
+    lastSig.current = currentSig;
+    setEditedAt(Date.now());
+  }, [currentSig]);
+
+  /** Bản đang làm dở hiện trên danh sách: có cột dữ liệu và (chưa gắn cấu hình nào, hoặc đã sửa khác cấu hình gốc). */
+  const draftSummary = useMemo<DraftSummary | null>(() => (hasDataColumn(columns) && (!active || dirty) ? {
+    title, columns: currentBody.columns, explode: currentBody.explode ?? '', joins: currentBody.joins ?? [], at: editedAt, fromName: active?.name,
+  } : null), [columns, active, dirty, title, currentBody, editedAt]);
+
+  /** Sắp thay nội dung đang khai: chưa lưu ở đâu thì cất vào lịch sử để không mất. */
+  const stashIfUnsaved = () => {
+    if (!hasDataColumn(columns) || configs.some((c) => configSignature(c) === currentSig)) return;
+    const r = recordExportHistory(currentBody, { name: `Bản nháp — ${title.trim() || target}` });
+    setConfigs(r.list);
   };
 
-  const saveConfig = () => {
+  const fill = (c: Pick<MongoExportConfig, 'title' | 'columns' | 'explode' | 'joins'>) => {
+    setTitle(c.title || defaultTitle);
+    setColumns(c.columns.length ? withKeys(c.columns) : initialColumns());
+    setExplodeOn(allowExplode ? !!c.explode : false);
+    setExplodePath(allowExplode ? c.explode ?? '' : '');
+    setJoins(allowJoin ? c.joins ?? [] : []);
+    setFocusJoin(null);
+    setError(null);
+  };
+
+  const openConfig = (c: MongoExportConfig) => {
+    if (c.id !== activeId || dirty) stashIfUnsaved();
+    fill(c);
+    setActiveId(c.id);
+    setCfgName(c.auto ? '' : c.name);
+    setConfigs(touchExportConfig(c.id));
+    setCfgNote(c.target !== target ? `Cấu hình này của "${c.target}" — kiểm lại field code cho khớp "${target}".` : null);
+    setView('edit');
+  };
+
+  const startNew = () => {
+    stashIfUnsaved();
+    fill({ title: defaultTitle, columns: [], explode: undefined, joins: [] });
+    setActiveId(null);
+    setCfgName('');
+    setCfgNote(null);
+    setView('edit');
+  };
+
+  /** Lưu: đang mở cấu hình đã lưu → cập nhật nó; còn lại (mới / lịch sử) → lưu thành cấu hình theo tên. */
+  const saveConfig = (asNew = false) => {
     const name = cfgName.trim();
     if (!name || !hasDataColumn(columns)) return;
-    setConfigs(saveExportConfig({ name, target, title, columns: toReportColumns(columns), explode: explode || undefined, joins: allowJoin && joins.length ? joins : undefined }));
-    setCfgNote(`Đã lưu cấu hình "${name}"`);
+    const updating = !asNew && active && (!active.auto || active.name === name);
+    const r = upsertExportConfig({ ...currentBody, name, id: updating ? active!.id : undefined });
+    setConfigs(r.list);
+    setActiveId(r.id);
+    setCfgNote(updating ? `Đã cập nhật "${name}"` : `Đã lưu cấu hình "${name}"`);
+  };
+
+  const removeConfig = (c: MongoExportConfig) => {
+    setConfigs(removeExportConfig(c.id));
+    if (c.id === activeId) setActiveId(null);
+    setUndo(c);
   };
 
   const doExport = async () => {
@@ -503,6 +615,8 @@ export default function ExportDialog(props: ExportDialogProps) {
       );
       setProgress(`Đang ghi file ${save.name}…`);
       await save.write(blob);
+      // Ghi lịch sử: cùng nội dung với cấu hình nào thì chỉ cập nhật thời điểm + số dòng của mục đó.
+      try { recordExportHistory(currentBody, { rows: rows.length }); } catch { /* lịch sử là phụ */ }
       onDone(rows.length, save.picked ? save.name : `${save.name} (thư mục Downloads)`);
     } catch (e) {
       setError((e as Error).message);
@@ -546,6 +660,7 @@ export default function ExportDialog(props: ExportDialogProps) {
     {createPortal(
     <FnOverlayContext.Provider value={overlayEl}>
       <div className={`modal-backdrop${host ? ' pane-backdrop' : ''}`} ref={setOverlayEl}>
+        <ExportErrorBoundary onReset={() => setView('list')} onClose={onClose}>
         <div className="modal export-modal" onClick={(e) => e.stopPropagation()}
           style={{ width: 'min(860px, 96%)', maxHeight: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div className="status-line">
@@ -553,38 +668,67 @@ export default function ExportDialog(props: ExportDialogProps) {
             <button className="ghost sm" onClick={onClose} disabled={busy}>✕</button>
           </div>
 
+          {undo && (
+            <div className="xcfg-undo">
+              Đã xoá “{undo.name}”.
+              <button className="ghost sm" onClick={() => { setConfigs(restoreExportConfig(undo)); setUndo(null); }}>↶ Hoàn tác</button>
+              <button className="ghost sm" onClick={() => setUndo(null)} aria-label="Ẩn">✕</button>
+            </div>
+          )}
+
+          {view === 'list' ? (
+            <>
+              <ConfigPicker
+                target={target}
+                configs={configs}
+                draft={draftSummary}
+                activeId={activeId}
+                disabled={busy}
+                onOpen={openConfig}
+                onOpenDraft={() => setView('edit')}
+                onNew={startNew}
+                onRemove={removeConfig}
+                onRename={(id, name) => { setConfigs(renameExportConfig(id, name)); if (id === activeId) setCfgName(name.trim()); }}
+              />
+              <div className="export-modal-foot">
+                {active && !dirty && (
+                  <button className="ghost sm" onClick={() => setView('edit')} title="Quay lại màn khai cột của cấu hình đang mở">
+                    Tiếp tục “{active.name}” →
+                  </button>
+                )}
+                <button className="ghost sm" onClick={onClose} disabled={busy}>Đóng</button>
+              </div>
+            </>
+          ) : (
+          <>
+          <div className="xcfg-bar">
+            <button className="ghost sm" onClick={() => setView('list')} disabled={busy} title="Thu gọn — về danh sách cấu hình (bản đang khai được giữ)">
+              ← Danh sách
+            </button>
+            <span className="xcfg-bar-name">
+              {active ? (active.auto ? '🕘' : '📌') : '✏️'}{' '}
+              <b>{active ? active.name : 'Cấu hình mới'}</b>
+              {active && dirty && <span className="badge warn" title="Đã sửa so với bản đã lưu">đã sửa</span>}
+            </span>
+            <span style={{ flex: 1 }} />
+            <input className="input xcfg-bar-input" value={cfgName} onChange={(e) => setCfgName(e.target.value)} disabled={busy}
+              placeholder="Tên để lưu cấu hình…"
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveConfig(); } }} />
+            <button className="ghost sm" disabled={busy || !cfgName.trim() || !hasDataColumn(columns)} onClick={() => saveConfig()}
+              title={active && !active.auto ? `Cập nhật "${active.name}" (đổi tên thì lưu thành tên mới)` : 'Lưu tiêu đề + các cột đang khai với tên này'}>
+              💾 {active && !active.auto && active.name === cfgName.trim() ? 'Cập nhật' : 'Lưu'}
+            </button>
+            {active && !active.auto && (
+              <button className="ghost sm" disabled={busy || !cfgName.trim() || !hasDataColumn(columns)} onClick={() => saveConfig(true)}
+                title="Giữ nguyên bản cũ, lưu thành một cấu hình mới">Lưu bản mới</button>
+            )}
+          </div>
+          {cfgNote && <span className="xhint">{cfgNote}</span>}
+
           <label className="mongo-field">
             <span>Tiêu đề báo cáo (hiện trên đầu sheet + tên file)</span>
             <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} disabled={busy} placeholder="Báo cáo tenant theo domain" />
           </label>
-
-          <div className="mongo-field">
-            <span>Cấu hình đã lưu</span>
-            <div className="xrow">
-              <div style={{ flex: '1 1 200px', minWidth: 0 }}>
-                <SuggestInput
-                  value={cfgName}
-                  onChange={setCfgName}
-                  options={configs.map((c) => ({ value: c.name, hint: c.target }))}
-                  placeholder="Tên cấu hình (gõ để tìm, Tab/Enter để nạp)"
-                  showWhenEmpty
-                  disabled={busy}
-                  onPick={(name) => {
-                    const c = configs.find((x) => x.name === name);
-                    if (c) loadConfig(c);
-                  }}
-                />
-              </div>
-              <button className="ghost sm" disabled={busy || !cfgName.trim() || !hasDataColumn(columns)} onClick={saveConfig}
-                title="Lưu tiêu đề + các cột đang khai với tên này">💾 Lưu</button>
-              <button className="ghost sm" disabled={busy || !configs.some((c) => c.name === cfgName)}
-                onClick={() => {
-                  const c = configs.find((x) => x.name === cfgName);
-                  if (c) { setConfigs(removeExportConfig(c.id)); setCfgNote(`Đã xoá cấu hình "${c.name}"`); setCfgName(''); }
-                }}>🗑 Xoá</button>
-            </div>
-            {cfgNote && <span className="xhint">{cfgNote}</span>}
-          </div>
 
           {extra}
 
@@ -653,7 +797,10 @@ export default function ExportDialog(props: ExportDialogProps) {
               {busy ? <span className="spinner" aria-hidden /> : '⬇'} Xuất .xlsx
             </button>
           </div>
+          </>
+          )}
         </div>
+        </ExportErrorBoundary>
 
         {confirming && (
           <ConfirmExportModal

@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Hộp Xuất Excel (Elastic, Mongo, PG… dùng chung): mở ra là danh sách cấu hình thu gọn.** Danh sách gồm bản đang
+  làm dở của tab, cấu hình đã lưu (📌) và **lịch sử xuất** (🕘 — mỗi lần xuất thành công tự ghi lại, cùng nội dung
+  thì gộp, giữ 30 mục gần nhất). Mỗi dòng một cấu hình (tên, số cột, vài cột đầu, lúc dùng, số dòng lần trước); bấm
+  để mở rộng xem cột / phép nối / tách dòng, **Mở** (hoặc đúp chuột / Enter) để vào màn khai cột, **＋ Cấu hình mới**
+  để khai từ đầu. Cấu hình của nguồn đang xuất lên trước, nguồn khác gom vào nhóm thu gọn; có ô tìm khi trên 5 mục.
+  Màn khai cột có **← Danh sách** để thu gọn về, nhãn "đã sửa" so với bản lưu, **Lưu / Cập nhật / Lưu bản mới**.
+  Đổi sang cấu hình khác khi bản đang khai chưa lưu thì bản đó được cất vào lịch sử, không mất. Xoá hỏi lại ngay
+  tại dòng, có Hoàn tác, và không đóng hộp. Lỗi hiển thị bên trong hộp xuất giờ báo tại chỗ (nút về danh sách)
+  thay vì làm sập cả màn. _Đã kiểm:_ `tsc`; logic kho cấu hình (gộp lịch sử, trần 30, ghim khi đổi tên, xoá +
+  hoàn tác) với localStorage giả. _Chưa kiểm:_ chưa bấm thử trong app thật; chưa tái hiện được lỗi "xoá thì văng ra"
+  cũ (không thấy đường nào trong code tự đóng hộp khi xoá — nếu đó là lỗi render thì giờ bị chặn tại hộp).
 - **Tools › 🛡 Tra cứu IP — điều tra IP lạ truy cập hệ thống.** Dán một IP, danh sách IP hoặc nguyên đoạn log
   (nginx / apache / auth.log / firewall): app rút IP (IP công khai lên trước, kèm số lần), tra **thụ động** nhiều
   nguồn cùng lúc (không quét, không kết nối tới IP đó): reverse DNS + FCrDNS, RDAP/WHOIS (chủ dải, CIDR, email

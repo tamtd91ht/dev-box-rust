@@ -13937,3 +13937,36 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .ipi-ai-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .ipi-ai-row select { flex: 1; min-width: 160px; }
 .ipi-ai-out { max-height: 70vh; overflow: auto; padding: 8px 12px; border: 1px solid var(--glass-brd); border-radius: 8px; background: var(--glass); }
+
+/* ── Hộp xuất Excel: danh sách cấu hình thu gọn (components/export/ConfigPicker.tsx) ── */
+.xcfg { display: flex; flex-direction: column; gap: 6px; }
+.xcfg-search { flex: 1 1 240px; min-width: 0; }
+.xcfg-group { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+.xcfg-group code { font-family: var(--mono); }
+.xcfg-group-btn { align-self: flex-start; margin-top: 4px; }
+.xcfg-item { border: 1px solid var(--glass-brd); border-radius: 10px; background: var(--glass); }
+.xcfg-item.open { border-color: var(--glass-brd-hover); }
+.xcfg-item.active { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.xcfg-draft { border-style: dashed; border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.xcfg-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer; min-width: 0; }
+.xcfg-head:hover { background: var(--glass-2); border-radius: 10px; }
+.xcfg-caret { flex: none; width: 10px; color: var(--faint); font-size: 10px; }
+.xcfg-ico { flex: none; }
+.xcfg-name { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.xcfg-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xcfg-sub { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xcfg-meta { flex: none; display: flex; gap: 5px; align-items: center; }
+.xcfg-time { font-size: 11px; color: var(--faint); white-space: nowrap; }
+.xcfg-actions { flex: none; display: flex; gap: 4px; align-items: center; }
+.xcfg-rename { flex: 1; min-width: 0; }
+.xcfg-body { padding: 4px 12px 10px 30px; display: flex; flex-direction: column; gap: 6px; }
+.xcfg-cols { display: flex; flex-wrap: wrap; gap: 4px; }
+.xcfg-col { font-size: 11.5px; border: 1px solid var(--glass-brd); border-radius: 6px; padding: 1px 6px; display: inline-flex; gap: 5px; align-items: baseline; }
+.xcfg-col code { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+.xcfg-empty { padding: 14px 4px; }
+.xcfg-undo { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 4px 10px; border-radius: 8px; background: var(--glass-2); }
+.xcfg-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-bottom: 8px; border-bottom: 1px solid var(--glass-brd); }
+.xcfg-bar-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.xcfg-bar-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.xcfg-bar-input { flex: 0 1 220px; min-width: 120px; }
+@media (max-width: 720px) { .xcfg-meta { display: none; } }
