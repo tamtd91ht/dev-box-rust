@@ -1043,6 +1043,47 @@ function boxBlur(src: Float32Array, w: number, h: number, r: number): Float32Arr
   return out;
 }
 
+/** Vật trong suốt / mờ NẰM TRONG chủ thể (túi ni-lông, ly nhựa cầm trên tay): BiRefNet
+ *  cho alpha loãng nên cảnh MỚI lộ qua — đo 2026-12-18: túi trong tay bé lộ vệt đen của
+ *  bếp phía sau. Pixel alpha loãng cách xa "bên ngoài" (nền nối ra mép khung, hoặc lỗ gần
+ *  như trong suốt hẳn như khe giữa tay và người) thì làm đặc, giữ màu ảnh kèm. Viền tóc
+ *  sát bên ngoài nên không bị đụng. */
+function fillTranslucent(a: Buffer, w: number, h: number): void {
+  // "Bên ngoài" = alpha < 128 nối được ra mép khung.
+  const out = Buffer.alloc(w * h);
+  const flood = (seeds: number[], mark: Buffer, val: number): number[] => {
+    const q = seeds.slice();
+    for (const p of q) mark[p] = val;
+    for (let k = 0; k < q.length; k++) {
+      const p = q[k], x = p % w;
+      for (const n of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+        if (n >= 0 && n < a.length && !mark[n] && a[n] < 128) { mark[n] = val; q.push(n); }
+      }
+    }
+    return q;
+  };
+  const border: number[] = [];
+  for (let p = 0; p < a.length; p++) {
+    const x = p % w, y = (p / w) | 0;
+    if (a[p] < 128 && (x === 0 || y === 0 || x === w - 1 || y === h - 1)) border.push(p);
+  }
+  flood(border, out, 255);
+  // Lỗ kín bên trong: lớn (khe giữa tay và người, thấy nền) thì là nền thật → coi như bên
+  // ngoài; nhỏ (< 0,5% diện tích chủ thể — giữa túi ni-lông BiRefNet cho alpha 0) thì lấp.
+  let solid = 0;
+  for (let p = 0; p < a.length; p++) if (a[p] >= 128) solid++;
+  const seen = Buffer.alloc(w * h);
+  for (let p = 0; p < a.length; p++) {
+    if (out[p] || seen[p] || a[p] >= 128) continue;
+    const comp = flood([p], seen, 1);
+    if (comp.length >= solid * 0.005) for (const c of comp) out[c] = 255;
+    else for (const c of comp) a[c] = 255;
+  }
+  // Alpha loãng còn lại mà xa bên ngoài (giữa vật trong suốt) → đặc; viền tóc sát bên ngoài giữ nguyên.
+  const near = dilate(out, w, h, Math.max(4, Math.round(Math.min(w, h) * 0.012)));
+  for (let p = 0; p < a.length; p++) if (!near[p] && a[p] < 250) a[p] = 255;
+}
+
 /** Khử quầng nền cũ ở viền: pixel có alpha < 250 lấy màu = trung bình có trọng số
  *  alpha của vùng lân cận (chỉ phần đặc góp màu), hai cỡ lân cận. */
 function defringe(rgb: Buffer, a: Buffer, w: number, h: number): void {
@@ -1231,6 +1272,7 @@ async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number,
   const a = await aS.toColourspace('b-w').raw().toBuffer();
   // Cắt bỏ phần alpha loãng ngoài rìa: đó là nền CŨ của ảnh kèm dính theo (viền sáng / tối).
   for (let i = 0; i < a.length; i++) a[i] = Math.min(255, Math.max(0, Math.round((a[i] - 30) * 255 / 195)));
+  fillTranslucent(a, nw, nh);
 
   // Khớp tông theo vùng quanh chỗ đặt: trung bình + độ tương phản từng kênh (kiểu
   // Reinhard, trên RGB tuyến tính hoá gần đúng), có kẹp. Bản cũ chỉ nhân gain mũ 0,35

@@ -45,6 +45,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Ghép người cầm đồ trong suốt**: BiRefNet cho túi ni-lông trong tay alpha 0 / loãng nên cảnh mới lộ qua
+  (vệt đen của bếp giữa túi). Lỗ kín nhỏ (< 0,5% diện tích người) được lấp đặc, alpha loãng nằm xa nền bên ngoài cũng
+  làm đặc, giữ màu ảnh kèm; khe lớn (giữa tay và người) và viền tóc giữ nguyên. Đo lại: túi hiện như ảnh gốc. Chưa
+  thử: ly thuỷ tinh / kính đeo mắt, người có khe tay nhỏ hơn ngưỡng (sẽ bị lấp thành nền cũ).
+- **Ảnh › Làm giúp chạy trọn trong giao diện** lần đầu (next dev + Edge headless): gõ "thon hơn một chút + xoá bé
+  trai phía sau" → kế hoạch 2 bước hiện trong ô Trợ lý → thanh tiến độ "Bước 1/2 · … Khởi động engine" → 3 phiên
+  bản (xoá, vẽ lại nền, thon 8%), kết quả đúng. Mất ~12,5 phút vì máy chỉ còn ~1 GB RAM trống (riêng `next dev`
+  thử chiếm 5,2 GB) nên engine khởi động lạnh rất lâu; Edge headless tắt giữa chừng nên không chụp được màn hình
+  kết quả trong giao diện (kết quả kiểm trên file phiên bản).
 - **Ảnh › Ghép chủ thể bị ám màu**: bước khớp màu chỉnh riêng từng kênh R/G/B theo cảnh, mà màu trung bình của
   người ghép do quần áo quyết định (áo vàng) nên tóc đen bị đẩy sang xanh. Giờ khớp độ sáng đầy đủ, màu chỉ nhích
   25% về tông cảnh (tối đa ±10). Đo lại cùng ảnh: tóc về nâu đen, da ấm theo đèn phòng; 120 s. Còn: túi ni-lông
