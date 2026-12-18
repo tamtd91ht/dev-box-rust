@@ -998,23 +998,33 @@ function cutEdges(m: Buffer, w: number, h: number, x0: number, x1: number, y0: n
 /** Khớp trung bình / độ lệch chuẩn từng kênh của chủ thể (rgb 3 kênh, trọng số a)
  *  theo vùng `box` của ảnh nền. Dời 70% về đích, kẹp để không biến màu da. */
 function matchTone(rgb: Buffer, a: Buffer, base: Buffer, bw: number, box: number[]): void {
+  // Khớp ĐỘ SÁNG (trung bình + độ tương phản) đầy đủ, còn MÀU chỉ nhích nhẹ về tông cảnh.
+  // Bản cũ khớp riêng từng kênh R/G/B: màu trung bình của chủ thể do quần áo quyết định (áo
+  // vàng), nên kênh xanh bị đẩy lên và tóc đen ám xanh (đo 2026-12-18).
   const [x0, y0, x1, y1] = box;
-  const tS = [0, 0, 0], tQ = [0, 0, 0]; let tn = 0;
-  for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) { const i = (y * bw + x) * 3; for (let c = 0; c < 3; c++) { tS[c] += base[i + c]; tQ[c] += base[i + c] ** 2; } tn++; }
-  const sS = [0, 0, 0], sQ = [0, 0, 0]; let sn = 0;
-  for (let p = 0, q = 0; p < a.length; p++, q += 3) if (a[p] > 200) { for (let c = 0; c < 3; c++) { sS[c] += rgb[q + c]; sQ[c] += rgb[q + c] ** 2; } sn++; }
+  const L = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b;
+  let tL = 0, tQ = 0, tn = 0; const tC = [0, 0, 0];
+  for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
+    const i = (y * bw + x) * 3, l = L(base[i], base[i + 1], base[i + 2]);
+    tL += l; tQ += l * l; tn++; for (let c = 0; c < 3; c++) tC[c] += base[i + c] - l;
+  }
+  let sL = 0, sQ = 0, sn = 0; const sC = [0, 0, 0];
+  for (let p = 0, q = 0; p < a.length; p++, q += 3) if (a[p] > 200) {
+    const l = L(rgb[q], rgb[q + 1], rgb[q + 2]);
+    sL += l; sQ += l * l; sn++; for (let c = 0; c < 3; c++) sC[c] += rgb[q + c] - l;
+  }
   if (!tn || sn < 50) return;
-  const k = 0.7;
-  const lut = [0, 1, 2].map((c) => {
-    const tm = tS[c] / tn, sm = sS[c] / sn;
-    const ts = Math.sqrt(Math.max(1, tQ[c] / tn - tm * tm)), ss = Math.sqrt(Math.max(1, sQ[c] / sn - sm * sm));
-    const g = 1 + (Math.min(1.3, Math.max(0.75, ts / ss)) - 1) * k;
-    const dm = Math.min(45, Math.max(-45, (tm - sm) * k));
-    const t = new Uint8Array(256);
-    for (let v = 0; v < 256; v++) t[v] = Math.min(255, Math.max(0, Math.round((v - sm) * g + sm + dm)));
-    return t;
-  });
-  for (let q = 0; q < rgb.length; q += 3) for (let c = 0; c < 3; c++) rgb[q + c] = lut[c][rgb[q + c]];
+  const k = 0.7, tm = tL / tn, sm = sL / sn;
+  const ts = Math.sqrt(Math.max(1, tQ / tn - tm * tm)), ss = Math.sqrt(Math.max(1, sQ / sn - sm * sm));
+  const g = 1 + (Math.min(1.3, Math.max(0.75, ts / ss)) - 1) * k;
+  const dm = Math.min(45, Math.max(-45, (tm - sm) * k));
+  // Ám màu: 25% chênh lệch sắc trung bình, tối đa ±10 mỗi kênh.
+  const cast = [0, 1, 2].map((c) => Math.min(10, Math.max(-10, (tC[c] / tn - sC[c] / sn) * 0.25)));
+  for (let q = 0; q < rgb.length; q += 3) {
+    const l = L(rgb[q], rgb[q + 1], rgb[q + 2]);
+    const d = (l - sm) * g + sm + dm - l;
+    for (let c = 0; c < 3; c++) rgb[q + c] = Math.min(255, Math.max(0, Math.round(rgb[q + c] + d + cast[c])));
+  }
 }
 
 /** Hộp mờ tách trục (nhanh, O(n)) trên mảng float một kênh. */
