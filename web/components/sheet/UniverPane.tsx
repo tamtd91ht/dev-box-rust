@@ -199,7 +199,7 @@ export default function UniverPane({
           <div className="univer-grid">
             <UniverSheet workbook={doc.workbook} onReady={(h) => { handle.current = h; setApi(() => h.api); }} onEdited={scheduleRefresh} />
           </div>
-          {doc.charts && doc.charts.length > 0 && <SheetCharts charts={doc.charts} sheet={activeSheet} />}
+          {doc.charts && doc.charts.length > 0 && <SheetCharts charts={doc.charts} sheet={activeSheet} api={api} />}
         </div>
       )}
     </div>

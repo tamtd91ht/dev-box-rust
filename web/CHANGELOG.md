@@ -14,9 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   bộ nhớ (file trên đĩa giữ nguyên). Biểu đồ được đọc thẳng từ zip (`lib/xlsxCharts.ts`, khớp theo localName nên
   chịu cả file Excel lẫn openpyxl; số liệu lấy từ giá trị ô hiện tại, thiếu thì từ cache trong chart) và vẽ lại
   bằng SVG trong ngăn "📊 Biểu đồ" bên phải lưới (`components/sheet/SheetCharts.tsx`), theo sheet đang mở: cột,
-  thanh, đường, vùng (gộp / chồng / chồng 100%), tròn, vành khuyên, phân tán; loại khác vẽ tạm dạng cột. Chỉ để
-  xem: sửa ô thì biểu đồ chưa đổi theo (lưu rồi mở lại), và LƯU từ app vẫn làm mất biểu đồ trong file (ExcelJS
-  không ghi biểu đồ — hộp xác nhận lưu có cảnh báo). Đã kiểm: `check:xlsx-repair` (thêm ca biểu đồ openpyxl),
+  thanh, đường, vùng (gộp / chồng / chồng 100%), tròn, vành khuyên, phân tán; loại khác vẽ tạm dạng cột. Sửa ô
+  thì biểu đồ vẽ lại ngay (gom 250 ms): mỗi chuỗi giữ công thức tham chiếu ô (`lib/chartRef.ts`) và trình xem đọc
+  lại các vùng đó từ Univer mỗi khi có sự kiện `SheetValueChanged`, kể cả ô công thức được tính lại. Không sửa được
+  bản thân biểu đồ, và LƯU từ app vẫn làm mất biểu đồ trong file (ExcelJS không ghi biểu đồ — hộp xác nhận lưu có
+  cảnh báo). Đã kiểm: `check:xlsx-repair` (thêm ca biểu đồ openpyxl),
   `check:univer`, build; chưa bấm thử giao diện trong app và chưa thử file biểu đồ do Excel thật lưu.
 - **Ảnh › "Làm giúp" nhận tối đa 3 ảnh kèm — ghép nhiều người trong một lượt.** Dưới ô Trợ lý
   đưa lần lượt ảnh riêng của từng người (mỗi ảnh một dòng, ✕ bỏ riêng). Trợ lý nhận

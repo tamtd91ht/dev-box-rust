@@ -13,6 +13,7 @@ import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
 import type ExcelJS from 'exceljs';
 import { resolveTarget } from './xlsxRepair';
+import { colName, parseRef } from './chartRef';
 
 export type ChartKind = 'bar' | 'column' | 'line' | 'area' | 'pie' | 'doughnut' | 'scatter' | 'radar' | 'other';
 
@@ -23,6 +24,8 @@ export interface ChartSeries {
   values: (number | null)[];
   /** Màu đặt trong file (#rrggbb) nếu có. */
   color?: string;
+  /** Công thức tham chiếu ô (nếu có) — trình xem đọc lại các vùng này khi người dùng sửa ô. */
+  refs?: { name?: string; cat?: string; val?: string };
 }
 
 export interface SheetChart {
@@ -104,21 +107,13 @@ async function readRels(zip: JSZip, part: string): Promise<Map<string, string>> 
 
 export type CellReader = (sheet: string, row: number, col: number) => string | number | null;
 
-const colNum = (s: string) => [...s.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
-const colName = (n: number) => { let s = ''; for (n++; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
-
 /** `'Doanh thu'!$B$2:$B$5` → các giá trị theo thứ tự dòng rồi cột. null nếu không hiểu được công thức. */
 export function readRef(f: string, read: CellReader, fallbackSheet: string): (string | number | null)[] | null {
-  const m = /^\(?\s*(?:(?:'((?:[^']|'')+)'|([^'!]+))!)?\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?\s*\)?$/.exec(f.trim());
-  if (!m) return null;
-  const sheet = m[1] != null ? m[1].replace(/''/g, "'") : (m[2] ?? fallbackSheet);
-  const c1 = colNum(m[3]), r1 = Number(m[4]);
-  const c2 = m[5] ? colNum(m[5]) : c1, r2 = m[6] ? Number(m[6]) : r1;
+  const r = parseRef(f);
+  if (!r) return null;
+  const sheet = r.sheet ?? fallbackSheet;
   const out: (string | number | null)[] = [];
-  const [ra, rb] = [Math.min(r1, r2), Math.max(r1, r2)];
-  const [ca, cb] = [Math.min(c1, c2), Math.max(c1, c2)];
-  if ((rb - ra + 1) * (cb - ca + 1) > 100_000) return null;
-  for (let r = ra; r <= rb; r++) for (let c = ca; c <= cb; c++) out.push(read(sheet, r, c));
+  for (let row = r.r1; row <= r.r2; row++) for (let c = r.c1; c <= r.c2; c++) out.push(read(sheet, row, c));
   return out;
 }
 
@@ -198,12 +193,19 @@ function parseChart(root: El, sheet: string, read: CellReader): Omit<SheetChart,
       const cats = readData(kid(ser, scatter ? 'xVal' : 'cat'), read, sheet);
       const vals = readData(kid(ser, scatter ? 'yVal' : 'val'), read, sheet);
       const tx = kid(ser, 'tx');
+      const refOf = (e: El | null) => {
+        const ref = kid(e, 'numRef') ?? kid(e, 'strRef');
+        const f = kid(ref, 'f')?.textContent?.trim();
+        return f && parseRef(f) ? f : undefined;
+      };
+      const refs = { name: refOf(tx), cat: refOf(kid(ser, scatter ? 'xVal' : 'cat')), val: refOf(kid(ser, scatter ? 'yVal' : 'val')) };
       const name = String(readData(tx, read, sheet)[0] ?? richText(tx) ?? '') || `Series ${series.length + 1}`;
       series.push({
         name,
         categories: cats.map((c) => (c == null ? '' : String(c))),
         values: vals.map(toNum),
         color: seriesColor(ser),
+        ...(refs.name || refs.cat || refs.val ? { refs } : {}),
       });
     }
   }

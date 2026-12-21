@@ -2,11 +2,56 @@
 
 // Biểu đồ gốc của Excel trong tab Excel. Univer bản mã nguồn mở không có biểu đồ, nên server đọc
 // xl/charts/*.xml (lib/xlsxCharts) và ở đây vẽ lại bằng SVG thuần trong một ngăn bên phải lưới, theo sheet đang
-// mở. Chỉ để XEM: số liệu lấy lúc mở file (sửa ô xong muốn thấy biểu đồ đổi thì lưu rồi mở lại), và lưu từ
-// app không ghi lại biểu đồ (ExcelJS không hỗ trợ).
+// mở. Sửa ô (kể cả ô công thức được tính lại) thì biểu đồ vẽ lại ngay: mỗi chuỗi giữ công thức tham chiếu ô
+// (`refs`), ở đây đọc lại các vùng đó từ Univer sau mỗi đợt thay đổi giá trị. Lưu từ app vẫn không ghi lại biểu đồ
+// (ExcelJS không hỗ trợ).
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { SheetChart, ChartSeries } from '@/lib/xlsxCharts';
+import { parseRef } from '@/lib/chartRef';
+import type { UniverHandle } from './UniverSheet';
+
+type Api = UniverHandle['api'];
+
+/** Đọc một vùng tham chiếu từ Univer → mảng phẳng (dòng rồi cột). null nếu không đọc được. */
+function readLive(api: Api, f: string, chartSheet: string): (string | number | null)[] | null {
+  const r = parseRef(f);
+  if (!r) return null;
+  try {
+    const ws = api.getActiveWorkbook()?.getSheetByName(r.sheet ?? chartSheet);
+    if (!ws) return null;
+    const rows = ws.getRange(r.r1 - 1, r.c1 - 1, r.r2 - r.r1 + 1, r.c2 - r.c1 + 1).getValues();
+    return rows.flat().map((v) => (v == null || v === '' ? null : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : v));
+  } catch {
+    return null;
+  }
+}
+
+const num = (v: string | number | null): number | null => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (v == null || v.trim() === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/** Số liệu hiện tại trong lưới cho mọi chuỗi có tham chiếu ô; chuỗi / vùng không đọc được giữ số liệu lúc mở. */
+export function liveCharts(charts: SheetChart[], api: Api): SheetChart[] {
+  return charts.map((c) => ({
+    ...c,
+    series: c.series.map((s) => {
+      if (!s.refs) return s;
+      const name = s.refs.name ? readLive(api, s.refs.name, c.sheet) : null;
+      const cats = s.refs.cat ? readLive(api, s.refs.cat, c.sheet) : null;
+      const vals = s.refs.val ? readLive(api, s.refs.val, c.sheet) : null;
+      return {
+        ...s,
+        name: name?.[0] != null ? String(name[0]) : s.name,
+        categories: cats ? cats.map((v) => (v == null ? '' : String(v))) : s.categories,
+        values: vals ? vals.map(num) : s.values,
+      };
+    }),
+  }));
+}
 
 /** Bảng màu mặc định của Office. */
 const PALETTE = ['#4472C4', '#ED7D31', '#A5A5A5', '#FFC000', '#5B9BD5', '#70AD47', '#264478', '#9E480E', '#636363', '#997300'];
@@ -225,10 +270,31 @@ function ChartCard({ chart }: { chart: SheetChart }) {
   );
 }
 
-/** Ngăn biểu đồ bên phải lưới. `sheet` = tên sheet đang mở (null = chưa biết → hiện tất cả). */
-export default function SheetCharts({ charts, sheet }: { charts: SheetChart[]; sheet: string | null }) {
+/**
+ * Ngăn biểu đồ bên phải lưới. `sheet` = tên sheet đang mở (null = chưa biết → hiện tất cả). `api` = Univer đã sẵn
+ * sàng → số liệu theo lưới hiện tại; null → số liệu lúc mở file.
+ */
+export default function SheetCharts({ charts, sheet, api }: { charts: SheetChart[]; sheet: string | null; api: Api | null }) {
   const [open, setOpen] = useState(true);
-  const mine = useMemo(() => (sheet == null ? charts : charts.filter((c) => c.sheet === sheet)), [charts, sheet]);
+  /** Tăng sau mỗi đợt đổi giá trị ô (gõ, dán, xoá, công thức tính lại) — gom 250 ms rồi đọc lại một lần. */
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!api) return;
+    let t: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const sub = api.addEvent(api.Event.SheetValueChanged, () => {
+        if (t) clearTimeout(t);
+        t = setTimeout(() => setTick((n) => n + 1), 250);
+      });
+      return () => { sub.dispose(); if (t) clearTimeout(t); };
+    } catch {
+      return undefined; // không theo dõi được → giữ số liệu lúc mở
+    }
+  }, [api]);
+  const live = useMemo(() => (api ? liveCharts(charts, api) : charts),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick: đọc lại khi ô đổi
+    [charts, api, tick]);
+  const mine = useMemo(() => (sheet == null ? live : live.filter((c) => c.sheet === sheet)), [live, sheet]);
   const others = charts.length - mine.length;
   if (!open) {
     return (
@@ -247,7 +313,7 @@ export default function SheetCharts({ charts, sheet }: { charts: SheetChart[]; s
         {mine.map((c, i) => <ChartCard key={`${c.sheet}-${i}`} chart={c} />)}
         {!mine.length && <div className="xl-chart-empty">Sheet này không có biểu đồ.{others ? ` ${others} biểu đồ ở sheet khác.` : ''}</div>}
       </div>
-      <footer>Chỉ xem · số liệu lúc mở file · lưu từ app không giữ biểu đồ</footer>
+      <footer>{api ? 'Cập nhật theo ô đang sửa' : 'Số liệu lúc mở file'} · lưu từ app không giữ biểu đồ</footer>
     </aside>
   );
 }
