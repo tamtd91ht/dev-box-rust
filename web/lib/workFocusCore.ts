@@ -135,6 +135,17 @@ export function shiftKey(period: FocusPeriod, key: string, delta: number): strin
   return `${d.getFullYear()}-${p2(d.getMonth() + 1)}`;
 }
 
+/**
+ * Nhiệm vụ có hiện khi xem kỳ (`period`, `key`) không. Xem theo THÁNG thì thấy cả nhiệm vụ của các TUẦN có ngày nằm
+ * trong tháng đó (tuần vắt hai tháng — vd 29/12–04/01 — hiện ở cả hai tháng). Xem theo tuần: chỉ nhiệm vụ của tuần.
+ */
+export function inView(item: { period: FocusPeriod; periodKey: string }, period: FocusPeriod, key: string): boolean {
+  if (item.period === period) return item.periodKey === key;
+  if (period !== 'month' || item.period !== 'week' || !MONTH_RE.test(key)) return false;
+  const weekEnd = addDays(item.periodKey, 6);
+  return item.periodKey <= periodEnd('month', key) && weekEnd >= `${key}-01`;
+}
+
 /** Ngày CUỐI của kỳ — deadline mặc định. Tuần: Chủ nhật. Tháng: ngày cuối tháng. */
 export function periodEnd(period: FocusPeriod, key: string): string {
   if (period === 'week') return addDays(key, 6);

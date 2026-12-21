@@ -13,6 +13,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   thuộc tuần 14–20/12). Giờ ở kỳ hiện tại có dải nhắc "Còn N nhiệm vụ chưa xong từ các tuần trước" (việc Cần làm /
   Đang làm của mọi kỳ trước cùng loại), với nút "↪ Chuyển cả N sang tuần này" (mỗi việc tính thêm một lần dời) và
   "Xem tuần …" để mở kỳ gần nhất. Không tự dời gì. Đã kiểm: tsc, `check:work-focus`, build; chưa bấm thử trong app.
+- **Công việc › Nhiệm vụ trọng tâm: xem theo tháng thấy cả nhiệm vụ của các tuần trong tháng.** Trước đây chế độ
+  Tháng chỉ hiện nhiệm vụ đặt cho tháng, nên việc đặt theo tuần "biến mất" khi chuyển sang xem tháng. Giờ (`inView`
+  trong `lib/workFocusCore.ts`) tháng gồm mọi tuần có ngày nằm trong tháng — tuần vắt hai tháng (vd 28/12–03/01) hiện
+  ở cả hai — có nhãn "Tuần dd/mm", được tính vào tiến độ / lọc của tháng; ↪ trên nhiệm vụ tuần vẫn dời sang tuần sau.
+  Xem theo tuần không kéo nhiệm vụ tháng vào. Đã kiểm: `check:work-focus` thêm ca `inView` (18 ca), tsc, build;
+  chưa bấm thử trong app.
 - **Excel › Sửa, thêm, xoá biểu đồ ngay trong app.** Mỗi thẻ trong ngăn "📊 Biểu đồ" có ✎ (sửa) và 🗑 (xoá); nút
   "+ Mới" tạo biểu đồ từ vùng đang chọn trên lưới, như Excel: hàng đầu toàn chữ thành tên chuỗi, cột đầu có chữ thành
   nhãn, mỗi cột còn lại một chuỗi (vùng rộng hơn cao thì mỗi dòng một chuỗi), đặt cạnh phải vùng chọn. Khung sửa

@@ -13,7 +13,7 @@ delete process.env.MONGO_TOOL_ENABLED;
 
 import {
   mondayOf, addDays, keyOf, shiftKey, periodEnd, periodLabel, isoWeek, validKey, cleanTags, buildItem, patchItem,
-  cleanSubs, subProgress,
+  cleanSubs, subProgress, inView,
 } from '../lib/workFocusCore';
 
 let n = 0;
@@ -45,6 +45,17 @@ async function main() {
     assert.equal(isoWeek('2021-01-03'), 53);
     assert.equal(periodLabel('week', '2026-10-05'), 'Tuần 41 · 05/10 – 11/10/2026');
     assert.equal(periodLabel('month', '2026-10'), 'Tháng 10/2026');
+  });
+  await ok('inView: xem tháng thấy cả nhiệm vụ của các tuần trong tháng (tuần vắt 2 tháng hiện ở cả hai)', () => {
+    const wk = (k: string) => ({ period: 'week' as const, periodKey: k });
+    assert.ok(inView(wk('2026-12-14'), 'month', '2026-12'));
+    assert.ok(inView(wk('2026-11-30'), 'month', '2026-12') && inView(wk('2026-11-30'), 'month', '2026-11'));
+    assert.ok(inView(wk('2026-12-28'), 'month', '2026-12') && inView(wk('2027-01-04'), 'month', '2027-01'));
+    assert.ok(inView(wk('2026-12-28'), 'month', '2027-01'), 'tuần 28/12–03/01 cũng thuộc tháng 1');
+    assert.ok(!inView(wk('2026-11-23'), 'month', '2026-12') && !inView(wk('2027-01-04'), 'month', '2026-12'));
+    assert.ok(inView(wk('2026-12-14'), 'week', '2026-12-14') && !inView(wk('2026-12-14'), 'week', '2026-12-21'));
+    assert.ok(!inView({ period: 'month', periodKey: '2026-12' }, 'week', '2026-12-14'), 'xem tuần không kéo nhiệm vụ tháng vào');
+    assert.ok(inView({ period: 'month', periodKey: '2026-12' }, 'month', '2026-12'));
   });
   await ok('validKey', () => {
     assert.ok(validKey('week', '2026-10-05') && !validKey('week', '2026-13-05') && !validKey('week', 'abc'));

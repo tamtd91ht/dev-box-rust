@@ -20,7 +20,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import {
-  FOCUS_STATUSES, dstr, keyOf, shiftKey, periodLabel, periodEnd, parseDate, patchItem, subProgress,
+  FOCUS_STATUSES, dstr, keyOf, shiftKey, periodLabel, periodEnd, parseDate, patchItem, subProgress, inView,
   type FocusColor, type FocusItem, type FocusPeriod, type FocusPriority, type FocusStatus, type FocusSub,
 } from '@/lib/workFocusCore';
 import FocusModal, { STATUS_META, PRIORITY_META, blankDraft, draftOf, type FocusDraft } from './FocusModal';
@@ -143,7 +143,8 @@ export default function FocusPanel({ action, onConfigureMongo }: {
   };
 
   // ── Dữ liệu của kỳ đang xem ────────────────────────────────────────────────
-  const inPeriod = useMemo(() => items.filter((i) => i.period === period && i.periodKey === key), [items, period, key]);
+  // Xem tháng: gồm cả nhiệm vụ của các tuần trong tháng (inView).
+  const inPeriod = useMemo(() => items.filter((i) => inView(i, period, key)), [items, period, key]);
 
   const tagCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -182,6 +183,12 @@ export default function FocusPanel({ action, onConfigureMongo }: {
 
   const cols = FOCUS_STATUSES.filter((s) => s !== 'dropped' || showDropped);
   const nextLabel = period === 'week' ? 'tuần sau' : 'tháng sau';
+  /** ↪ dời theo kỳ CỦA NHIỆM VỤ (nhiệm vụ tuần hiện trong chế độ xem tháng vẫn dời sang tuần sau). */
+  const nextOf = (it: FocusItem) => (it.period === 'week' ? 'tuần sau' : 'tháng sau');
+  /** Nhãn nhỏ cho nhiệm vụ tuần khi đang xem tháng. */
+  const weekBadge = (it: FocusItem) => (period === 'month' && it.period === 'week'
+    ? <span className="fc-wk" title={periodLabel('week', it.periodKey)}>Tuần {it.periodKey.slice(8, 10)}/{it.periodKey.slice(5, 7)}</span>
+    : null);
   const isCurrent = key === keyOf(period, today);
 
   // ── Thao tác ──────────────────────────────────────────────────────────────
@@ -370,6 +377,7 @@ export default function FocusPanel({ action, onConfigureMongo }: {
     const sp = subProgress(it.subtasks);
     return (
       <>
+        {weekBadge(it)}
         {dl && <span className={`fc-dl ${dl.cls}`} title={`Deadline ${it.deadline}`}>⏰ {dl.text}</span>}
         {it.project && <span className="fc-proj">{it.project}</span>}
         {sp.total > 0 && <span className="fc-subcount" title="Việc con đã xong / tổng (không tính việc đã bỏ)">☑ {sp.done}/{sp.total}</span>}
@@ -503,6 +511,7 @@ export default function FocusPanel({ action, onConfigureMongo }: {
                       title={expanded ? 'Ẩn việc con' : 'Hiện việc con'} aria-expanded={expanded}>▸</button>
                     <ColorPicker size="sm" value={it.color} onChange={(c) => setColor(it, c)} inheritHex={hex} inheritLabel="Màu mặc định" heading="Màu nhiệm vụ" />
                     <button className="fc-link" onClick={() => openEdit(it)}>{it.title}</button>
+                    {weekBadge(it)}
                     {sp.total > 0 && <span className="fc-subcount">☑ {sp.done}/{sp.total}</span>}
                     {sp.total > 0 && <SubBar subs={it.subtasks} className="inline" />}
                     {it.carried > 0 && <span className="fc-carried" title={`Đã dời ${it.carried} lần`}>↪ {it.carried}</span>}
@@ -523,7 +532,7 @@ export default function FocusPanel({ action, onConfigureMongo }: {
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
                   <button className="ghost sm" title="Sửa" onClick={() => openEdit(it)}>✎</button>
-                  {OPEN.includes(it.status) && <button className="ghost sm" title={`Chuyển sang ${nextLabel}`} onClick={() => carry(it)}>↪</button>}
+                  {OPEN.includes(it.status) && <button className="ghost sm" title={`Chuyển sang ${nextOf(it)}`} onClick={() => carry(it)}>↪</button>}
                   <button className="ghost sm" title="Xóa" onClick={() => remove(it)}>🗑</button>
                 </td>
               </tr>
@@ -662,7 +671,7 @@ export default function FocusPanel({ action, onConfigureMongo }: {
           periodKey={modal.item?.periodKey ?? key}
           projects={projects}
           tagSuggestions={allTags}
-          nextLabel={nextLabel}
+          nextLabel={modal.item ? nextOf(modal.item) : nextLabel}
           busy={busy}
           err={modalErr}
           onSave={(d) => void saveModal(d)}
