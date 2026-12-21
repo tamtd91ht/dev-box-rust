@@ -15,6 +15,7 @@ import ExcelJS from 'exceljs';
 import { loadXlsx } from './xlsxLoad';
 import { excelJsReader, readXlsxCharts, type SheetChart } from './xlsxCharts';
 import { keepCharts, type ChartRefEdits } from './xlsxChartKeep';
+import { validatePos, validateSpec, type ChartChange } from './chartSpec';
 import { pxToColWidth, pxToRowHeight, MAX_COL_PX, MAX_ROW_PX, MIN_COL_PX, MIN_ROW_PX } from './sheet';
 import { OFFICE_ALLOW_WRITE } from './officeFlags';
 import { assertNotStale, atomicWrite } from './officeFiles';
@@ -152,6 +153,29 @@ export interface SaveUniverInput {
   grid?: unknown;
   /** xlsx có biểu đồ: công thức tham chiếu ô đã dời do chèn/xoá dòng-cột (lib/xlsxChartKeep). */
   chartRefs?: unknown;
+  /** xlsx: biểu đồ sửa / thêm / xoá / dời trong app (lib/chartSpec ChartChange[]). */
+  chartChanges?: unknown;
+}
+
+/** Kiểm từng thay đổi biểu đồ; sheet phải có trong workbook. Ném lỗi tiếng Việt nếu sai. */
+function sanitizeChartChanges(raw: unknown, sheetNames: string[]): ChartChange[] {
+  if (raw == null) return [];
+  if (!Array.isArray(raw) || raw.length > 200) throw new Error('Thay đổi biểu đồ không hợp lệ.');
+  return raw.map((x) => {
+    const o = (x ?? {}) as Record<string, unknown>;
+    const sheet = typeof o.sheet === 'string' ? o.sheet : '';
+    if (!sheetNames.includes(sheet)) throw new Error(`Biểu đồ trỏ tới sheet "${sheet}" không có trong file.`);
+    const id = typeof o.id === 'string' && /^xl\/charts\/[^/]+\.xml$/.test(o.id) ? o.id : undefined;
+    if (o.id != null && !id) throw new Error('Thay đổi biểu đồ không hợp lệ (id).');
+    if (o.delete === true) {
+      if (!id) throw new Error('Thay đổi biểu đồ không hợp lệ (xoá biểu đồ chưa có).');
+      return { id, sheet, delete: true };
+    }
+    const spec = o.spec != null ? validateSpec(o.spec, sheet) : undefined;
+    const pos = validatePos(o.pos);
+    if (!id && !spec) throw new Error('Biểu đồ mới thiếu nội dung.');
+    return { ...(id ? { id } : {}), sheet, ...(spec ? { spec } : {}), ...(o.titleOnly === true && spec ? { titleOnly: true } : {}), ...(pos ? { pos } : {}) };
+  });
 }
 
 export interface SaveUniverResult {
@@ -300,7 +324,8 @@ export async function saveUniverFile(input: SaveUniverInput): Promise<SaveUniver
     detail = `rows=${doc.grid.length}`;
   } else {
     const patch = sanitizePatch(input.patch);
-    if (patch.sheets.length === 0) throw new Error('Không có thay đổi nào để lưu.');
+    const hasChartChanges = Array.isArray(input.chartChanges) && input.chartChanges.length > 0;
+    if (patch.sheets.length === 0 && !hasChartChanges) throw new Error('Không có thay đổi nào để lưu.');
     const wb = new ExcelJS.Workbook();
     const origBytes = await fs.readFile(t.abs);
     await loadXlsx(wb, origBytes);
@@ -318,7 +343,8 @@ export async function saveUniverFile(input: SaveUniverInput): Promise<SaveUniver
     outBuf = Buffer.from(await wb.xlsx.writeBuffer());
     // ExcelJS không ghi biểu đồ → chép biểu đồ của file gốc sang (dời tham chiếu, làm mới số liệu cache).
     const read = excelJsReader(wb);
-    const kept = await keepCharts(origBytes, outBuf, read, sanitizeChartRefs(input.chartRefs));
+    const chartChanges = sanitizeChartChanges(input.chartChanges, wb.worksheets.map((w) => w.name));
+    const kept = await keepCharts(origBytes, outBuf, read, sanitizeChartRefs(input.chartRefs), chartChanges);
     if (kept !== outBuf) {
       outBuf = Buffer.from(kept);
       charts = await readXlsxCharts(outBuf, read);

@@ -41,6 +41,11 @@ export interface SheetChart {
   series: ChartSeries[];
   /** Ô góc trên-trái nơi biểu đồ đặt (vd "E2"), nếu biết. */
   anchor?: string;
+  /** Cùng ô đó dạng số (0-based) — để sửa vị trí. */
+  col?: number;
+  row?: number;
+  /** Có chú thích (legend). */
+  legend?: boolean;
   /** Kích thước gần đúng (px) theo anchor, để giữ tỉ lệ. */
   width?: number;
   height?: number;
@@ -222,22 +227,22 @@ function parseChart(root: El, sheet: string, read: CellReader): Omit<SheetChart,
   }
   if (val(kid(chart, 'autoTitleDeleted')) === '1' && !titleEl) title = '';
 
-  return { sheet, title, kind, rawType, grouping: val(kid(g, 'grouping')) ?? 'standard', series };
+  return { sheet, title, kind, rawType, grouping: val(kid(g, 'grouping')) ?? 'standard', series, legend: !!kid(chart, 'legend') };
 }
 
 // ── Vị trí trong sheet ──────────────────────────────────────────────────────
 
 const EMU_PX = 9525;
 
-function anchorInfo(a: El): { anchor?: string; width?: number; height?: number } {
+function anchorInfo(a: El): { anchor?: string; col?: number; row?: number; width?: number; height?: number } {
   const from = kid(a, 'from');
   const to = kid(a, 'to');
   const ext = kid(a, 'ext');
   const num = (e: El | null, n: string) => Number(kid(e, n)?.textContent ?? NaN);
-  const out: { anchor?: string; width?: number; height?: number } = {};
+  const out: { anchor?: string; col?: number; row?: number; width?: number; height?: number } = {};
   if (from) {
     const c = num(from, 'col'), r = num(from, 'row');
-    if (Number.isFinite(c) && Number.isFinite(r)) out.anchor = `${colName(c)}${r + 1}`;
+    if (Number.isFinite(c) && Number.isFinite(r)) { out.anchor = `${colName(c)}${r + 1}`; out.col = c; out.row = r; }
   }
   if (ext) {
     const cx = Number(ext.getAttribute('cx')), cy = Number(ext.getAttribute('cy'));

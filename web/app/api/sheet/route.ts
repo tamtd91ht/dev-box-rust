@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, result: await openUniverFile(body.path) });
       case 'saveUniver': {
         try {
-          const result = await saveUniverFile({ path: body.path, mtimeMs: body.mtimeMs, patch: body.patch, grid: body.grid, chartRefs: body.chartRefs });
+          const result = await saveUniverFile({ path: body.path, mtimeMs: body.mtimeMs, patch: body.patch, grid: body.grid, chartRefs: body.chartRefs, chartChanges: body.chartChanges });
           return NextResponse.json({ ok: true, result });
         } catch (err) {
           const msg = (err as Error).message || 'save refused';

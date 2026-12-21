@@ -12,6 +12,7 @@ import path from 'node:path';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { orphanMedia } from '../lib/xlsxChartKeep';
+import { onlyTitleDiffers, shortRef, specFromChart, specFromSelection, validateSpec } from '../lib/chartSpec';
 
 const dir = path.join(os.tmpdir(), `chart-keep-${Date.now()}`);
 let n = 0;
@@ -183,6 +184,110 @@ async function main() {
   await ok('mở lại: biểu đồ đường, số liệu mới', () => {
     assert.equal(B1.charts?.[0].kind, 'line');
     assert.deepEqual(B1.charts![0].series[0].values, [15, 20]);
+  });
+
+  console.log('D. sửa / xoá / dời / thêm biểu đồ trong app');
+  const noCells = { sheets: [] };
+  // Chỉ đổi tiêu đề → giữ định dạng gốc (formatCode #,##0 của file kiểu Excel còn nguyên).
+  const d = path.join(dir, 'd.xlsx');
+  await fileB(d);
+  const D0 = await openUniverFile(d);
+  const specD = specFromChart(D0.charts![0])!;
+  await saveUniverFile({ path: d, mtimeMs: D0.mtimeMs, patch: noCells, chartChanges: [{ id: D0.charts![0].id, sheet: 'Doanh thu', spec: { ...specD, title: 'Tiêu đề mới' }, titleOnly: true }] });
+  const D1 = await openUniverFile(d);
+  await ok('chỉ đổi tiêu đề (không sửa ô nào): tiêu đề mới, định dạng gốc giữ nguyên', async () => {
+    assert.equal(D1.charts![0].title, 'Tiêu đề mới');
+    assert.equal(D1.charts![0].kind, 'line');
+    const [x] = await chartXml(await zipOf(d));
+    assert.match(x, /<c:formatCode>#,##0<\/c:formatCode>/);
+    assert.equal((x.match(/<c:title>/g) ?? []).length, 1);
+  });
+  // Đổi loại + màu + thêm chuỗi → dựng lại biểu đồ.
+  const specD2 = { ...specFromChart(D1.charts![0])!, kind: 'column' as const, legend: true };
+  specD2.series = [{ ...specD2.series[0], color: '#FF0000' }, { name: 'Gấp đôi', cat: "'Doanh thu'!$A$2:$A$4", val: "'Doanh thu'!B2:B4" }];
+  await saveUniverFile({ path: d, mtimeMs: D1.mtimeMs, patch: noCells, chartChanges: [{ id: D1.charts![0].id, sheet: 'Doanh thu', spec: specD2 }] });
+  const D2 = await openUniverFile(d);
+  await ok('đổi loại / màu / thêm chuỗi: đọc lại đúng như đã sửa', () => {
+    const c = D2.charts![0];
+    assert.equal(c.kind, 'column');
+    assert.equal(c.title, 'Tiêu đề mới');
+    assert.equal(c.legend, true);
+    assert.equal(c.series.length, 2);
+    assert.equal(c.series[0].color, '#FF0000');
+    assert.equal(c.series[1].name, 'Gấp đôi');
+    assert.deepEqual(c.series[1].values, [10, 20, 30]);
+    assert.deepEqual(c.series[1].categories, ['T1', 'T2', 'T3']);
+  });
+  // Dời vị trí, rồi thêm biểu đồ mới vào sheet đang có drawing + sheet chưa có drawing.
+  await saveUniverFile({
+    path: d, mtimeMs: D2.mtimeMs, patch: noCells, chartChanges: [
+      { id: D2.charts![0].id, sheet: 'Doanh thu', pos: { col: 10, row: 3 } },
+      { sheet: 'Doanh thu', pos: { col: 4, row: 25 }, spec: { title: 'Tròn', kind: 'pie', grouping: 'standard', legend: true, series: [{ nameRef: "'Doanh thu'!$B$1", cat: 'A2:A4', val: 'B2:B4' }] } },
+      { sheet: 'Khác', pos: { col: 2, row: 1 }, spec: { title: 'Ở sheet khác', kind: 'scatter', grouping: 'standard', legend: false, series: [{ name: 'XY', cat: "'Doanh thu'!B2:B4", val: "'Doanh thu'!B2:B4" }] } },
+    ],
+  });
+  const D3 = await openUniverFile(d);
+  await ok('dời vị trí + thêm 2 biểu đồ (sheet có drawing / chưa có drawing)', () => {
+    assert.equal(D3.charts!.length, 3);
+    const moved = D3.charts!.find((c) => c.kind === 'column')!;
+    assert.equal(moved.anchor, 'K4');
+    const pie = D3.charts!.find((c) => c.kind === 'pie')!;
+    assert.equal(pie.anchor, 'E26');
+    assert.equal(pie.series[0].name, 'Số');
+    assert.deepEqual(pie.series[0].values, [10, 20, 30]);
+    const xy = D3.charts!.find((c) => c.sheet === 'Khác')!;
+    assert.equal(xy.kind, 'scatter');
+    assert.equal(xy.legend, false);
+    assert.deepEqual(xy.series[0].values, [10, 20, 30]);
+  });
+  await ok('file sau khi thêm: ExcelJS đọc được, ảnh còn, [Content_Types] khai đủ', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await fs.readFile(d) as unknown as ArrayBuffer);
+    assert.equal(wb.getWorksheet('Doanh thu')!.getImages().length, 1);
+    const z = await zipOf(d);
+    const t = await z.file('[Content_Types].xml')!.async('string');
+    for (const x of Object.keys(z.files).filter((n) => /^xl\/(charts\/chart|drawings\/drawing)[^/]*\.xml$/.test(n))) assert.ok(t.includes(`PartName="/${x}"`), `thiếu khai ${x}`);
+    for (const pn of [...t.matchAll(/PartName="\/([^"]+)"/g)].map((m) => m[1])) assert.ok(z.file(pn), `khai part không có: ${pn}`);
+  });
+  // Xoá biểu đồ ở sheet đầu: ảnh chung drawing phải còn.
+  await saveUniverFile({ path: d, mtimeMs: D3.mtimeMs, patch: noCells, chartChanges: D3.charts!.filter((c) => c.sheet === 'Doanh thu').map((c) => ({ id: c.id, sheet: c.sheet, delete: true })) });
+  const D4 = await openUniverFile(d);
+  await ok('xoá biểu đồ: hết biểu đồ ở sheet đó, ảnh chung drawing vẫn còn, không sót part chart', async () => {
+    assert.deepEqual(D4.charts!.map((c) => c.sheet), ['Khác']);
+    const z = await zipOf(d);
+    assert.equal(Object.keys(z.files).filter((x) => /^xl\/charts\/chart[^/]*\.xml$/.test(x)).length, 1);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await fs.readFile(d) as unknown as ArrayBuffer);
+    assert.equal(wb.getWorksheet('Doanh thu')!.getImages().length, 1);
+  });
+  await ok('từ chối: vùng sai, sheet không có, xoá biểu đồ chưa có', async () => {
+    const st = await fs.stat(d);
+    const run = (chartChanges: unknown) => saveUniverFile({ path: d, mtimeMs: st.mtimeMs, patch: noCells, chartChanges });
+    await assert.rejects(() => run([{ sheet: 'Khác', spec: { kind: 'column', series: [{ val: 'không phải ô' }] } }]), /không phải vùng ô/);
+    await assert.rejects(() => run([{ sheet: 'Không có', spec: { kind: 'column', series: [{ val: 'B2:B3' }] } }]), /không có trong file/);
+    await assert.rejects(() => run([{ sheet: 'Khác', delete: true }]), /xoá biểu đồ chưa có/);
+    await assert.rejects(() => run([{ sheet: 'Khác', spec: { kind: 'radar', series: [{ val: 'B2:B3' }] } }]), /Loại biểu đồ/);
+  });
+  await ok('khung sửa: chỉ gõ lại tiêu đề → nhận ra là "chỉ đổi tiêu đề" (file openpyxl: B1 không có $)', async () => {
+    const e = path.join(dir, 'e.xlsx');
+    await fileA(e);
+    const c = (await openUniverFile(e)).charts![0];
+    const orig = validateSpec(specFromChart(c)!, c.sheet);
+    // Như ChartEditor: ô nhập hiện vùng rút gọn, tên từ ô hiện "=B1", màu chỉ ghi khi có sẵn / người dùng chọn.
+    const edited = validateSpec({
+      ...orig, title: 'Mới',
+      series: orig.series.map((s) => ({ ...(s.nameRef ? { nameRef: shortRef(s.nameRef, c.sheet) } : { name: s.name }), cat: shortRef(s.cat, c.sheet), val: shortRef(s.val, c.sheet), ...(s.color ? { color: s.color } : {}) })),
+    }, c.sheet);
+    assert.ok(onlyTitleDiffers(orig, edited), JSON.stringify({ orig, edited }));
+  });
+  await ok('biểu đồ mới từ vùng chọn (như Excel): hàng đầu là tên chuỗi, cột đầu là nhãn', () => {
+    const grid = [['Tháng', 'HN', 'HCM'], ['T1', 1, 2], ['T2', 3, 4]];
+    const sp = specFromSelection('Doanh thu', { startRow: 0, endRow: 2, startColumn: 0, endColumn: 2 }, (r, c) => grid[r]?.[c]);
+    assert.ok(sp);
+    assert.deepEqual(sp!.series.map((s) => [s.nameRef, s.cat, s.val]), [
+      ["'Doanh thu'!$B$1", "'Doanh thu'!$A$2:$A$3", "'Doanh thu'!$B$2:$B$3"],
+      ["'Doanh thu'!$C$1", "'Doanh thu'!$A$2:$A$3", "'Doanh thu'!$C$2:$C$3"],
+    ]);
   });
 
   await fs.rm(dir, { recursive: true, force: true });

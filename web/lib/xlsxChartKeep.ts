@@ -15,6 +15,8 @@
 import JSZip from 'jszip';
 import { resolveTarget } from './xlsxRepair';
 import { drawingChartParts, readRef, readRels, sheetParts, type CellReader } from './xlsxCharts';
+import type { ChartChange, ChartPos, ChartSpec } from './chartSpec';
+import { anchorXml, chartXml, CT_CHART, CT_DRAWING, drawingXml, REL_CHART, replaceTitle } from './xlsxChartWrite';
 
 /** Công thức cũ → mới cho từng chart (id = part trong file gốc). null = vùng đã bị xoá hết (#REF!). */
 export type ChartRefEdits = Record<string, Record<string, string | null>>;
@@ -146,13 +148,46 @@ export async function orphanMedia(z: JSZip): Promise<string[]> {
   return Object.keys(z.files).filter((n) => /^xl\/media\/[^/]+$/.test(n) && !z.files[n].dir && !referenced.has(n));
 }
 
+const ANCHOR_RE = /<((?:[\w.-]+:)?)(twoCellAnchor|oneCellAnchor|absoluteAnchor)\b[\s\S]*?<\/\1\2>/g;
+
+/** Trong drawing gốc: gỡ anchor của biểu đồ bị xoá, dời anchor của biểu đồ đổi vị trí (giữ nguyên cỡ). */
+export function editDrawingXml(xml: string, rels: Map<string, string>, deleted: Set<string>, moved: Map<string, ChartPos>): string {
+  return xml.replace(ANCHOR_RE, (anchor, p: string) => {
+    const rid = /<(?:[\w.-]+:)?chart\b[^>]*?\b[\w.-]+:id="([^"]+)"/.exec(anchor)?.[1];
+    const part = rid ? rels.get(rid) : undefined;
+    if (!part) return anchor;
+    if (deleted.has(part)) return '';
+    const pos = moved.get(part);
+    if (!pos) return anchor;
+    const num = (block: string, tag: string) => Number(new RegExp(`<${p}${tag}>(\\d+)<\/${p}${tag}>`).exec(block)?.[1] ?? NaN);
+    const from = new RegExp(`<${p}from>[\\s\\S]*?<\/${p}from>`).exec(anchor)?.[0];
+    if (!from) return anchor;
+    const dc = pos.col - num(from, 'col'), dr = pos.row - num(from, 'row');
+    if (!Number.isFinite(dc) || !Number.isFinite(dr)) return anchor;
+    const shift = (block: string) => block
+      .replace(new RegExp(`<${p}col>(\\d+)<\/${p}col>`), (_m, v: string) => `<${p}col>${Math.max(0, Number(v) + dc)}</${p}col>`)
+      .replace(new RegExp(`<${p}row>(\\d+)<\/${p}row>`), (_m, v: string) => `<${p}row>${Math.max(0, Number(v) + dr)}</${p}row>`);
+    let outA = anchor.replace(from, shift(from));
+    const to = new RegExp(`<${p}to>[\\s\\S]*?<\/${p}to>`).exec(outA)?.[0];
+    if (to) outA = outA.replace(to, shift(to));
+    return outA;
+  });
+}
+
 /**
- * Chép biểu đồ của file gốc sang bản ExcelJS vừa ghi. `read` đọc ô của workbook SAU khi lưu (để làm cache).
- * Trả bytes mới, hoặc nguyên `out` nếu file gốc không có biểu đồ.
+ * Chép biểu đồ của file gốc sang bản ExcelJS vừa ghi, áp các thay đổi người dùng làm trong app (`changes`: sửa /
+ * xoá / dời / thêm biểu đồ). `read` đọc ô của workbook SAU khi lưu (để làm cache).
+ * Trả bytes mới, hoặc nguyên `out` nếu không có biểu đồ nào để giữ / thêm.
  */
-export async function keepCharts(orig: Uint8Array, out: Uint8Array, read: CellReader, edits: ChartRefEdits = {}): Promise<Uint8Array> {
+export async function keepCharts(
+  orig: Uint8Array, out: Uint8Array, read: CellReader, edits: ChartRefEdits = {}, changes: ChartChange[] = [],
+): Promise<Uint8Array> {
   const oz = await JSZip.loadAsync(orig);
-  if (!Object.keys(oz.files).some((n) => /^xl\/charts\/[^/]+\.xml$/.test(n))) return out;
+  const added = changes.filter((c) => !c.id && !c.delete && c.spec);
+  if (!added.length && !Object.keys(oz.files).some((n) => /^xl\/charts\/[^/]+\.xml$/.test(n))) return out;
+  const deleted = new Set(changes.filter((c) => c.id && c.delete).map((c) => c.id!));
+  const replaced = new Map(changes.filter((c) => c.id && !c.delete && c.spec).map((c) => [c.id!, c] as const));
+  const moved = new Map(changes.filter((c) => c.id && !c.delete && c.pos).map((c) => [c.id!, c.pos!] as const));
   const nz = await JSZip.loadAsync(out);
   const used = new Set(Object.keys(nz.files));
   const oTypes = parseTypes(await oz.file('[Content_Types].xml')?.async('string') ?? '');
@@ -175,7 +210,13 @@ export async function keepCharts(orig: Uint8Array, out: Uint8Array, read: CellRe
     copied.set(src, dst);
     let data: string | Uint8Array = await f.async('uint8array');
     if (chartSheet != null && /^xl\/charts\/[^/]+\.xml$/.test(src)) {
-      data = refreshChartXml(await f.async('string'), chartSheet, read, edits[src]);
+      const ch = replaced.get(src);
+      data = ch?.spec && !ch.titleOnly
+        // Sửa loại / chuỗi / màu…: dựng lại cả biểu đồ từ spec (tham chiếu đã là toạ độ hiện tại → không dời nữa).
+        ? refreshChartXml(chartXml(ch.spec), chartSheet, read, undefined)
+        : refreshChartXml(ch?.spec ? replaceTitle(await f.async('string'), ch.spec.title) : await f.async('string'), chartSheet, read, edits[src]);
+    } else if (chartSheet != null && /^xl\/drawings\/[^/]+\.xml$/.test(src) && (deleted.size || moved.size)) {
+      data = editDrawingXml(await f.async('string'), await readRels(oz, src), deleted, moved);
     }
     nz.file(dst, data);
     // Content type: Override của part gốc, hoặc Default theo đuôi (thêm vào nếu file mới chưa có).
@@ -199,6 +240,7 @@ export async function keepCharts(orig: Uint8Array, out: Uint8Array, read: CellRe
         const target = /\bTarget="([^"]*)"/.exec(tag)?.[1];
         if (!target) continue;
         const childSrc = resolveTarget(dirOf(src), unesc(target));
+        if (deleted.has(childSrc)) { rels = rels.replace(tag, ''); continue; }
         const childDst = await copyPart(childSrc, chartSheet);
         if (!childDst) { rels = rels.replace(tag, ''); continue; }
         rels = rels.replace(tag, tag.replace(/\bTarget="[^"]*"/, `Target="${esc(relPath(dirOf(dst), childDst))}"`));
@@ -248,6 +290,54 @@ export async function keepCharts(orig: Uint8Array, out: Uint8Array, read: CellRe
     nz.file(ns.part, insertDrawing(nSheetXml, rId));
     changed = true;
   }
+  // Biểu đồ MỚI: nối vào drawing hiện có của sheet (bản gốc vừa chép, hoặc drawing ảnh ExcelJS ghi), không có thì
+  // tạo drawing mới.
+  const bySheet = new Map<string, ChartChange[]>();
+  for (const c of added) bySheet.set(c.sheet, [...(bySheet.get(c.sheet) ?? []), c]);
+  for (const [sheet, list] of bySheet) {
+    const ns = nSheets.find((s) => s.name === sheet);
+    if (!ns) continue;
+    let nSheetXml = await nz.file(ns.part)!.async('string');
+    const nRelsName = relsOf(ns.part);
+    let nRels = (await nz.file(nRelsName)?.async('string')) ?? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+    const nDid = /<(?:\w+:)?drawing\b[^>]*?\b(?:r|\w+):id="([^"]+)"/.exec(nSheetXml)?.[1];
+    const relTag = nDid ? new RegExp(`<Relationship\\b[^>]*\\bId="${nDid}"[^>]*/>`).exec(nRels)?.[0] : undefined;
+    const t = relTag && /\bTarget="([^"]*)"/.exec(relTag)?.[1];
+    let drawing = t ? resolveTarget(dirOf(ns.part), unesc(t)) : '';
+    let dXml: string;
+    if (drawing && nz.file(drawing)) {
+      dXml = await nz.file(drawing)!.async('string');
+    } else {
+      drawing = freshName(used, 'xl/drawings/drawing1.xml');
+      dXml = drawingXml('');
+      addOverride(drawing, CT_DRAWING);
+      let n = 1;
+      while (new RegExp(`\\bId="rIdChart${n}"`).test(nRels)) n++;
+      nRels = nRels.replace('</Relationships>', `<Relationship Id="rIdChart${n}" Type="${REL_DRAWING}" Target="${esc(relPath(dirOf(ns.part), drawing))}"/></Relationships>`);
+      nSheetXml = insertDrawing(nSheetXml.replace(/<(?:\w+:)?drawing\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:\w+:)?drawing>)/, ''), `rIdChart${n}`);
+      nz.file(nRelsName, nRels);
+      nz.file(ns.part, nSheetXml);
+    }
+    const dRelsName = relsOf(drawing);
+    let dRels = (await nz.file(dRelsName)?.async('string')) ?? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+    let shapeId = Math.max(0, ...[...dXml.matchAll(/<(?:[\w.-]+:)?cNvPr\b[^>]*\bid="(\d+)"/g)].map((m) => Number(m[1])));
+    let anchors = '';
+    for (const c of list) {
+      const part = freshName(used, 'xl/charts/chart1.xml');
+      nz.file(part, refreshChartXml(chartXml(c.spec as ChartSpec), sheet, read, undefined));
+      addOverride(part, CT_CHART);
+      let k = 1;
+      while (new RegExp(`\\bId="rIdNewChart${k}"`).test(dRels)) k++;
+      dRels = dRels.replace('</Relationships>', `<Relationship Id="rIdNewChart${k}" Type="${REL_CHART}" Target="${esc(relPath(dirOf(drawing), part))}"/></Relationships>`);
+      anchors += anchorXml(c.pos ?? { col: 0, row: 0 }, `rIdNewChart${k}`, ++shapeId);
+    }
+    dXml = dXml.replace(/<\/((?:[\w.-]+:)?)wsDr>\s*$/, (m) => anchors + m);
+    nz.file(drawing, dXml);
+    nz.file(dRelsName, dRels);
+    used.add(dRelsName);
+    changed = true;
+  }
+
   if (!changed) return out;
   for (const m of await orphanMedia(nz)) { nz.remove(m); dropOverride(m); }
   nz.file('[Content_Types].xml', typesXml);

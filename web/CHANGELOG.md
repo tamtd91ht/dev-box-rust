@@ -8,6 +8,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Excel › Sửa, thêm, xoá biểu đồ ngay trong app.** Mỗi thẻ trong ngăn "📊 Biểu đồ" có ✎ (sửa) và 🗑 (xoá); nút
+  "+ Mới" tạo biểu đồ từ vùng đang chọn trên lưới, như Excel: hàng đầu toàn chữ thành tên chuỗi, cột đầu có chữ thành
+  nhãn, mỗi cột còn lại một chuỗi (vùng rộng hơn cao thì mỗi dòng một chuỗi), đặt cạnh phải vùng chọn. Khung sửa
+  (`components/sheet/ChartEditor.tsx`): tiêu đề, loại (cột, thanh ngang, đường, vùng, tròn, vành khuyên, phân tán),
+  xếp chuỗi (cạnh nhau / chồng / chồng 100%), chú thích, ô góc trên-trái, nhãn trục, và từng chuỗi (tên chữ hoặc `=B1`,
+  vùng số liệu, màu); ô vùng nào cũng có ⌖ lấy vùng đang chọn. Sửa xong chỉ đổi trong app (dấu ● trên thẻ, tính vào
+  số thay đổi chưa lưu); bấm Lưu mới ghi vào file — lưu được cả khi chỉ đổi biểu đồ, không sửa ô nào. Ghi ở
+  `lib/xlsxChartKeep.ts`: xoá = gỡ anchor khỏi drawing (ảnh chung drawing giữ nguyên) và không chép part chart; dời =
+  sửa from/to của anchor, giữ cỡ; chỉ đổi tiêu đề = thay `<c:title>` ngay trong XML gốc (giữ mọi định dạng); đổi thứ
+  khác = dựng lại chart từ spec (`lib/xlsxChartWrite.ts`, theo kiểu mặc định của Excel); thêm mới = nối anchor vào
+  drawing đang có của sheet, chưa có thì tạo drawing mới. Spec dùng chung client/server ở `lib/chartSpec.ts`, server
+  kiểm lại toàn bộ (vùng ô, sheet có thật, loại hợp lệ, tối đa 50 chuỗi / 200 thay đổi). Vùng đã sửa vẫn dời theo
+  chèn / xoá / kéo dòng-cột xảy ra SAU lúc sửa. Đã kiểm: `check:xlsx-chart-keep` lên 23 ca (đổi tiêu đề giữ
+  `formatCode` gốc; đổi loại + màu + thêm chuỗi; dời + thêm vào sheet có / chưa có drawing; xoá mà ảnh còn; từ chối
+  dữ liệu sai; khung sửa chỉ gõ tiêu đề vẫn nhận là "chỉ đổi tiêu đề"; tạo từ vùng chọn), các check cũ, build, và
+  render thử ngăn + khung sửa bằng `react-dom/server` với file thật. Chưa bấm thử trong app (gõ, ⌖, lưu) và chưa
+  mở file đã sửa bằng Excel thật. Chưa có: kéo thả / đổi cỡ biểu đồ bằng chuột, nhãn dữ liệu, tiêu đề trục, màu
+  từng miếng của biểu đồ tròn.
 - **Excel › Hiện biểu đồ gốc của file Excel + sửa lỗi "Không parse được file Excel: Cannot read properties of
   undefined (reading 'anchors')" khi file có biểu đồ.** File do openpyxl (và công cụ ghi drawing không tiền tố
   `xdr:`) xuất ra làm ExcelJS vỡ ngay lúc nạp; `lib/xlsxRepair.ts` giờ nhận ra drawing đó và gỡ khỏi bản nạp trong

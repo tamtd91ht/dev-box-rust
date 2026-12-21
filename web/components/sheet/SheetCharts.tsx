@@ -6,7 +6,7 @@
 // (`refs`), ở đây đọc lại các vùng đó từ Univer sau mỗi đợt thay đổi giá trị. Lưu từ app vẫn không ghi lại biểu đồ
 // (ExcelJS không hỗ trợ).
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { SheetChart, ChartSeries } from '@/lib/xlsxCharts';
 import { parseRef } from '@/lib/chartRef';
 import type { UniverHandle } from './UniverSheet';
@@ -249,7 +249,17 @@ function Scatter({ chart }: { chart: SheetChart }) {
 
 const Empty = () => <div className="xl-chart-empty">Biểu đồ không có số liệu đọc được.</div>;
 
-function ChartCard({ chart }: { chart: SheetChart }) {
+/** Nút sửa/xoá trên mỗi thẻ (chỉ khi file ghi được). */
+export interface ChartActions {
+  onEdit: (c: SheetChart) => void;
+  onDelete: (c: SheetChart) => void;
+  /** Biểu đồ này sửa được không (loại lạ / chuỗi không có vùng ô thì chỉ xoá được). */
+  editable: (c: SheetChart) => boolean;
+  /** Đã sửa trong app mà chưa lưu. */
+  pending: (c: SheetChart) => boolean;
+}
+
+function ChartCard({ chart, actions }: { chart: SheetChart; actions?: ChartActions }) {
   const hasData = chart.series.some((s) => s.values.some((v) => v != null));
   const pie = chart.kind === 'pie' || chart.kind === 'doughnut';
   // Radar / loại chưa hỗ trợ: vẽ tạm dạng cột để vẫn xem được số liệu.
@@ -261,7 +271,15 @@ function ChartCard({ chart }: { chart: SheetChart }) {
     <figure className="xl-chart-card">
       <figcaption>
         <b>{chart.title || 'Biểu đồ'}</b>
+        {actions?.pending(chart) && <span className="xl-chart-pending" title="Đã sửa, chưa lưu vào file">●</span>}
         {chart.anchor && <span className="xl-chart-at">ô {chart.anchor}</span>}
+        {actions && (
+          <span className="xl-chart-btns">
+            <button type="button" onClick={() => actions.onEdit(chart)} disabled={!actions.editable(chart)}
+              title={actions.editable(chart) ? 'Sửa biểu đồ' : 'Biểu đồ này không sửa được trong app (loại lạ hoặc số liệu không lấy từ vùng ô) — chỉ xoá được'}>✎</button>
+            <button type="button" onClick={() => actions.onDelete(chart)} title="Xoá biểu đồ">🗑</button>
+          </span>
+        )}
       </figcaption>
       {!hasData ? <Empty /> : pie ? <Pie chart={shown} /> : shown.kind === 'scatter' ? <Scatter chart={shown} /> : <Cartesian chart={shown} />}
       <Legend items={pie && legend.length === 1 ? [] : legend} />
@@ -274,8 +292,21 @@ function ChartCard({ chart }: { chart: SheetChart }) {
  * Ngăn biểu đồ bên phải lưới. `sheet` = tên sheet đang mở (null = chưa biết → hiện tất cả). `api` = Univer đã sẵn
  * sàng → số liệu theo lưới hiện tại; null → số liệu lúc mở file.
  */
-export default function SheetCharts({ charts, sheet, api }: { charts: SheetChart[]; sheet: string | null; api: Api | null }) {
-  const [open, setOpen] = useState(true);
+export default function SheetCharts({ charts, sheet, api, actions, onAdd, editor, defaultOpen = true }: {
+  charts: SheetChart[];
+  sheet: string | null;
+  api: Api | null;
+  /** Có = cho sửa / xoá (file .xlsx, ghi được). */
+  actions?: ChartActions;
+  /** Có = nút "+ Biểu đồ mới". */
+  onAdd?: () => void;
+  /** Khung sửa đang mở — hiện thay danh sách. */
+  editor?: ReactNode;
+  /** Mở sẵn ngăn (file không có biểu đồ thì để thu gọn). */
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  useEffect(() => { if (editor) setOpen(true); }, [editor]);
   /** Tăng sau mỗi đợt đổi giá trị ô (gõ, dán, xoá, công thức tính lại) — gom 250 ms rồi đọc lại một lần. */
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -307,13 +338,18 @@ export default function SheetCharts({ charts, sheet, api }: { charts: SheetChart
     <aside className="xl-charts" aria-label="Biểu đồ trong sheet">
       <header>
         <span>📊 Biểu đồ {sheet != null && <>— {sheet}</>} ({mine.length})</span>
+        {onAdd && !editor && <button type="button" className="xl-charts-add" onClick={onAdd} title="Tạo biểu đồ từ vùng đang chọn trên lưới">+ Mới</button>}
         <button type="button" onClick={() => setOpen(false)} title="Ẩn ngăn biểu đồ" aria-label="Ẩn ngăn biểu đồ">×</button>
       </header>
       <div className="xl-charts-list">
-        {mine.map((c, i) => <ChartCard key={`${c.sheet}-${i}`} chart={c} />)}
-        {!mine.length && <div className="xl-chart-empty">Sheet này không có biểu đồ.{others ? ` ${others} biểu đồ ở sheet khác.` : ''}</div>}
+        {editor ?? (
+          <>
+            {mine.map((c) => <ChartCard key={c.id} chart={c} actions={actions} />)}
+            {!mine.length && <div className="xl-chart-empty">Sheet này không có biểu đồ.{others ? ` ${others} biểu đồ ở sheet khác.` : ''}{onAdd ? ' Chọn vùng số liệu trên lưới rồi bấm “+ Mới”.' : ''}</div>}
+          </>
+        )}
       </div>
-      <footer>{api ? 'Cập nhật theo ô đang sửa' : 'Số liệu lúc mở file'} · lưu từ app không giữ biểu đồ</footer>
+      <footer>{api ? 'Cập nhật theo ô đang sửa' : 'Số liệu lúc mở file'}{actions ? ' · sửa xong bấm Lưu để ghi vào file' : ''}</footer>
     </aside>
   );
 }
