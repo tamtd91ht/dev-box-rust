@@ -8,6 +8,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Công việc › Team: dashboard cam kết của cả team (bước 1 — nhập tay).** Tab con mới 👥 Team: mỗi
+  người một hàng trên trục thời gian 4 / 8 / 12 tuần, để trước khi nhận việc mới biết ngay có đụng
+  cam kết nào không.
+  - Đơn vị là CAM KẾT, không phải task hằng ngày: "việc có mốc" (ngày công bước 0,5 + hạn) hoặc
+    "sprint" (% thời gian suốt một khoảng). Cờ 🔒 cam kết cứng và ⚡ việc chen ngang. Hạn tự tính
+    theo ngày làm việc ("2 ngày từ ngày 11" = hết ngày 12; bắt đầu rơi vào ngày nghỉ thì dời sang
+    ngày làm việc kế), sửa tay được. Giữ hạn gốc + đếm số lần dời hạn.
+  - Thành viên: tên, vai trò, tên gọi khác, số ngày làm việc/tuần, % dự phòng cho việc chen ngang
+    (mặc định 5 ngày, 20%). Không xoá được người còn cam kết — bỏ tick "đang hoạt động" thay vào.
+  - Dải tải theo tuần: công còn lại rải đều trên ngày làm việc còn lại, so với sức chứa đã trừ dự
+    phòng; việc chen ngang ăn vào dự phòng trước. ≤85% / 85–100% / >100% (luôn kèm số, không chỉ màu).
+  - Cảnh báo: quá hạn, dự báo trễ (xếp lịch thử: sprint → chen ngang → cam kết cứng → hạn gần),
+    tuần quá tải, nhiều mốc dồn vào cùng / hai ngày liền nhau.
+  - "＋ Thử nhận việc": hộp nhập tính ngay ảnh hưởng trước khi lưu — tải các tuần trước → sau, việc
+    đang nhập có kịp hạn không, việc nào khác bị đẩy trễ. App chỉ hiện ra, không tự dời hạn.
+  - Lưu như Nhiệm vụ trọng tâm: Mongo nếu tab Công việc đã cấu hình (`devbox_team_members`,
+    `devbox_team_commits`), không thì `configs/workteam.json`. Action `team-*` trong `/api/work`.
+  `npm run check:team` (21 kiểm tra: ngày làm việc, tải, dự báo trễ, cảnh báo, what-if, kho local).
+  CHƯA làm: đồng bộ Jira, nhập bằng câu chữ (LLM), quét nhóm Zalo, thống kê việc chen ngang, trùng
+  ngày nghỉ / sự kiện, đưa dữ liệu local lên Mongo, nút dời hạn ngay trong hộp ảnh hưởng. Công còn
+  lại là ƯỚC (không có ô nhập tiến độ). CHƯA thử với kho Mongo thật (chỉ kho file).
 - **Ảnh › Đổi tư thế: lấy MẶT từ một ảnh kèm khác của cùng người (`faceRefNo`).** Ảnh lấy dáng
   thường có mặt cúi / nhỏ / nghiêng nên mặt dán lên lộ ghép. Giờ có thể đưa thêm một ảnh chân dung
   rõ mặt của chính người đó: dáng vẽ theo ảnh lấy dáng, mặt dán lấy từ ảnh chân dung (cả khi người

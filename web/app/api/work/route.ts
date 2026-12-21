@@ -40,6 +40,15 @@
 //     'focus-remove'        { id }                → { ok }
 //     'focus-import-local'  {}                    → { imported }   (file local → Mongo)
 //
+// TEAM (lib/workTeam) — thành viên + cam kết; như Trọng tâm, KHÔNG bị cổng Mongo chặn:
+//     'team-list'            {}                       → { members, commits, storage, localPending }
+//     'team-member-add'      { name, role, aliases, daysPerWeek, bufferPct }  → { member }
+//     'team-member-update'   { id, ...patch }         → { member }
+//     'team-member-remove'   { id }                   → { ok }   (từ chối khi còn cam kết)
+//     'team-commit-add'      { memberId, title, project, kind, start, end?, effort | allocPct, firm, interrupt, ... } → { commit }
+//     'team-commit-update'   { id, ...patch }         → { commit }
+//     'team-commit-remove'   { id }                   → { ok }
+//
 // Phần còn lại gate theo MONGO_TOOL_ENABLED — tính năng sống trên cụm Mongo do người dùng
 // quản lý trong tab Mongo, tắt tool Mongo là tắt luôn chỗ này.
 
@@ -52,6 +61,7 @@ import { listNotes, addNote, updateNote, removeNote } from '@/lib/workNotes';
 import { ensureWorkWatch, getWorkWatchState, runWorkWatchNow } from '@/lib/workWatch';
 import { listLunarReminders, addLunarReminder, updateLunarReminder, removeLunarReminder } from '@/lib/lunarReminders';
 import { listFocus, addFocus, updateFocus, removeFocus, importLocalFocus } from '@/lib/workFocus';
+import { listTeam, addMember, updateMember, removeMember, addCommit, updateCommit, removeCommit } from '@/lib/workTeam';
 
 export const runtime = 'nodejs';
 
@@ -90,6 +100,26 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, result });
     } catch (err) {
       return NextResponse.json({ ok: false, error: (err as Error).message || 'focus operation failed' }, { status: 400 });
+    }
+  }
+
+  // Team: cũng đứng TRƯỚC cổng Mongo — tự chọn Mongo hoặc local.
+  if (action.startsWith('team-')) {
+    try {
+      let result: unknown;
+      switch (action) {
+        case 'team-list': result = await listTeam(); break;
+        case 'team-member-add': result = { member: await addMember(body) }; break;
+        case 'team-member-update': result = { member: await updateMember(body.id, body) }; break;
+        case 'team-member-remove': await removeMember(body.id); result = { ok: true }; break;
+        case 'team-commit-add': result = { commit: await addCommit(body) }; break;
+        case 'team-commit-update': result = { commit: await updateCommit(body.id, body) }; break;
+        case 'team-commit-remove': await removeCommit(body.id); result = { ok: true }; break;
+        default: return NextResponse.json({ ok: false, error: `Unknown action: ${action}` }, { status: 400 });
+      }
+      return NextResponse.json({ ok: true, result });
+    } catch (err) {
+      return NextResponse.json({ ok: false, error: (err as Error).message || 'team operation failed' }, { status: 400 });
     }
   }
 

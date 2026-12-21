@@ -40,6 +40,9 @@
 //     xong trong một TUẦN / THÁNG, có deadline + tag, xem Kanban hoặc bảng. Khác
 //     hai tab trên: dùng được cả khi CHƯA cấu hình Mongo (lưu file local) — vì vậy
 //     thanh tab con luôn hiện, kể cả ở màn cài đặt.
+//   · 👥 Team (components/work/TeamPanel) — cam kết của cả team trên một trục thời
+//     gian, mỗi người một hàng: tải theo tuần, hạn, cảnh báo xung đột. Như Trọng tâm,
+//     dùng được cả khi chưa cấu hình Mongo.
 //
 // ẢNH + FILE (components/work/WorkImages): mô tả task, nội dung ghi chú và ghi
 // chú trọng tâm nhận ảnh / file dán (Ctrl+V) / kéo thả / chọn — nhiều file một
@@ -49,6 +52,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import ConnectionForm from './mongo/ConnectionForm';
 import NotesPanel from './work/NotesPanel';
 import FocusPanel from './work/FocusPanel';
+import TeamPanel from './work/TeamPanel';
 import { useImageAttach, ImageBar, ImageThumbs, RichText } from './work/WorkImages';
 import { listKeyDown, toggleBullets } from './work/listText';
 import { LunarTag, LunarCard, LunarReminderForm, useLunarHover, type LunarReminderInput } from './work/LunarCard';
@@ -993,7 +997,7 @@ function MoveTaskPopup({
 // ── Workspace chính ──────────────────────────────────────────────────────────
 
 /** Hai tab con của workspace — lịch task và kho ghi chú. */
-type Sub = 'tasks' | 'notes' | 'focus';
+type Sub = 'tasks' | 'notes' | 'focus' | 'team';
 
 export default function WorkWorkspace() {
   /** Tab con đang xem. Ghi chú mount lazy (chỉ gọi API khi người dùng mở). */
@@ -1305,6 +1309,8 @@ export default function WorkWorkspace() {
         onClick={() => pickSub('focus')} title="Việc quan trọng phải xong trong tuần / tháng — Kanban hoặc bảng, có deadline và tag">🎯 Nhiệm vụ trọng tâm</button>
       <button role="tab" aria-selected={sub === 'notes'} className={`wk-subtab${sub === 'notes' ? ' on' : ''}`}
         onClick={() => pickSub('notes')} title="Kho ghi chú: tên + tag + nội dung">📝 Ghi chú</button>
+      <button role="tab" aria-selected={sub === 'team'} className={`wk-subtab${sub === 'team' ? ' on' : ''}`}
+        onClick={() => pickSub('team')} title="Cam kết và deadline của cả team — xem ai đang làm gì, tải theo tuần, có xung đột không trước khi nhận việc mới">👥 Team</button>
     </div>
   );
   /** Khung có sẵn thanh tab con — cho các màn thay thế toàn bộ nội dung (cài đặt, chờ tải…). */
@@ -1327,6 +1333,7 @@ export default function WorkWorkspace() {
 
   // Trọng tâm không cần Mongo → đứng TRƯỚC các màn chặn bên dưới.
   if (sub === 'focus') return shell(<FocusPanel action={workAction} onConfigureMongo={configureMongo} />);
+  if (sub === 'team') return shell(<TeamPanel action={workAction} onConfigureMongo={configureMongo} />);
 
   if (enabled === false) {
     return shell(
