@@ -30,8 +30,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   140 tham chiếu với Univer thật — mọi tham chiếu trỏ đúng ô đang giữ giá trị cũ). Kéo một khối ra khỏi giữa vùng
   thì vùng co lại ở chỗ cũ, khối kéo đi không còn trong biểu đồ (giống Excel). Đã kiểm: `check:xlsx-chart-keep` mới (13 ca: file kiểu openpyxl và kiểu Excel có ảnh chung drawing,
   lưu 2 lần liền, vùng dời, ExcelJS đọc lại được), `check:univer-save`, `check:xlsx-repair`, build. Chưa mở file
-  đã lưu bằng Excel thật, chưa bấm thử trong app. Ảnh ExcelJS ghi cho sheet có biểu đồ còn sót lại trong
-  `xl/media` (không ai trỏ tới, chỉ làm file nặng thêm chút).
+  đã lưu bằng Excel thật, chưa bấm thử trong app. Ảnh trong `xl/media` không còn rels nào trỏ tới (bản ExcelJS ghi
+  cho sheet có biểu đồ, bị thay bằng drawing gốc) được xoá khi lưu, kèm khai báo của nó trong `[Content_Types].xml`
+  (`orphanMedia`); ảnh của sheet khác giữ nguyên (`check:xlsx-chart-keep` có ca riêng).
 - **Ảnh › "Làm giúp" nhận tối đa 3 ảnh kèm — ghép nhiều người trong một lượt.** Dưới ô Trợ lý
   đưa lần lượt ảnh riêng của từng người (mỗi ảnh một dòng, ✕ bỏ riêng). Trợ lý nhận
   "anh-kem-1…3" (đều kẻ lưới) và lập mỗi người một bước ghép, ghi ảnh nào bằng `refNo`; vòng

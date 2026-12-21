@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import { orphanMedia } from '../lib/xlsxChartKeep';
 
 const dir = path.join(os.tmpdir(), `chart-keep-${Date.now()}`);
 let n = 0;
@@ -21,11 +22,13 @@ const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
 
 /** Workbook nền: sheet "Doanh thu" (A1:B4) + sheet thứ hai. */
-function baseBook(withImage: boolean) {
+function baseBook(withImage: boolean, otherSheetImage = false) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Doanh thu');
   ws.addRows([['Tháng', 'Số'], ['T1', 10], ['T2', 20], ['T3', 30]]);
-  wb.addWorksheet('Khác').getCell('A1').value = 'x';
+  const other = wb.addWorksheet('Khác');
+  other.getCell('A1').value = 'x';
+  if (otherSheetImage) other.addImage(wb.addImage({ buffer: PNG as never, extension: 'png' }), 'B2:C3');
   if (withImage) ws.addImage(wb.addImage({ buffer: PNG as never, extension: 'png' }), 'H2:I4');
   return wb;
 }
@@ -47,10 +50,11 @@ async function fileA(f: string) {
   await fs.writeFile(f, await z.generateAsync({ type: 'nodebuffer' }));
 }
 
-async function fileB(f: string) {
-  const z = await JSZip.loadAsync(await baseBook(true).xlsx.writeBuffer());
-  // Drawing ExcelJS ghi (có ảnh, `xdr:`) — thêm một biểu đồ vào CHÍNH drawing đó, như file Excel thật.
-  const drawingPart = Object.keys(z.files).find((n) => /^xl\/drawings\/drawing\d+\.xml$/.test(n))!;
+async function fileB(f: string, otherSheetImage = false) {
+  const z = await JSZip.loadAsync(await baseBook(true, otherSheetImage).xlsx.writeBuffer());
+  // Drawing ExcelJS ghi cho sheet 1 (có ảnh, `xdr:`) — thêm một biểu đồ vào CHÍNH drawing đó, như file Excel thật.
+  const sheetRels = await z.file('xl/worksheets/_rels/sheet1.xml.rels')!.async('string');
+  const drawingPart = 'xl/drawings/' + /Target="\.\.\/drawings\/([^"]+)"/.exec(sheetRels)![1];
   const relsPart = drawingPart.replace('xl/drawings/', 'xl/drawings/_rels/') + '.rels';
   await edit(z, drawingPart, (s) => s.replace(/<\/xdr:wsDr>/, `<xdr:twoCellAnchor><xdr:from><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>9</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>20</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="9" name="Chart 9"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${NS}/chart"><c:chart xmlns:c="${NS}/chart" xmlns:r="${R}" r:id="rIdC9"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`));
   await edit(z, relsPart, (s) => s.replace('</Relationships>', `<Relationship Id="rIdC9" Type="${R}/chart" Target="../charts/chart1.xml"/></Relationships>`));
@@ -147,12 +151,34 @@ async function main() {
       assert.ok(zb.file(path.posix.normalize(`xl/drawings/${t}`)), `rels trỏ tới part không có: ${t}`);
     }
   });
+  await ok('xl/media không còn ảnh thừa, [Content_Types] không khai part đã xoá', async () => {
+    const media = Object.keys(zb.files).filter((x) => /^xl\/media\/[^/]+$/.test(x));
+    assert.equal(media.length, 1, media.join(', '));
+    assert.equal((await orphanMedia(zb)).length, 0);
+    const t = await zb.file('[Content_Types].xml')!.async('string');
+    for (const pn of [...t.matchAll(/PartName="\/([^"]+)"/g)].map((m) => m[1])) assert.ok(zb.file(pn), `khai part không có: ${pn}`);
+  });
   await ok('ExcelJS đọc lại file đã lưu (không cần sửa zip), ảnh còn', async () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await fs.readFile(b) as unknown as ArrayBuffer);
     assert.equal(wb.getWorksheet('Doanh thu')!.getImages().length, 1);
     assert.equal(wb.getWorksheet('Doanh thu')!.getCell('B2').value, 15);
   });
+  console.log('C. sheet khác có ảnh riêng (không biểu đồ)');
+  const c = path.join(dir, 'c.xlsx');
+  await fileB(c, true);
+  const C0 = await openUniverFile(c);
+  await saveUniverFile({ path: c, mtimeMs: C0.mtimeMs, patch: patchCell(1, 1, 16) });
+  await ok('ảnh của sheet kia còn nguyên, xl/media vẫn đủ 2 ảnh', async () => {
+    const zc = await zipOf(c);
+    assert.equal(Object.keys(zc.files).filter((x) => /^xl\/media\/[^/]+$/.test(x)).length, 2);
+    assert.equal((await orphanMedia(zc)).length, 0);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await fs.readFile(c) as unknown as ArrayBuffer);
+    assert.equal(wb.getWorksheet('Khác')!.getImages().length, 1);
+    assert.equal(wb.getWorksheet('Doanh thu')!.getImages().length, 1);
+  });
+
   const B1 = await openUniverFile(b);
   await ok('mở lại: biểu đồ đường, số liệu mới', () => {
     assert.equal(B1.charts?.[0].kind, 'line');

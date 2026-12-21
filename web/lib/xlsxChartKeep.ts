@@ -126,6 +126,27 @@ function insertDrawing(sheetXml: string, rId: string): string {
 }
 
 /**
+ * Ảnh trong xl/media/ mà KHÔNG rels nào của gói trỏ tới — sót lại khi thay drawing ExcelJS ghi bằng drawing gốc
+ * (bản gốc mang ảnh riêng của nó). Không ai dùng được nữa, chỉ làm file nặng. Chỉ quét xl/media/: part khác có thể được
+ * tham chiếu theo cách không qua rels.
+ */
+export async function orphanMedia(z: JSZip): Promise<string[]> {
+  const referenced = new Set<string>();
+  for (const name of Object.keys(z.files)) {
+    const m = /^(.*\/)?_rels\/([^/]+)\.rels$/.exec(name);
+    if (!m || z.files[name].dir) continue;
+    const baseDir = (m[1] ?? '').replace(/\/$/, '');
+    const xml = await z.file(name)!.async('string');
+    for (const tag of xml.match(/<Relationship\b[^>]*>/g) ?? []) {
+      if (/TargetMode="External"/.test(tag)) continue;
+      const t = /\bTarget="([^"]*)"/.exec(tag)?.[1];
+      if (t) referenced.add(resolveTarget(baseDir, unesc(t)));
+    }
+  }
+  return Object.keys(z.files).filter((n) => /^xl\/media\/[^/]+$/.test(n) && !z.files[n].dir && !referenced.has(n));
+}
+
+/**
  * Chép biểu đồ của file gốc sang bản ExcelJS vừa ghi. `read` đọc ô của workbook SAU khi lưu (để làm cache).
  * Trả bytes mới, hoặc nguyên `out` nếu file gốc không có biểu đồ.
  */
@@ -228,6 +249,7 @@ export async function keepCharts(orig: Uint8Array, out: Uint8Array, read: CellRe
     changed = true;
   }
   if (!changed) return out;
+  for (const m of await orphanMedia(nz)) { nz.remove(m); dropOverride(m); }
   nz.file('[Content_Types].xml', typesXml);
   return nz.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
