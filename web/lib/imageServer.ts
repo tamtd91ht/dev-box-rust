@@ -2013,8 +2013,27 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
       for (let c = 0; c < 3; c++) gRgb[q + c] = Math.round(gRgb[q + c] * (1 - t) + fRgb[f + c] * t);
     }
   }
-  const outPng = await rawPng(gRgb, gv.w, gv.h, 3);
+  let outPng = await rawPng(gRgb, gv.w, gv.h, 3);
   if (dbg) await fs.writeFile(path.join(dbg, `${tag}-faced.png`), outPng).catch(() => {});
+  // Hoà mặt dán: mặt thật dán lên đầu vẽ lộ viền, nhoè, lệch tông (đo 2026-12-21, mọi lượt). Vẽ lại
+  // NHẸ (0,3) riêng vùng mặt — công cụ cắt vùng ra, phóng ~512 rồi vẽ: liền viền, thêm chi tiết, nét
+  // mặt thật giữ gần nguyên ở mức này. Chỉ trên máy, khi có gói vẽ lại.
+  if (!job.cloud && tgt && toolState('harmonize').ready) {
+    job.stage = 'Hoà khuôn mặt vừa dán';
+    const fm = Buffer.alloc(gv.w * gv.h);
+    for (let q = 0; q < fm.length; q++) fm[q] = tgt[q] > 60 ? 255 : 0;
+    const fdoc = await createDoc(outPng, 'mat-dan.png', '');
+    const hr = await runTask(job, await getBase(), {
+      tool: 'harmonize', doc: fdoc.id, v: 0, mask: await gray(dilate(fm, gv.w, gv.h, 3), gv.w, gv.h).png().toBuffer(),
+      prompt: `${child ? 'young child' : 'person'} face, natural skin, soft even light, sharp focus, realistic photo`,
+      options: { strength: 0.3 }, tag: `${tag}h`, resultOnly: true,
+    }).catch(() => null);
+    if (hr?.image) {
+      outPng = await sharp(hr.image).removeAlpha().png().toBuffer();
+      notes.push('Đổi tư thế: hoà nhẹ khuôn mặt vừa dán (vẽ lại 0,3)');
+      if (dbg) await fs.writeFile(path.join(dbg, `${tag}-faced-blend.png`), outPng).catch(() => {});
+    }
+  }
   const out = await createDoc(outPng, 'dang-dung-mat-that.png', '');
   return { doc: out.id, v: 0 };
 }

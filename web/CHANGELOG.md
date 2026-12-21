@@ -164,6 +164,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: hoà nhẹ khuôn mặt vừa dán.** Mặt thật dán lên đầu vẽ lộ viền, nhoè, lệch tông
+  (mọi lượt đo 2026-12-21). Giờ sau khi dán, vùng da mặt được "Hài hoà" nhẹ (vẽ lại 0,3; công cụ
+  cắt vùng mặt ra phóng ~512 rồi vẽ) để liền viền và thêm chi tiết; ở mức này nét mặt thật giữ gần
+  nguyên. Chỉ trên máy, khi có gói vẽ lại. CHƯA đo trên engine (đang chạy).
 - **Ảnh › Đổi tư thế: quần áo trùng màu da (be, vàng nhạt, kaki) giờ tô đúng màu, giữ dáng.** Tách
   da / vải theo màu không làm được khi vải gần màu da; vẽ lại thì đổi kiểu áo hoặc mất quần. Giờ
   SAM tìm món đồ theo TÊN trên người vừa vẽ ("shirt" / "polo shirt" / "shorts" / "pants"… lấy từ mô
