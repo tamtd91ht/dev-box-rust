@@ -356,6 +356,24 @@ function armIdleTimer(): void {
   s.timer.unref?.();
 }
 
+/** Engine ComfyUI của repo này đang chạy mà không có trong file run (chỉ Windows; nơi khác: null).
+ *  Nhận theo đường dẫn file paths của repo trong dòng lệnh; lấy tiến trình gốc (launcher của venv). */
+function findEngineProcess(): Promise<{ pid: number; port: number } | null> {
+  if (!WIN) return Promise.resolve(null);
+  const ps = "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*main.py --listen*' } | ForEach-Object { '' + $_.ProcessId + ' ' + $_.ParentProcessId + ' ' + $_.CommandLine }";
+  const key = PATHS_YAML.toLowerCase().replace(/\\/g, '/');
+  return new Promise((resolve) => execFile('powershell', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 15000 }, (err, out) => {
+    if (err) return resolve(null);
+    const rows = String(out).split(/\r?\n/).map((l) => {
+      const m = /^(\d+) (\d+) (.*)$/.exec(l.trim());
+      const port = m ? Number(/--port (\d+)/.exec(m[3])?.[1] ?? 0) : 0;
+      return m && port && m[3].toLowerCase().replace(/\\/g, '/').includes(key) ? { pid: Number(m[1]), parent: Number(m[2]), port } : null;
+    }).filter((r): r is { pid: number; parent: number; port: number } => r !== null);
+    const root = rows.find((r) => !rows.some((q) => q.pid === r.parent)) ?? rows[0];
+    resolve(root ? { pid: root.pid, port: root.port } : null);
+  }));
+}
+
 async function start(): Promise<string> {
   const s = store();
   if (!isInstalled()) throw new Error('Chưa cài engine chỉnh ảnh — bấm "Cài engine" trong tab Ảnh.');
@@ -372,6 +390,19 @@ async function start(): Promise<string> {
       return base();
     }
   } catch { /* không có file / engine cũ đã chết */ }
+  // File run chỉ nhớ engine bật SAU CÙNG (và mất khi engine đó thoát): engine khác của repo này
+  // vẫn có thể đang chạy (server khác, script đo). Bật thêm một cái là hai engine tranh GPU 3 GB +
+  // RAM — đo 2026-12-21: RAM còn 0,6 GB, mỗi bước vẽ 60–80 s thay vì ~1 s. Tìm theo tiến trình rồi
+  // dùng lại.
+  const other = await findEngineProcess();
+  if (other && await alive(other.port)) {
+    s.pid = other.pid; s.port = other.port; s.child = null; s.phase = 'running'; s.error = null;
+    s.lastUse = Date.now(); s.freed = false;
+    writeFileSync(RUN_FILE, JSON.stringify(other));
+    pushLog(`Dùng lại engine đang chạy (cổng ${other.port}, tìm theo tiến trình).`);
+    armIdleTimer();
+    return base();
+  }
 
   s.phase = 'starting';
   s.error = null;
@@ -538,3 +569,6 @@ export function engineView(): EngineView {
     busy: s.busy > 0, idleStopMin: Math.round(IDLE_STOP_MS / 60_000),
   };
 }
+
+/** Cho script đo. */
+export const _findEngineProcess = findEngineProcess;

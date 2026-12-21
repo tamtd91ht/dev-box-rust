@@ -164,6 +164,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › engine: app không bật engine thứ hai khi đã có engine đang chạy.** App chỉ dùng lại engine
+  ghi trong file run; file đó chỉ nhớ engine bật sau cùng và mất khi engine ấy thoát, nên app có thể
+  bật thêm engine cạnh một engine còn sống (server khác, script đo) → hai engine tranh GPU 3 GB +
+  RAM (đo 2026-12-21: RAM còn 0,6 GB, mỗi bước vẽ 60–80 s thay vì ~1 s). Giờ trước khi bật, app tìm
+  tiến trình ComfyUI dùng model của repo này (Windows) và dùng lại nó. Thử với engine đang chạy:
+  tìm đúng tiến trình gốc và cổng.
 - **Ảnh › Đổi tư thế: tô màu quần áo hiểu nhiều màu hơn, không xoá hoạ tiết.** Trước chỉ nhận ~14 tên
   màu cơ bản: "dark green" ra xanh lá thường, "maroon" / "mint" / "olive" / "jeans" không tô, áo kẻ
   sọc xanh trắng bị tô phẳng một màu xanh. Giờ thêm ~20 màu (maroon, olive, mint, teal, lavender,
