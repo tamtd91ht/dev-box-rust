@@ -8,6 +8,7 @@
 //   npm run check:image-auto -- --image=<cảnh> --ref=<ảnh người>[,<ảnh người 2>…] --wish="ghép người này vào"
 //   --cloud: cho bước đổi tư thế dùng OpenAI (GỬI ảnh kèm ra ngoài — chỉ khi người dùng đồng ý)
 //   npm run check:image-auto -- --plan='{"steps":[…]}'     (bỏ qua trợ lý, chỉ thử engine)
+//   --plan-only: chỉ hỏi trợ lý lập kế hoạch rồi in ra (không bật engine — chạy được cả khi app đang dùng engine)
 //   thêm --no-review để bỏ vòng kiểm lại; --leave để không tắt engine khi xong; --shared để chạy chung engine app đang dùng
 //   (mặc định script DỪNG nếu engine của tiến trình khác đang chạy, và không bao giờ tắt engine đó).
 //
@@ -85,7 +86,7 @@ async function main(): Promise<void> {
   // Engine của app (hoặc tiến trình khác) đang chạy: đừng dùng chung, đừng tắt nó.
   const foreign = foreignEnginePid();
   const shared = process.argv.includes('--shared');
-  if (foreign && !shared) {
+  if (foreign && !shared && !flag('plan-only')) {
     throw new Error(`Engine (pid ${foreign}) đang chạy cho app / tiến trình khác — đo lúc này sẽ tranh GPU / RAM và làm chậm cả hai. Chờ engine tự tắt (rảnh 10 phút) rồi chạy lại, hoặc thêm --shared để chạy chung (khi xong sẽ KHÔNG tắt engine).`);
   }
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'devbox-auto-'));
@@ -116,6 +117,7 @@ async function main(): Promise<void> {
     console.log(`\nTrợ lý lập kế hoạch sau ${((Date.now() - t0) / 1000).toFixed(1)}s:\n${answer.trim()}\n`);
     plan = parseAutoPlan(answer);
   }
+  if (flag('plan-only')) { console.log(JSON.stringify(plan)); await fs.rm(tmp, { recursive: true, force: true }); process.exit(0); }
   if (plan.steps.length === 0) { console.log(`Trợ lý không lập được kế hoạch: ${plan.why}`); await fs.rm(tmp, { recursive: true, force: true }); process.exit(2); }
 
   /** Chạy một kế hoạch từ ảnh gốc; trả phiên bản cuối (null = hỏng). */

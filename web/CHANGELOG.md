@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › Làm giúp: làm được nhiều kiểu yêu cầu hơn trên máy (GTX 1050), ít từ chối hơn.**
+  Trước đây "tách thành 2 ảnh, mỗi bạn một ảnh, cho các bạn đứng" (không có ảnh kèm) bị từ chối.
+  - Đổi tư thế người CÓ SẴN trong ảnh: insert + repose với `refNo: 0` lấy người từ chính ảnh đang
+    sửa (bản gốc lúc bấm), không cần ảnh kèm.
+  - Nhiều ảnh từ một ảnh: mỗi bước có `from` (0 = ảnh gốc, k = kết quả bước k); ghi chú cuối nói
+    rõ phiên bản nào là ảnh nào. Kế hoạch mẫu trợ lý tự lập: xoá các bạn → bạn A đứng (from 1) →
+    bạn B đứng (from 1).
+  - Công cụ mới `crop` (cắt khung) và `text` (viết chữ có dấu tiếng Việt vào khung, tự chọn cỡ
+    chữ, tự ngắt dòng, viền tương phản; chạy bằng CPU, không cần engine).
+  - Đổi tư thế: `pose` "wave" (vẫy một tay) / "arms-up" (giơ hai tay) ngoài đứng tay buông;
+    `faceTurn` xoay đầu khung xương theo hướng mặt trong ảnh kèm (mặt nghiêng 3/4).
+  - Tối đa 6 bước (trước 4); câu hỏi trợ lý tối đa 12 000 ký tự (câu lập kế hoạch tab Ảnh đã
+    ~8,7k). Trợ lý được dặn thử ghép các công cụ trước khi từ chối.
+  - `check:image-auto --plan-only`: chỉ hỏi trợ lý lập kế hoạch (không bật engine).
+  Đo: trợ lý lập đúng kế hoạch 3 bước cho ảnh hai bạn ngồi ghế xe (22 s); chữ có dấu thử trên ảnh
+  (đúng dấu, tự ngắt dòng). CHƯA chạy engine cho đổi tư thế từ chính ảnh / vẫy tay / xoay đầu
+  (app đang dùng engine).
 - **Công việc › Nhiệm vụ trọng tâm: nhắc việc dở dang của tuần / tháng trước.** Sang kỳ mới thì kỳ hiện tại trống
   trơn trong khi việc chưa xong vẫn nằm ở kỳ cũ — người dùng tưởng mất dữ liệu (dữ liệu vẫn đủ trên Mongo, chỉ là
   thuộc tuần 14–20/12). Giờ ở kỳ hiện tại có dải nhắc "Còn N nhiệm vụ chưa xong từ các tuần trước" (việc Cần làm /

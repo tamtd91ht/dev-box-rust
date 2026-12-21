@@ -230,10 +230,10 @@ export interface RunOptions {
 // tự tìm vùng (SAM theo tên / theo điểm, hoặc khung chữ nhật) và chạy các công
 // cụ nhỏ nối nhau. Trợ lý làm phần "hiểu", engine làm phần "vẽ".
 
-export type AutoTool = 'remove' | 'inpaint' | 'harmonize' | 'cutout' | 'upscale' | 'adjust' | 'insert' | 'background' | 'reshape';
+export type AutoTool = 'remove' | 'inpaint' | 'harmonize' | 'cutout' | 'upscale' | 'adjust' | 'insert' | 'background' | 'reshape' | 'crop' | 'text';
 
 /** Nhãn của hai bước chỉ "Làm giúp" mới có (không phải công cụ trong cột trái). */
-export const AUTO_LABELS: Partial<Record<AutoTool, string>> = { adjust: 'Chỉnh màu', insert: 'Ghép chủ thể', background: 'Thay nền', reshape: 'Chỉnh vóc dáng' };
+export const AUTO_LABELS: Partial<Record<AutoTool, string>> = { adjust: 'Chỉnh màu', insert: 'Ghép chủ thể', background: 'Thay nền', reshape: 'Chỉnh vóc dáng', crop: 'Cắt khung', text: 'Thêm chữ' };
 
 export interface AutoStep {
   tool: AutoTool;
@@ -252,6 +252,11 @@ export interface AutoStep {
   /** harmonize: 0.15..0.75 */
   strength?: number;
   /** adjust: mỗi giá trị −100..100 */
+  /** text: chữ cần viết (xuống dòng bằng \n), màu chữ, có viền tương phản hay không. */
+  text?: string;
+  color?: string;
+  /** text: 'bold' (mặc định) | 'normal'; 'serif' cho kiểu chữ có chân. */
+  font?: string;
   adjust?: { brightness?: number; contrast?: number; saturation?: number; warmth?: number; sharpen?: number };
   /** cutout */
   background?: string;
@@ -273,8 +278,12 @@ export interface AutoStep {
   repose?: boolean;
   /** insert + repose: mô tả tiếng Anh người đó (tuổi, giới, tóc, quần áo + màu) để vẽ lại cơ thể. */
   look?: string;
-  /** insert / background "attached": dùng ẢNH KÈM thứ mấy (1..3) khi người dùng đưa nhiều ảnh kèm. */
+  /** insert / background "attached": dùng ẢNH KÈM thứ mấy (1..3) khi người dùng đưa nhiều ảnh kèm.
+   *  insert + repose: 0 = lấy người từ chính ẢNH ĐANG SỬA (bản gốc lúc bấm "Làm giúp"). */
   refNo?: number;
+  /** Bước này làm trên ảnh nào: 0 = ảnh gốc, k = kết quả bước k (1-based). Bỏ = kết quả bước
+   *  ngay trước. Dùng để ra NHIỀU ảnh từ một ảnh (vd mỗi người một ảnh). */
+  from?: number;
   /** insert: người ghép đứng SAU (hàng sau) — người có sẵn trong ảnh mà chân thấp hơn chân người
    *  ghép (gần máy hơn) được giữ ở trước, che người ghép như chụp thật. */
   behind?: boolean;
@@ -284,6 +293,10 @@ export interface AutoStep {
   wearBottom?: string;
   /** insert + repose: khung mặt [x0, y0, x1, y1] (0..1) trên ẢNH KÈM của đúng người cần lấy. */
   refFace?: [number, number, number, number];
+  /** Mặt người đó trong ảnh kèm quay về phía nào (theo người xem); khung xương xoay đầu theo. */
+  faceTurn?: 'left' | 'right';
+  /** insert + repose: dáng tay khi đứng — buông (mặc định), vẫy một tay, giơ hai tay. */
+  pose?: 'stand' | 'wave' | 'arms-up';
   /** insert: vẽ bóng tiếp đất dưới chân (chủ thể đứng trên mặt đất, thấy chân). */
   shadow?: boolean;
   /** reshape: dải chiều cao [y0, y1] (0..1 trên ảnh đang sửa) của phần người cần chỉnh — cả người, eo, chân, mặt… */
@@ -296,7 +309,7 @@ export interface AutoStep {
   label?: string;
 }
 
-export const AUTO_MAX_STEPS = 4;
+export const AUTO_MAX_STEPS = 6;
 
 export type BasicOp =
   | { type: 'crop'; x: number; y: number; w: number; h: number }

@@ -218,7 +218,10 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   DA (`faceSkinMask`, 2026-12-21: hết vành mũ lẫn vào). Mặt ảnh kèm nhỏ / mờ / nghiêng 3/4 vẫn lộ
   rõ là ghép trên mặt vẽ nhìn thẳng — cần mặt ảnh kèm nhìn thẳng, hoặc cách khác hẳn (chưa có). Đã thử viền mặt SAM (ảnh nhãn, lấy
   mặt trùng khung) 2026-12-21: lấy cả trán nên dán đè lên tóc mái, lộ viền — tệ hơn elip.
-- Chỉ có một khung xương (đứng thẳng, tay buông).
+- Khung xương: đứng tay buông / vẫy một tay / giơ hai tay (`pose`), đầu xoay theo `faceTurn`.
+  Chưa đo trên engine (2026-12-21). Chưa có: ngồi, nghiêng người, chạy.
+- Người có sẵn trong ảnh → đứng: `refNo: 0` (ảnh đang sửa làm ảnh kèm); nhiều ảnh từ một ảnh:
+  `from` mỗi bước. Chưa đo trên engine.
 
 **Đứng sau (`behind`):** đã xét TỪNG người (node `DevBoxMaskLabels` → ảnh nhãn). Mới đo 1 ảnh;
 chưa gặp ca người hàng sau có sẵn chạm vai hàng trước.

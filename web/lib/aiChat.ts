@@ -83,7 +83,8 @@ export const SKILL_LIMITS = {
 };
 
 export const AI_LIMITS = {
-  maxQuestion: 8000,
+  /** Câu hỏi tab Ảnh "Làm giúp" (danh sách công cụ + luật) đã ~8,7k ký tự (2026-12-21). */
+  maxQuestion: 12000,
   maxFiles: 6,
   /** Tổng dung lượng đính kèm một câu hỏi. */
   maxTotalBytes: 12 * 1024 * 1024,

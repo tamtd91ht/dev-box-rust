@@ -838,7 +838,7 @@ const unit = (v: unknown, lo: number, hi: number): number | null => {
 function parseSteps(raw: unknown): AutoStep[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('Kế hoạch trống.');
   if (raw.length > AUTO_MAX_STEPS) throw new Error(`Kế hoạch quá dài (tối đa ${AUTO_MAX_STEPS} bước).`);
-  const tools = new Set(['remove', 'inpaint', 'harmonize', 'cutout', 'upscale', 'adjust', 'insert', 'background', 'reshape']);
+  const tools = new Set(['remove', 'inpaint', 'harmonize', 'cutout', 'upscale', 'adjust', 'insert', 'background', 'reshape', 'crop', 'text']);
   return raw.map((r, i) => {
     const o = (r && typeof r === 'object' ? r : {}) as Record<string, unknown>;
     if (!tools.has(String(o.tool))) throw new Error(`Bước ${i + 1}: công cụ "${String(o.tool)}" không chạy tự động được.`);
@@ -885,11 +885,18 @@ function parseSteps(raw: unknown): AutoStep[] {
         const f = o.refFace.map((x) => unit(x, 0, 1));
         if (f.every((x) => x !== null) && f[2]! - f[0]! > 0.01 && f[3]! - f[1]! > 0.01) step.refFace = f as [number, number, number, number];
       }
+      if (o.faceTurn === 'left' || o.faceTurn === 'right') step.faceTurn = o.faceTurn;
+      if (o.pose === 'wave' || o.pose === 'arms-up') step.pose = o.pose;
     }
     if (step.tool === 'insert' && typeof o.relightPrompt === 'string') step.relightPrompt = o.relightPrompt.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 200) || undefined;
     if (typeof o.prompt === 'string') step.prompt = o.prompt.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 1500);
     const st = unit(o.strength, 0.15, 0.75);
     if (st !== null) step.strength = st;
+    if (step.tool === 'text') {
+      if (typeof o.text === 'string') step.text = o.text.replace(/\r/g, '').trim().slice(0, 300) || undefined;
+      if (typeof o.color === 'string' && /^#[0-9a-f]{6}$/i.test(o.color)) step.color = o.color;
+      if (typeof o.font === 'string' && /^(bold|normal|serif)$/.test(o.font)) step.font = o.font;
+    }
     if (o.adjust && typeof o.adjust === 'object') {
       const a = o.adjust as Record<string, unknown>;
       const pick = (k: string) => Math.round(unit(a[k], -100, 100) ?? 0);
@@ -911,11 +918,16 @@ function parseSteps(raw: unknown): AutoStep[] {
     step.shadow = o.shadow === true;
     if (o.source === 'attached') step.source = 'attached';
     if ((step.tool === 'insert' || step.source === 'attached') && typeof o.refNo === 'number' && Number.isInteger(o.refNo) && o.refNo >= 1 && o.refNo <= 3) step.refNo = o.refNo;
+    // Người có sẵn trong ảnh đang sửa → đứng: insert + repose lấy chính ảnh đang sửa làm ảnh kèm.
+    if (step.tool === 'insert' && step.repose && o.refNo === 0) step.refNo = 0;
+    if (typeof o.from === 'number' && Number.isInteger(o.from) && o.from >= 0 && o.from <= i) step.from = o.from;
     if (typeof o.label === 'string') step.label = o.label.trim().slice(0, 120);
     const needsRegion = step.tool === 'remove' || step.tool === 'inpaint' || step.tool === 'harmonize';
     if (needsRegion && !step.target && !step.point && !step.box) throw new Error(`Bước ${i + 1}: không biết sửa ở vùng nào.`);
     if (step.tool === 'inpaint' && !step.prompt) throw new Error(`Bước ${i + 1}: thiếu mô tả thứ cần vẽ.`);
     if (step.tool === 'insert' && !step.box) throw new Error(`Bước ${i + 1}: không biết ghép vào chỗ nào.`);
+    if (step.tool === 'text' && (!step.text || !step.box)) throw new Error(`Bước ${i + 1}: thêm chữ cần nội dung và chỗ đặt.`);
+    if (step.tool === 'crop' && !step.box) throw new Error(`Bước ${i + 1}: không biết cắt khung nào.`);
     if (step.tool === 'background' && !step.prompt && step.source !== 'attached') throw new Error(`Bước ${i + 1}: thiếu mô tả nền mới.`);
     if (step.tool === 'reshape' && !step.target && !step.point) throw new Error(`Bước ${i + 1}: không biết chỉnh dáng người nào.`);
     if (step.tool === 'reshape' && step.amount === undefined) throw new Error(`Bước ${i + 1}: thiếu mức chỉnh vóc dáng.`);
@@ -939,12 +951,13 @@ export async function runAutoStart(body: Record<string, unknown>): Promise<{ id:
   const ref: Job['ref'] = refs[0] ?? null;
   const need = new Set<ToolId>();
   for (const [i, s] of steps.entries()) {
-    if ((s.tool === 'insert' || s.source === 'attached') && !ref) throw new Error(`Bước ${i + 1} cần ảnh kèm — bấm "Ảnh kèm" trong ô Trợ lý để đưa ảnh vào.`);
-    if ((s.tool === 'insert' || s.source === 'attached') && (s.refNo ?? 1) > refs.length) throw new Error(`Bước ${i + 1} dùng ảnh kèm thứ ${s.refNo} nhưng chỉ có ${refs.length} ảnh kèm.`);
+    const self = s.tool === 'insert' && s.refNo === 0;
+    if ((s.tool === 'insert' || s.source === 'attached') && !self && !ref) throw new Error(`Bước ${i + 1} cần ảnh kèm — bấm "Ảnh kèm" trong ô Trợ lý để đưa ảnh vào.`);
+    if ((s.tool === 'insert' || s.source === 'attached') && !self && (s.refNo ?? 1) > refs.length) throw new Error(`Bước ${i + 1} dùng ảnh kèm thứ ${s.refNo} nhưng chỉ có ${refs.length} ảnh kèm.`);
     if (s.tool === 'insert') { need.add('cutout'); if (s.repose) { need.add('select'); if (body.cloud !== true) need.add('repose'); } }
     else if (s.tool === 'background') { need.add('cutout'); if (s.source !== 'attached') need.add('inpaint'); }
     else if (s.tool === 'reshape') need.add('select');
-    else if (s.tool !== 'adjust') need.add(s.tool);
+    else if (s.tool !== 'adjust' && s.tool !== 'crop' && s.tool !== 'text') need.add(s.tool);
     if ((s.target || s.point) && (s.tool === 'remove' || s.tool === 'inpaint' || s.tool === 'harmonize')) need.add('select');
   }
   for (const id of need) {
@@ -1498,7 +1511,7 @@ function findEyes(rgb: Buffer, W: number, H: number, box: { x0: number; y0: numb
   return a[0] < b[0] ? [a, b] : [b, a];
 }
 
-function poseSkeleton(w: number, h: number, child: boolean): Buffer {
+function poseSkeleton(w: number, h: number, child: boolean, turn?: 'left' | 'right', pose?: 'stand' | 'wave' | 'arms-up'): Buffer {
   const k = poseRatios(child);
   // 0 mũi,1 cổ,2 vai P,3 khuỷu P,4 cổ tay P,5 vai T,6 khuỷu T,7 cổ tay T,8 hông P,9 gối P,10 cổ chân P,
   // 11 hông T,12 gối T,13 cổ chân T,14 mắt P,15 mắt T,16 tai P,17 tai T. "P" = bên phải NGƯỜI = bên trái ảnh.
@@ -1508,6 +1521,19 @@ function poseSkeleton(w: number, h: number, child: boolean): Buffer {
     [0.5 - k.hw, k.an], [0.5 + k.hw, k.hip], [0.5 + k.hw, k.kn], [0.5 + k.hw, k.an], [0.48, k.head - 0.015], [0.52, k.head - 0.015],
     [0.46, k.head - 0.005], [0.54, k.head - 0.005],
   ];
+  // Mặt ảnh kèm quay nghiêng 3/4 (đo 2026-12-21: mặt thật nghiêng dán lên đầu vẽ nhìn thẳng lộ rõ
+  // là ghép) → XOAY đầu quanh trục dọc (không nghiêng / cúi — xem dưới): mũi + hai mắt dời về
+  // phía quay, mắt xa thu sát mũi, tai phía quay bị che (bỏ điểm). Thân vẫn nhìn thẳng.
+  // Tay: vẫy = tay phải NGƯỜI (bên trái ảnh) giơ lên cạnh đầu; giơ hai tay = cả hai chữ V.
+  if (pose === 'wave' || pose === 'arms-up') { P[3] = [0.5 - k.shw - 0.07, k.sh - 0.05]; P[4] = [0.5 - k.shw - 0.06, k.sh - 0.15]; }
+  if (pose === 'arms-up') { P[6] = [0.5 + k.shw + 0.07, k.sh - 0.05]; P[7] = [0.5 + k.shw + 0.06, k.sh - 0.15]; }
+  let hide = -1;
+  if (turn) {
+    const s = turn === 'left' ? -1 : 1;
+    P[0] = [0.5 + s * 0.025, k.head];
+    P[14] = [0.5 + s * 0.025 - 0.018, k.head - 0.015]; P[15] = [0.5 + s * 0.025 + 0.018, k.head - 0.015];
+    hide = turn === 'left' ? 17 : 18;   // tai phía quay (số điểm 1-based)
+  }
   // KHÔNG nghiêng đầu (hạ mũi / nâng tai) để khớp mặt cúi: thử 2026-12-18, model hiểu thành người
   // QUAY LƯNG và mặt thật bị dán lên gáy.
   const limbs = [[2, 3], [2, 6], [3, 4], [4, 5], [6, 7], [7, 8], [2, 9], [9, 10], [10, 11], [2, 12], [12, 13], [13, 14], [2, 1], [1, 15], [15, 17], [1, 16], [16, 18]];
@@ -1515,11 +1541,12 @@ function poseSkeleton(w: number, h: number, child: boolean): Buffer {
   const sw = Math.max(3, Math.round(w / 128));
   let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="#000"/>`;
   limbs.forEach(([a, b], i) => {
+    if (a === hide || b === hide) return;
     const [x1, y1] = P[a - 1], [x2, y2] = P[b - 1];
     const [r, g, bl] = col[i].map((c) => Math.round(c * 0.6));
     svg += `<line x1="${x1 * w}" y1="${y1 * h}" x2="${x2 * w}" y2="${y2 * h}" stroke="rgb(${r},${g},${bl})" stroke-width="${sw * 2}" stroke-linecap="round"/>`;
   });
-  P.forEach(([x, y], i) => { svg += `<circle cx="${x * w}" cy="${y * h}" r="${sw}" fill="rgb(${col[i].join(',')})"/>`; });
+  P.forEach(([x, y], i) => { if (i + 1 === hide) return; svg += `<circle cx="${x * w}" cy="${y * h}" r="${sw}" fill="rgb(${col[i].join(',')})"/>`; });
   return Buffer.from(`${svg}</svg>`);
 }
 
@@ -1712,14 +1739,14 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     const cy0 = Math.max(0, Math.round(face.y0 - fh * 0.8)), cy1 = Math.min(rv.h, Math.round(face.y1 + fh * 7));
     const crop = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract({ left: cx0, top: cy0, width: cx1 - cx0, height: cy1 - cy0 }).png().toBuffer();
     body = await imageEdit('', crop,
-      `Full-body photo of this exact same person standing upright on both feet, facing the camera, arms relaxed at the sides, whole body visible from head to feet, on a plain light grey studio background, soft even light. Keep the same face, hair, age, body type and the same clothes and colours. ${step.look ?? ''}${step.wearTop ? `. Top: ${step.wearTop}` : ''}${step.wearBottom ? `. Bottom: ${step.wearBottom}` : ''}`.trim());
+      `Full-body photo of this exact same person standing upright on both feet, facing the camera, ${step.pose === 'wave' ? 'waving one hand' : step.pose === 'arms-up' ? 'both arms raised up happily' : 'arms relaxed at the sides'}, whole body visible from head to feet, on a plain light grey studio background, soft even light. Keep the same face, hair, age, body type and the same clothes and colours. ${step.look ?? ''}${step.wearTop ? `. Top: ${step.wearTop}` : ''}${step.wearBottom ? `. Bottom: ${step.wearBottom}` : ''}`.trim());
     notes.push('Đổi tư thế: dáng đứng do OpenAI vẽ (đã gửi phần ảnh kèm quanh người đó ra ngoài)');
   } else {
     const { device, gpu } = hardware();
     const [w, h] = gpuTier(device, gpu?.vramMb ?? 0) === 'big' ? (child ? [720, 960] : [640, 960]) : (child ? [576, 768] : [512, 768]);
     const base = await getBase();
     await freeOnSwitch(job, base, 'repose');
-    const poseName = await upload(base, await sharp(poseSkeleton(w, h, child)).png().toBuffer(), `${tag}-pose.png`);
+    const poseName = await upload(base, await sharp(poseSkeleton(w, h, child, step.faceTurn, step.pose)).png().toBuffer(), `${tag}-pose.png`);
     job.stage = 'Vẽ người theo tư thế đứng';
     body = await runGraphSafe(job, base, buildGraph({
       tool: 'repose', image: poseName,
@@ -1728,7 +1755,7 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
       // Áo / quần mỗi món một cụm trọng số riêng (gộp trong "look" thì SD tráo màu giữa các món;
       // thử vẽ theo VÙNG bằng ConditioningSetArea 2026-12-21: vẽ cả em bé tí hon trong vùng chân,
       // áp muộn thì không đổi được màu → bỏ).
-      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ').replace(/\bbucket hats?\b/gi, 'sun hat')}:1.1), ${step.wearTop ? `(wearing ${step.wearTop}:1.3), ` : ''}${step.wearBottom ? `(${step.wearBottom}:1.15), ` : ''}${kidWords}full body photo, standing upright, front view, facing the camera, arms relaxed at sides, empty hands, (plain empty seamless studio backdrop:1.2), soft even light, realistic photo, sharp focus`,
+      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ').replace(/\bbucket hats?\b/gi, 'sun hat')}:1.1), ${step.wearTop ? `(wearing ${step.wearTop}:1.3), ` : ''}${step.wearBottom ? `(${step.wearBottom}:1.15), ` : ''}${kidWords}full body photo, standing upright, front view, facing the camera, ${step.pose === 'wave' ? 'waving one hand, other arm relaxed' : step.pose === 'arms-up' ? 'both arms raised up happily' : 'arms relaxed at sides'}, empty hands, (plain empty seamless studio backdrop:1.2), soft even light, realistic photo, sharp focus`,
       options: { size: [w, h] }, device, vramMb: gpu?.vramMb ?? 0, hasEditPack: false,
     }));
     notes.push('Đổi tư thế: dáng đứng + quần áo do SD 1.5 vẽ lại theo mô tả (có thể khác đồ thật), mặt là ảnh thật');
@@ -2278,8 +2305,11 @@ async function executeAuto(job: Job): Promise<void> {
   // được vẽ đè vào trong. Trợ lý hay thêm "harmonize" trùm cả người vừa ghép → SD 1.5
   // vẽ lại ở 512 rồi phóng lên: mặt mờ và đổi nét (đo trên ảnh thật 2026-12-17).
   let protect: { bin: Buffer; w: number; h: number } | null = null;
+  const v0 = job.v, results: number[] = [];
   for (const [i, step] of steps.entries()) {
     if (job.cancel) throw new Error('__cancelled');
+    // Nhánh mới từ ảnh gốc / kết quả một bước trước (mỗi người một ảnh…): vùng bảo vệ của nhánh cũ bỏ.
+    if (step.from !== undefined) { v = step.from === 0 ? v0 : results[step.from - 1] ?? v; protect = null; }
     const def = TOOLS.find((t) => t.id === step.tool);
     const name = def?.label ?? AUTO_LABELS[step.tool] ?? step.tool;
     job.stagePrefix = `Bước ${i + 1}/${steps.length} · ${name}`;
@@ -2290,12 +2320,23 @@ async function executeAuto(job: Job): Promise<void> {
     try {
       if (step.tool === 'reshape') {
         version = await autoReshape(job, getBase, step, v, tag, notes);
+      } else if (step.tool === 'text') {
+        job.stage = 'Viết chữ lên ảnh';
+        version = await autoText(job.doc, v, step);
+      } else if (step.tool === 'crop') {
+        job.stage = 'Cắt khung';
+        const { ver: cv } = await versionOf(job.doc, v);
+        const [x0, y0, x1, y1] = step.box!;
+        const x = Math.max(0, Math.round(x0 * cv.w)), y = Math.max(0, Math.round(y0 * cv.h));
+        version = await basicApply(job.doc, v, { type: 'crop', x, y, w: Math.max(16, Math.min(cv.w - x, Math.round((x1 - x0) * cv.w))), h: Math.max(16, Math.min(cv.h - y, Math.round((y1 - y0) * cv.h))) });
+        protect = null;
       } else if (step.tool === 'adjust') {
         job.stage = 'Áp chỉnh màu';
         version = await basicApply(job.doc, v, { type: 'adjust', ...step.adjust });
       } else if (step.tool === 'insert' || step.tool === 'background') {
         // Ảnh kèm của bước này (nhiều ảnh kèm: trợ lý chỉ bằng refNo, mặc định ảnh 1).
-        if (job.refs.length) job.ref = job.refs[Math.min(job.refs.length, step.refNo ?? 1) - 1];
+        if (step.refNo === 0) job.ref = { doc: job.doc, v: v0 };
+        else if (job.refs.length) job.ref = job.refs[Math.min(job.refs.length, step.refNo ?? 1) - 1];
         let r: { version: VersionView; bin: Buffer | null; w: number; h: number };
         if (step.tool === 'insert' && step.repose) {
           // Đổi tư thế: vẽ lại người trong ảnh kèm ĐỨNG (trên máy / OpenAI), dán mặt thật, rồi
@@ -2404,10 +2445,48 @@ async function executeAuto(job: Job): Promise<void> {
     job.versions.push(version);
     job.version = version;
     v = version.v;
+    results[i] = v;
+  }
+  if (steps.some((s) => s.from !== undefined)) {
+    // Nhiều nhánh: kết quả cuối của mỗi nhánh là một ảnh riêng — nói rõ phiên bản nào.
+    const ends = steps.map((_, i) => i).filter((i) => results[i] !== undefined && !steps.slice(i + 1).some((s, k) => s.from === undefined ? k === 0 : s.from === i + 1));
+    if (ends.length > 1) notes.push(`Ra ${ends.length} ảnh riêng: ${ends.map((i) => `phiên bản ${results[i]} (bước ${i + 1}${steps[i].label ? ` — ${steps[i].label}` : ''})`).join('; ')}`);
   }
   job.stagePrefix = '';
   // Gộp với ghi chú các bước đã tự đặt (vd "không chọn riêng được người…").
   job.note = [job.note, ...notes].filter(Boolean).join(' · ') || null;
+}
+
+/** "text": viết chữ (có dấu tiếng Việt) vào khung `box`, tự chọn cỡ chữ lớn nhất vừa khung, tự
+ *  ngắt dòng; viền tương phản mỏng để đọc được trên mọi nền. Không cần engine. */
+async function autoText(docId: string, v: number, step: AutoStep): Promise<VersionView> {
+  const { ver, file } = await versionOf(docId, v);
+  const [x0, y0, x1, y1] = step.box!;
+  const bw = Math.max(20, (x1 - x0) * ver.w), bh = Math.max(12, (y1 - y0) * ver.h);
+  const words = step.text!.split('\n').map((l) => l.split(/\s+/).filter(Boolean));
+  // Ước bề ngang chữ ≈ 0,56 em (in đậm, có dấu) — chọn cỡ lớn nhất mà mọi dòng vừa khung.
+  const wrap = (size: number): string[] => {
+    const max = bw / (size * 0.56), out: string[] = [];
+    for (const para of words) {
+      let line = '';
+      for (const w of para) { const t = line ? `${line} ${w}` : w; if (t.length > max && line) { out.push(line); line = w; } else line = t; }
+      out.push(line);
+    }
+    return out;
+  };
+  let size = Math.floor(bh), lines = wrap(size);
+  while (size > 8 && (lines.length * size * 1.2 > bh || lines.some((l) => l.length * size * 0.56 > bw))) { size = Math.floor(size * 0.92); lines = wrap(size); }
+  const color = step.color ?? '#ffffff';
+  const lum = parseInt(color.slice(1, 3), 16) * 0.299 + parseInt(color.slice(3, 5), 16) * 0.587 + parseInt(color.slice(5, 7), 16) * 0.114;
+  const stroke = lum > 128 ? '#000000' : '#ffffff';
+  const family = step.font === 'serif' ? "'Times New Roman', 'Noto Serif', serif" : "'Segoe UI', Arial, 'Noto Sans', sans-serif";
+  const weight = step.font === 'normal' || step.font === 'serif' ? 400 : 700;
+  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const lh = size * 1.2, top = y0 * ver.h + (bh - lines.length * lh) / 2 + size * 0.95, cx = (x0 + x1) / 2 * ver.w;
+  const tspans = lines.map((l, k) => `<text x="${cx}" y="${top + k * lh}">${esc(l)}</text>`).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${ver.w}" height="${ver.h}"><g font-family="${family}" font-weight="${weight}" font-size="${size}" text-anchor="middle" fill="${color}" stroke="${stroke}" stroke-width="${Math.max(1, size / 14)}" paint-order="stroke" stroke-linejoin="round">${tspans}</g></svg>`;
+  const img = sharp(file, { limitInputPixels: MAX_PIXELS }).composite([{ input: Buffer.from(svg), top: 0, left: 0 }]);
+  return addVersion(docId, img, `Thêm chữ "${step.text!.slice(0, 30)}"`);
 }
 
 /** Đường dẫn file meta — cho script kiểm tra. */
@@ -2424,3 +2503,6 @@ export const _skinRows = skinRows;
 export const _findEyes = findEyes;
 export const _faceSkinMask = faceSkinMask;
 export const _ellipseBox = ellipseBox;
+
+export const _autoText = autoText;
+export const _poseSkeleton = poseSkeleton;
