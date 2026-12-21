@@ -105,6 +105,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: tô màu quần áo theo matte tách người; khung mặt bỏ mũ.** Chạy cả quy trình
+  (trợ lý tự lập kế hoạch, bé trai áo vàng quần trắng) lộ hai lỗi:
+  (1) phông SD vẽ cùng màu be với quần → đoán phông theo màu mép dòng bỏ gần hết quần, chỉ tô vài
+  nếp thành vệt trắng. Giờ tách người bằng BiRefNet (~15 s) rồi chỉ tô trong matte; da / vải phân
+  theo SẮC ĐỘ gần mẫu da (cẳng tay) hay mẫu vải (giữa thân / ngay dưới hông) hơn; vải trùng sắc độ
+  da (be, kaki, vàng nhạt) thì không tô món đó (thử tô riêng giữa thân ra một mảng chữ nhật). Đo:
+  quần nâu → trắng sạch; quần kaki + áo vàng nhạt thì để nguyên.
+  (2) khung mặt trợ lý ôm cả chóp mũ (30% trên khung) → elip dán một mảng vải kem lên trán, mặt
+  trông nhạt. Giờ khung mặt thu về vùng có da (bỏ dòng / cột gần như không có da) trước khi dán.
+  Đo lại cả quy trình (443 s): áo vàng sẫm → vàng tươi sạch, không mảng; khung mặt đã bỏ chóp mũ,
+  nhưng mặt dán vẫn sáng / nhạt hơn thân — chưa rõ nguyên nhân (ghi trong handoff mục 8).
 - **Ảnh › Đổi tư thế: tô lại màu quần áo không còn vệt / lem da.** Bỏ da theo màu da THẬT của
   người vừa vẽ (lấy ở hai cẳng tay theo khung xương) và so theo sắc độ (tỉ lệ R:G:B) thay vì một
   khoảng màu da chung: nếp vải nâu cam trước bị coi là da nên còn vệt trên quần trắng; da trong

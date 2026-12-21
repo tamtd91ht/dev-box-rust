@@ -199,13 +199,16 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   OpenPose đầy đủ (70 điểm) hoặc chọn người nhìn thẳng trong ảnh kèm.
 - Quần áo SD vẽ theo mô tả, có thể khác đồ thật. SD 1.5 không giữ được hai màu khác nhau cho
   áo và quần → `recolorWear` (lib/imageServer.ts) tô lại từng món theo màu trong `wearTop` /
-  `wearBottom` sau khi vẽ (đo 2026-12-21: quần vàng → trắng đúng). Da nhận theo sắc độ màu da
-  lấy ở cẳng tay (hết vệt nếp nâu cam). Còn sót: đồ khác cùng màu sát quần (mũ rơi cạnh chân) có thể bị tô theo; màu chỉ nhận
-  bảng tên màu cơ bản (`CLOTH_RGB`), hoạ tiết (kẻ sọc, hoa) thì bị tô phẳng thành một màu. Đã thử
-  và bỏ: vẽ theo VÙNG khung xương (ConditioningSetArea) — áp từ đầu vẽ cả em bé tí hon trong vùng
-  chân, áp muộn không đổi được màu.
+  `wearBottom`, trong matte BiRefNet của người vừa vẽ; da / vải phân theo sắc độ gần mẫu da (cẳng
+  tay) hay mẫu vải hơn. CHƯA làm được: vải trùng sắc độ da (be, kaki, vàng nhạt) — bỏ qua món đó
+  (đo 2026-12-21: quần kaki không thành trắng). Hướng chưa thử: tìm gấu quần theo hàng (đổi màu
+  đột ngột ở dải ống chân) rồi tô cả khối trên gấu trừ tay. Màu chỉ nhận bảng tên cơ bản
+  (`CLOTH_RGB`); hoạ tiết bị tô phẳng. Đã thử và bỏ: vẽ theo VÙNG (ConditioningSetArea).
 - 262–300 s mỗi người: ControlNet 688 MB + UNet 1,6 GB không vừa 3 GB.
-- Mặt thật: có `refFace` thì dùng elip co 10% trong khung. Đã thử viền mặt SAM (ảnh nhãn, lấy
+- Mặt dán vẫn SÁNG / nhạt hơn thân khi người trong ảnh kèm đội mũ (đo 2026-12-21, run52–55),
+  dù khung mặt đã thu về vùng da (`skinRows`). Nghi bước khớp tông theo lõi mặt SD vẽ (mặt SD
+  dưới vành mũ khác sáng) — chưa kiểm.
+- Mặt thật: có `refFace` thì thu khung về vùng da rồi dùng elip co 6% trong khung. Đã thử viền mặt SAM (ảnh nhãn, lấy
   mặt trùng khung) 2026-12-21: lấy cả trán nên dán đè lên tóc mái, lộ viền — tệ hơn elip.
 - Chỉ có một khung xương (đứng thẳng, tay buông).
 
