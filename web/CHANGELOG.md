@@ -164,6 +164,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: tô màu quần áo hiểu nhiều màu hơn, không xoá hoạ tiết.** Trước chỉ nhận ~14 tên
+  màu cơ bản: "dark green" ra xanh lá thường, "maroon" / "mint" / "olive" / "jeans" không tô, áo kẻ
+  sọc xanh trắng bị tô phẳng một màu xanh. Giờ thêm ~20 màu (maroon, olive, mint, teal, lavender,
+  coral, mustard, charcoal, denim / jeans…), mã `#rrggbb`, từ bổ nghĩa dark / deep (tối hơn) và
+  light / pale / pastel / baby (pha trắng); món có hoạ tiết (striped, plaid, floral, polka, print…)
+  thì giữ nguyên bản SD vẽ. Kiểm 15 mô tả mẫu (không cần engine), `check:image` ổn.
 - **Ảnh › script đo: không chạy chồng lên engine ảnh khác.** File run chỉ nhớ engine bật sau cùng;
   2026-12-21 một lượt đo bật engine thứ hai cạnh một engine không có trong file → RAM còn 0,6 GB, mỗi
   bước vẽ 60–80 s thay vì ~1 s, phải dừng giữa chừng. `check:image-auto` giờ quét tiến trình ComfyUI

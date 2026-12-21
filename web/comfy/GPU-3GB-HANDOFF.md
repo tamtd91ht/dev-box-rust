@@ -213,8 +213,8 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   nhạt tô đúng, giữ dáng (đo 1 lượt). Vẽ lại chỉ còn là đường lùi khi SAM không tìm được.
   SAM hay lấy thiếu một phần món đồ → nới theo màu vải liền kề (2026-12-21). Dáng "wave" đo 1 lượt:
   tay giơ lên nhưng chạm vành mũ hơn là vẫy → đã sửa (khuỷu ra ngoài): đo lại ra vẫy đúng; faceTurn
-  trái ra đầu quay ¾ (2026-12-21, thân người vẽ; lượt bị dừng vì chạy chồng engine khác). Màu chỉ nhận bảng tên cơ bản
-  (`CLOTH_RGB`); hoạ tiết bị tô phẳng. Đã thử và bỏ: vẽ theo VÙNG (ConditioningSetArea).
+  trái ra đầu quay ¾ (2026-12-21, thân người vẽ; lượt bị dừng vì chạy chồng engine khác). Màu: bảng
+  `CLOTH_RGB` ~35 tên + #rrggbb + dark / light…; món có hoạ tiết giữ bản SD vẽ (không tô). Đã thử và bỏ: vẽ theo VÙNG (ConditioningSetArea).
 - 262–300 s mỗi người: ControlNet 688 MB + UNet 1,6 GB không vừa 3 GB.
 - Mặt "nhạt" khi đội mũ hoá ra là mặt bị phóng quá cỡ (SAM ôm vành mũ) — đã sửa: khung SAM
   lệch / to hơn cỡ dự kiến thì dùng khung theo khung xương. Còn lại: mặt ảnh kèm NGHIÊNG /
@@ -228,8 +228,8 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   và gợi ý ảnh nhìn thẳng khi mặt ảnh kèm nghiêng / nhỏ / mờ / bị che. Đã thử viền mặt SAM (ảnh nhãn, lấy
   mặt trùng khung) 2026-12-21: lấy cả trán nên dán đè lên tóc mái, lộ viền — tệ hơn elip.
 - Khung xương: đứng tay buông / vẫy một tay / giơ hai tay (`pose`), đầu xoay theo `faceTurn`.
-  `faceTurn` qua khung xương KHÔNG làm SD vẽ đầu nghiêng (đo 1 lượt); đã thêm vào câu vẽ, chưa đo.
-  Vẫy tay / giơ hai tay chưa đo. Chưa có: ngồi, nghiêng người, chạy.
+  `faceTurn` qua khung xương + câu vẽ: ra đầu quay ¾ (đo 1 lượt). Vẫy tay: đúng sau khi sửa (đo 1
+  lượt). Giơ hai tay chưa đo. Chưa có: ngồi, nghiêng người, chạy.
 - Người có sẵn trong ảnh → đứng: `refNo: 0` (ảnh đang sửa làm ảnh kèm); nhiều ảnh từ một ảnh:
   `from` mỗi bước. Đo 1 lượt (2 bạn ngồi ghế xe → 2 ảnh đứng, 980 s): chạy trọn; mặt nhỏ / bị
   che trong ảnh gốc ra nhoè. Mặt dán chỉ lên da mặt người vẽ (không phủ mũ) — đã đo.

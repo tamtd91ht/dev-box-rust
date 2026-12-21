@@ -1317,17 +1317,31 @@ const poseRatios = (child: boolean) => child
   : { head: 0.13, neck: 0.20, sh: 0.21, el: 0.35, wr: 0.48, hip: 0.50, kn: 0.70, an: 0.90, shw: 0.11, hw: 0.055 };
 
 const CLOTH_RGB: [RegExp, [number, number, number]][] = [
-  [/\bnavy\b/, [30, 40, 85]], [/\bwhite\b/, [238, 238, 234]], [/\bblack\b/, [28, 28, 30]], [/\b(grey|gray)\b/, [128, 128, 130]],
-  [/\bred\b/, [200, 35, 40]], [/\borange\b/, [235, 125, 35]], [/\byellow\b/, [245, 205, 40]], [/\bgreen\b/, [55, 140, 70]],
-  [/\b(light blue|sky blue)\b/, [130, 180, 230]], [/\bblue\b/, [40, 90, 185]], [/\b(purple|violet)\b/, [120, 70, 160]],
-  [/\bpink\b/, [235, 140, 175]], [/\bbrown\b/, [110, 70, 45]], [/\b(beige|cream|khaki)\b/, [215, 200, 165]],
+  [/\bnavy\b/, [30, 40, 85]], [/\b(white|ivory)\b/, [238, 238, 234]], [/\bblack\b/, [28, 28, 30]], [/\b(grey|gray|silver)\b/, [128, 128, 130]],
+  [/\bcharcoal\b/, [62, 64, 68]], [/\b(red|scarlet)\b/, [200, 35, 40]], [/\b(maroon|burgundy|wine)\b/, [110, 25, 40]],
+  [/\borange\b/, [235, 125, 35]], [/\b(coral|salmon)\b/, [240, 120, 100]], [/\bpeach\b/, [245, 185, 150]],
+  [/\b(gold|golden|mustard)\b/, [215, 165, 40]], [/\byellow\b/, [245, 205, 40]], [/\b(olive|army green)\b/, [100, 105, 50]],
+  [/\b(mint|mint green)\b/, [165, 225, 190]], [/\b(teal|turquoise)\b/, [30, 150, 150]], [/\bcyan\b/, [60, 190, 215]],
+  [/\bgreen\b/, [55, 140, 70]], [/\b(sky blue)\b/, [130, 180, 230]], [/\b(denim|jeans)\b/, [70, 95, 140]], [/\bblue\b/, [40, 90, 185]],
+  [/\b(lavender|lilac)\b/, [190, 165, 220]], [/\b(purple|violet)\b/, [120, 70, 160]], [/\b(magenta|fuchsia|hot pink)\b/, [210, 40, 140]],
+  [/\bpink\b/, [235, 140, 175]], [/\b(brown|chocolate)\b/, [110, 70, 45]], [/\b(tan|camel)\b/, [190, 150, 105]],
+  [/\b(beige|cream|khaki)\b/, [215, 200, 165]],
 ];
-/** Màu ĐẦU TIÊN nhắc tới trong mô tả món đồ (vd "white shorts, barefoot" → trắng); null nếu không có. */
+/** Màu ĐẦU TIÊN nhắc tới trong mô tả món đồ (vd "white shorts, barefoot" → trắng); null nếu không có.
+ *  Nhận mã #rrggbb và từ bổ nghĩa ngay trước tên màu: dark / deep → tối hơn; light / pale / pastel /
+ *  baby → pha trắng. Món có HOẠ TIẾT (kẻ sọc, ca rô, hoa…) trả null: tô một màu sẽ xoá hoạ tiết. */
 function clothRgb(text?: string): [number, number, number] | null {
   if (!text) return null;
   const t = text.toLowerCase();
+  if (/\b(striped|stripes|plaid|checked|checkered|floral|polka|patterned|print(ed)?|camo|camouflage|tie-dye)\b/.test(t)) return null;
+  const hex = /#([0-9a-f]{6})\b/.exec(t);
   let best: [number, number, number] | null = null, at = Infinity;
+  if (hex) { at = hex.index; best = [0, 2, 4].map((o) => parseInt(hex[1].slice(o, o + 2), 16)) as [number, number, number]; }
   for (const [re, rgb] of CLOTH_RGB) { const m = re.exec(t); if (m && m.index < at) { at = m.index; best = rgb; } }
+  if (!best || hex?.index === at) return best;
+  const mod = /\b(dark|deep|light|pale|pastel|baby)[\s-]+$/.exec(t.slice(Math.max(0, at - 12), at))?.[1];
+  if (mod === 'dark' || mod === 'deep') return best.map((c) => Math.round(c * 0.55)) as [number, number, number];
+  if (mod) return best.map((c) => Math.round(c + (245 - c) * 0.5)) as [number, number, number];
   return best;
 }
 
@@ -2645,6 +2659,7 @@ export const _readVersion = async (id: string, v: number): Promise<Buffer> => re
 
 /** Cho script đo: tô lại màu áo / quần trên ảnh RGB thô (không cần engine). */
 export const _recolorWear = recolorWear;
+export const _clothRgb = clothRgb;
 
 /** Cho script đo: khung da trong khung mặt. */
 export const _skinRows = skinRows;
