@@ -164,6 +164,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: đo bước hoà mặt; trợ lý báo trước khi mặt ảnh kèm khó ghép.** Đo 2026-12-21
+  (bé trai đội mũ, 320 s): hoà mặt 0,3 an toàn nhưng gần như không đổi (viền mềm hơn chút, nét mặt
+  giữ nguyên); tô áo / quần theo vùng SAM cũng chạy đúng trên ảnh này. Gốc của mặt "lộ ghép" là mặt
+  ảnh kèm nghiêng 3/4 / nhỏ / mờ dán lên đầu vẽ nhìn thẳng → trợ lý giờ nói rõ trong lời giải thích
+  và gợi ý đưa ảnh chụp người đó nhìn thẳng, rõ mặt (đo: trợ lý nêu đúng "nhỏ, hơi quay nghiêng, bị
+  vành mũ che một phần").
 - **Ảnh › Đổi tư thế: hoà nhẹ khuôn mặt vừa dán.** Mặt thật dán lên đầu vẽ lộ viền, nhoè, lệch tông
   (mọi lượt đo 2026-12-21). Giờ sau khi dán, vùng da mặt được "Hài hoà" nhẹ (vẽ lại 0,3; công cụ
   cắt vùng mặt ra phóng ~512 rồi vẽ) để liền viền và thêm chi tiết; ở mức này nét mặt thật giữ gần
