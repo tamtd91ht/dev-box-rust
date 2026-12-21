@@ -164,6 +164,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: mặt thật không còn đè lên vành mũ / tóc của người vẽ, cỡ và chỗ theo vùng da.**
+  Đo 2026-12-21 (hai bạn ngồi ghế xe → đứng): mặt dán phủ cả vành mũ cói, to và cao hơn mặt vẽ
+  (khung mặt ảnh kèm ôm cả tay chống cằm). Giờ: chỉ dán lên DA MẶT người vẽ (`faceSkinMask` trên
+  ảnh vẽ, viền mềm); không canh được theo hai mắt thì cỡ theo bề ngang da ở dải má, chỗ theo tâm
+  vùng da hai bên (chặn 0,65–1,5× cỡ cũ). Thử trên ảnh 4 mặt vẽ: da mặt tách sạch, còn sót vài
+  góc vành mũ nhỏ. CHƯA chạy trên engine với code này.
 - **Ảnh › Đổi tư thế: mặt thật cắt theo VÙNG DA, không còn dán kèm vành mũ.** Trước đây mặt lấy
   bằng elip trong khung đã thu về vùng da: elip hẹp dần ở trên nên mặt dưới vành mũ mất một mắt,
   phía bên kia lại lẫn một mảng mũ vải kem (đo 2026-12-21). Giờ: elip cao tới đỉnh khung trợ lý ∩

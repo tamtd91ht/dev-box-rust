@@ -1870,6 +1870,40 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
       notes.push(`Đổi tư thế: mặt thật canh theo hai mắt (xoay ${angle.toFixed(0)}°)`);
     }
   }
+  // Chỉ dán lên DA MẶT của người vẽ: mặt thật không được đè vành mũ / tóc mái người vẽ (đo
+  // 2026-12-21: mặt dán phủ cả vành mũ cói, trông như dán đè). Elip rộng quanh đầu ∩ da mặt vẽ,
+  // viền mềm 2–3 px. Không tách được da (mặt vẽ quá nhỏ…) → không chặn.
+  let tgt: Buffer | null = null, tSkin: Buffer | null = null;
+  const efw = Math.max(tW, gv.w * (child ? 0.13 : 0.11));
+  if (!job.cloud) {
+    const tcx = gface.x0 + tW / 2, tcy = gface.y0 + tH / 2;
+    tSkin = faceSkinMask(gRaw0, gv.w, gv.h, ellipseBox(gv.w, gv.h, tcx - efw * 0.75, tcy - efw * 0.95, tcx + efw * 0.75, tcy + efw * 0.8));
+    if (tSkin) tgt = await sharp(tSkin, { raw: { width: gv.w, height: gv.h, channels: 1 } }).blur(Math.max(1, efw * 0.02)).extractChannel(0).raw().toBuffer();
+  }
+  // Không canh được theo mắt: canh theo VÙNG DA hai bên — cỡ theo bề ngang da ở dải giữa mặt (má),
+  // vị trí theo tâm vùng da. Khung chữ nhật hay ôm cả tay chống cằm / cổ / tai (đo 2026-12-21: mặt
+  // dán to và cao hơn mặt vẽ).
+  let skinFit: { rc: [number, number]; tc: [number, number] } | null = null;
+  if (!eyeFit && tSkin) {
+    const st = (m: Buffer, W: number, b: { x0: number; y0: number; x1: number; y1: number }) => {
+      let n = 0, sx = 0, sy = 0, y0 = -1, y1 = -1;
+      for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x <= b.x1; x++) if (m[y * W + x] > 127) { n++; sx += x; sy += y; if (y0 < 0) y0 = y; y1 = y; }
+      if (n < 50) return null;
+      const rows: number[] = [];
+      for (let y = Math.round(y0 + (y1 - y0) * 0.35); y <= Math.round(y0 + (y1 - y0) * 0.65); y++) { let c = 0; for (let x = b.x0; x <= b.x1; x++) if (m[y * W + x] > 127) c++; if (c) rows.push(c); }
+      rows.sort((p, q) => p - q);
+      return { cx: sx / n, cy: sy / n, mid: rows.length ? rows[rows.length >> 1] : 0 };
+    };
+    const big = (b: { x0: number; y0: number; x1: number; y1: number }, W: number, H: number, k: number) => ({ x0: Math.max(0, Math.round(b.x0 - (b.x1 - b.x0) * k)), y0: Math.max(0, Math.round(b.y0 - (b.y1 - b.y0) * k)), x1: Math.min(W - 1, Math.round(b.x1 + (b.x1 - b.x0) * k)), y1: Math.min(H - 1, Math.round(b.y1 + (b.y1 - b.y0) * k)) });
+    const rs = st(face.mask, rv.w, big(face, rv.w, rv.h, 0.3)), ts = st(tSkin, gv.w, big(gface, gv.w, gv.h, 0.6));
+    if (rs && ts && rs.mid > 4 && ts.mid > 4) {
+      const sc2 = ts.mid / rs.mid;
+      if (sc2 > sc * 0.65 && sc2 < sc * 1.5) {
+        sc = sc2; skinFit = { rc: [rs.cx, rs.cy], tc: [ts.cx, ts.cy] };
+        notes.push('Đổi tư thế: mặt thật canh theo vùng da mặt');
+      }
+    }
+  }
   const nw = Math.max(8, Math.round(fW * sc)), nh = Math.max(8, Math.round(fH * sc));
   const pad = Math.round(Math.max(fW, fH) * 0.12);
   const ex = { left: Math.max(0, face.x0 - pad), top: Math.max(0, face.y0 - pad) };
@@ -1883,6 +1917,7 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     .resize(pw, ph).blur(Math.max(1, r0 * sc * 0.8)).toColourspace('b-w').raw().toBuffer();
   const gRgb = gRaw0;
   let ox = Math.round(gface.x0 + tW / 2 - (face.x0 - ex.left + fW / 2) * sc), oy = Math.round(gface.y0 + tH / 2 - (face.y0 - ex.top + fH / 2) * sc);
+  if (skinFit) { ox = Math.round(skinFit.tc[0] - (skinFit.rc[0] - ex.left) * sc); oy = Math.round(skinFit.tc[1] - (skinFit.rc[1] - ex.top) * sc); }
   if (eyeFit) {
     // Xoay mảnh mặt quanh tâm của nó (sharp: góc dương = chiều kim đồng hồ, khung nở ra), rồi đặt
     // cho trung điểm hai mắt trùng trung điểm hai mắt người vẽ.
@@ -1916,7 +1951,7 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     for (let x = 0; x < pw; x++) {
       const gx = ox + x;
       if (gx < 0 || gx >= gv.w) continue;
-      const t = fMask[y * pw + x] / 255;
+      const t = fMask[y * pw + x] / 255 * (tgt ? tgt[gy * gv.w + gx] / 255 : 1);
       if (!t) continue;
       const q = (gy * gv.w + gx) * 3, f = (y * pw + x) * 3;
       for (let c = 0; c < 3; c++) gRgb[q + c] = Math.round(gRgb[q + c] * (1 - t) + fRgb[f + c] * t);
@@ -2506,3 +2541,4 @@ export const _ellipseBox = ellipseBox;
 
 export const _autoText = autoText;
 export const _poseSkeleton = poseSkeleton;
+export const _poseRatios = poseRatios;
