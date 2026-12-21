@@ -36,18 +36,33 @@ export function formatRef(r: CellRect): string {
   return `${r.sheet != null ? `${quoteSheet(r.sheet)}!` : ''}${a}${r.r1 === r.r2 && r.c1 === r.c2 ? '' : `:${b}`}`;
 }
 
-/** Một lần chèn / xoá dòng hoặc cột trong lưới (0-based, cả hai đầu). */
+/** Một lần chèn / xoá / kéo di chuyển dòng hoặc cột trong lưới (0-based, cả hai đầu). */
 export interface GridShift {
   sheet: string;
   axis: 'row' | 'col';
-  op: 'insert' | 'remove';
+  op: 'insert' | 'remove' | 'move';
   start: number;
   end: number;
+  /** Chỉ 'move': khối [start..end] được đặt TRƯỚC dòng/cột này (đánh số theo lúc chưa di chuyển, như Univer). */
+  to?: number;
+}
+
+/** Vị trí mới (1-based) của dòng/cột `x` sau khi khối [S..E] dời tới trước T (cả ba 1-based, trước khi dời). */
+function movedIndex(x: number, S: number, E: number, T: number): number {
+  const n = E - S + 1;
+  if (T < S) {
+    if (x >= S && x <= E) return T + (x - S);
+    if (x >= T && x < S) return x + n;
+  } else if (T > E + 1) {
+    if (x >= S && x <= E) return T - n + (x - S);
+    if (x > E && x < T) return x - n;
+  }
+  return x;
 }
 
 /**
- * Dời tham chiếu theo một lần chèn/xoá — như Excel: chèn ở trước vùng thì vùng dời, chèn bên trong thì vùng giãn;
- * xoá phần trong thì vùng co, xoá hết thì null (#REF!). Tham chiếu ở sheet khác hoặc không hiểu được: giữ nguyên.
+ * Dời tham chiếu theo một lần chèn/xoá/di chuyển — như Excel: chèn ở trước vùng thì vùng dời, chèn bên trong thì vùng
+ * giãn; xoá phần trong thì vùng co, xoá hết thì null (#REF!); kéo di chuyển thì mỗi đầu mút đi theo ô của nó. Tham chiếu ở sheet khác hoặc không hiểu được: giữ nguyên.
  * `chartSheet`: sheet chứa biểu đồ, cho công thức không ghi tên sheet.
  */
 export function shiftRef(f: string, chartSheet: string, s: GridShift): string | null {
@@ -56,7 +71,12 @@ export function shiftRef(f: string, chartSheet: string, s: GridShift): string | 
   const [k1, k2] = s.axis === 'row' ? (['r1', 'r2'] as const) : (['c1', 'c2'] as const);
   const S = s.start + 1, E = s.end + 1, n = E - S + 1;
   const out = { ...r };
-  if (s.op === 'insert') {
+  if (s.op === 'move') {
+    // Mỗi đầu mút đi theo ô của nó (như cắt-chèn trong Excel); đảo chiều thì sắp lại.
+    if (s.to == null) return f;
+    const a = movedIndex(out[k1], S, E, s.to + 1), b = movedIndex(out[k2], S, E, s.to + 1);
+    out[k1] = Math.min(a, b); out[k2] = Math.max(a, b);
+  } else if (s.op === 'insert') {
     if (out[k1] >= S) out[k1] += n;
     if (out[k2] >= S) out[k2] += n;
   } else {

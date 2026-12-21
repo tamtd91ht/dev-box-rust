@@ -25,8 +25,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   cho sheet đó nên ảnh không bị nhân đôi. Bộ nhớ đệm số liệu trong chart được viết lại theo giá trị ô sau khi lưu
   (nhãn chữ openpyxl để dưới `numRef` đổi thành `strRef`). Chèn / xoá dòng-cột trong lưới thì vùng tham chiếu của
   biểu đồ dời theo như Excel (`shiftRef` trong `lib/chartRef.ts`, theo mutation của Univer) — cả trên ngăn biểu đồ
-  lẫn trong file khi lưu; xoá hết vùng thì thành `#REF!`. Kéo di chuyển dòng/cột thì KHÔNG dời theo (hộp xác nhận
-  lưu nhắc). Đã kiểm: `check:xlsx-chart-keep` mới (13 ca: file kiểu openpyxl và kiểu Excel có ảnh chung drawing,
+  lẫn trong file khi lưu; xoá hết vùng thì thành `#REF!`. Kéo di chuyển dòng/cột cũng dời theo: mỗi đầu mút của
+  vùng đi theo ô của nó như cắt-chèn trong Excel (mutation `move-rows` / `move-columns`; `check:chart-ref` đối chiếu
+  140 tham chiếu với Univer thật — mọi tham chiếu trỏ đúng ô đang giữ giá trị cũ). Kéo một khối ra khỏi giữa vùng
+  thì vùng co lại ở chỗ cũ, khối kéo đi không còn trong biểu đồ (giống Excel). Đã kiểm: `check:xlsx-chart-keep` mới (13 ca: file kiểu openpyxl và kiểu Excel có ảnh chung drawing,
   lưu 2 lần liền, vùng dời, ExcelJS đọc lại được), `check:univer-save`, `check:xlsx-repair`, build. Chưa mở file
   đã lưu bằng Excel thật, chưa bấm thử trong app. Ảnh ExcelJS ghi cho sheet có biểu đồ còn sót lại trong
   `xl/media` (không ai trỏ tới, chỉ làm file nặng thêm chút).
