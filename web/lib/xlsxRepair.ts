@@ -7,7 +7,8 @@
 // Google Sheets / WPS xuất (đặt tên, thư mục khác, đường dẫn tuyệt đối, hoặc rels trỏ tới file không có) làm nó vỡ:
 //
 //   1. "reading 'anchors'" — `<drawing r:id>` trỏ tới file ExcelJS không nạp vào bảng drawings (chỉ nhận
-//      xl/drawings/<chữ+số>.xml). Sửa: gỡ `<drawing/>` đó (chỉ mất hình vẽ vốn đã không đọc được).
+//      xl/drawings/<chữ+số>.xml), hoặc drawing không có tiền tố `xdr:` (openpyxl, có biểu đồ) mà ExcelJS không
+//      parse được. Sửa: gỡ `<drawing/>` đó (biểu đồ vẫn hiện — lib/xlsxCharts đọc thẳng từ zip).
 //   2. "reading 'comments'" — ghi chú (comment / note). ExcelJS chỉ nạp xl/commentsN.xml (khoá `../commentsN.xml`) và
 //      xl/drawings/vmlDrawingN.vml (khoá `../drawings/vmlDrawingN.vml`), rồi tra `options.comments[rel.Target]` /
 //      `options.vmlDrawings[rel.Target]` đúng NGUYÊN VĂN Target trong rels của sheet. Target khác (thư mục con
@@ -102,11 +103,19 @@ export async function repairXlsx(bytes: Uint8Array | ArrayBuffer): Promise<Uint8
     }
 
     // <drawing> ExcelJS không phân giải được → gỡ (lỗi 'anchors').
+    // ExcelJS chỉ hiểu drawing có gốc `<xdr:wsDr>`; file từ openpyxl… ghi `<wsDr xmlns=…>` (không tiền tố) → nó bỏ
+    // qua cả file rồi vỡ 'anchors'. Biểu đồ trong drawing được đọc riêng (lib/xlsxCharts), nên gỡ ở đây không mất gì.
     if (/<(?:\w+:)?drawing\b/.test(sheetXml)) {
+      const parsable = new Map<string, boolean>();
+      for (const entry of targets.values()) {
+        if (!LOADABLE_DRAWING.test(entry) || !entries.has(entry) || parsable.has(entry)) continue;
+        const head = (await zip.file(entry)!.async('string')).slice(0, 2000);
+        parsable.set(entry, /<xdr:wsDr\b/.test(head));
+      }
       sheetXml = sheetXml.replace(/<(?:\w+:)?drawing\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:\w+:)?drawing>)/g, (tag) => {
         const id = /\br:id="([^"]+)"|\b\w+:id="([^"]+)"/.exec(tag);
         const entry = targets.get(id?.[1] ?? id?.[2] ?? '');
-        if (entry && LOADABLE_DRAWING.test(entry) && entries.has(entry)) return tag;
+        if (entry && parsable.get(entry)) return tag;
         changed = true;
         return '';
       });
@@ -114,6 +123,18 @@ export async function repairXlsx(bytes: Uint8Array | ArrayBuffer): Promise<Uint8
 
     zip.file(name, sheetXml);
     if (relsXml) zip.file(relsName, relsXml);
+  }
+
+  // ExcelJS reconcile MỌI xl/drawings/*.xml nó nạp (kể cả không sheet nào trỏ tới) → drawing không parse được phải
+  // rời khỏi bản sửa, kèm rels của nó. Chỉ bản trong bộ nhớ; file trên đĩa giữ nguyên.
+  for (const entry of [...entries]) {
+    if (!LOADABLE_DRAWING.test(entry)) continue;
+    const head = (await zip.file(entry)!.async('string')).slice(0, 2000);
+    if (/<xdr:wsDr\b/.test(head)) continue;
+    zip.remove(entry);
+    zip.remove(entry.replace(/^xl\/drawings\//, 'xl/drawings/_rels/') + '.rels');
+    entries.delete(entry);
+    changed = true;
   }
 
   if (!changed) return null;

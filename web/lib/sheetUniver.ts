@@ -17,7 +17,8 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import ExcelJS from 'exceljs';
-import { readXlsxFile } from './xlsxLoad';
+import { loadXlsx } from './xlsxLoad';
+import { excelJsReader, readXlsxCharts, type SheetChart } from './xlsxCharts';
 import { colWidthToPx, rowHeightToPx } from './sheet';
 import { resolveColor, resolveTarget, parseCsv } from './sheetClient';
 
@@ -350,6 +351,8 @@ export interface UniverOpenResult extends UniverDoc {
   mtimeMs: number;
   /** Chỉ CSV: để lần lưu sau (khi có) ghi lại đúng dấu phân cách / BOM / xuống dòng. */
   csv?: { delimiter: string; hasBom: boolean; newline: '\r\n' | '\n' };
+  /** Biểu đồ gốc của Excel (Univer không vẽ được — components/sheet/SheetCharts tự vẽ). Chỉ xem, không lưu lại. */
+  charts?: SheetChart[];
 }
 
 /** Mở .xlsx/.csv (cùng kiểm tra đường dẫn + trần dung lượng như `open`) → dữ liệu Univer. */
@@ -364,11 +367,13 @@ export async function openUniverFile(rawPath: unknown): Promise<UniverOpenResult
   }
 
   const wb = new ExcelJS.Workbook();
+  const bytes = await fs.readFile(t.abs);
   try {
-    await readXlsxFile(wb, t.abs);
+    await loadXlsx(wb, bytes);
   } catch (e) {
     throw new Error(`Không parse được file Excel: ${(e as Error).message}`);
   }
   if (wb.worksheets.length === 0) throw new Error('File không có worksheet nào.');
-  return { ...head, kind: 'xlsx', ...workbookToUniver(wb, name) };
+  const charts = await readXlsxCharts(bytes, excelJsReader(wb));
+  return { ...head, kind: 'xlsx', ...workbookToUniver(wb, name), ...(charts.length ? { charts } : {}) };
 }

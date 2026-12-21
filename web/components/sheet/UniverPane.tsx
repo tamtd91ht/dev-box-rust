@@ -17,6 +17,7 @@ import { openUniverSheet, saveUniverSheet, fmtBytes, type UniverOpened } from '@
 import type { DiffResult } from '@/lib/sheetUniverDiff';
 import type { UniverHandle } from './UniverSheet';
 import ExcelRibbon from './ExcelRibbon';
+import SheetCharts from './SheetCharts';
 import { confirmDialog } from '@/lib/dialog';
 
 // Univer chạm DOM/canvas ngay lúc import → chỉ nạp ở client, và chỉ khi thật sự cần
@@ -66,6 +67,8 @@ export default function UniverPane({
   const handle = useRef<UniverHandle | null>(null);
   /** Facade API của Univer cho ribbon — state (không phải ref) để ribbon bật nút khi sẵn sàng. */
   const [api, setApi] = useState<UniverHandle['api'] | null>(null);
+  /** Tên sheet đang mở — ngăn biểu đồ chỉ hiện biểu đồ của sheet này. */
+  const [activeSheet, setActiveSheet] = useState<string | null>(null);
   /** mtime mà file đang có theo hiểu biết của pane (đổi sau mỗi lần lưu). */
   const mtime = useRef(0);
   /** mtime do chính lần lưu của ta tạo ra — để effect tải bỏ qua. */
@@ -100,6 +103,17 @@ export default function UniverPane({
     return () => { alive = false; };
   }, [path, version, onDirty]);
 
+  useEffect(() => {
+    if (!api) { setActiveSheet(null); return; }
+    try {
+      setActiveSheet(api.getActiveWorkbook()?.getActiveSheet()?.getSheetName() ?? null);
+      const sub = api.addEvent(api.Event.ActiveSheetChanged, (p) => setActiveSheet(p.activeSheet.getSheetName()));
+      return () => sub.dispose();
+    } catch {
+      setActiveSheet(null); // không theo dõi được → ngăn biểu đồ hiện tất cả
+    }
+  }, [api]);
+
   const dirty = diff.changed + diff.otherChanges;
 
   const save = async () => {
@@ -115,6 +129,7 @@ export default function UniverPane({
       `Ghi đè file ${csv ? 'CSV' : 'Excel'} này với ${d.changed.toLocaleString('vi')} ô${d.otherChanges ? ` + ${d.otherChanges} thay đổi khác (gộp ô/kích thước/freeze)` : ''}?`,
       'Không tạo bản sao lưu — bản gốc bị ghi đè.',
       ...(csv ? ['CSV không có định dạng/công thức: công thức được lưu thành giá trị đang hiển thị.'] : []),
+      ...(state.doc.charts?.length ? [`⚠ File có ${state.doc.charts.length} biểu đồ — lưu từ app sẽ LÀM MẤT biểu đồ (thư viện ghi file không hỗ trợ). Cần giữ biểu đồ thì sửa bằng Excel.`] : []),
       ...d.warnings,
     ];
     if (!(await confirmDialog(lines.join('\n\n'), { danger: true }))) return;
@@ -181,7 +196,10 @@ export default function UniverPane({
       {note && <div className="badge" style={{ color: 'var(--ok)', alignSelf: 'flex-start' }}>{note}</div>}
       {doc && (
         <div className="univer-body">
-          <UniverSheet workbook={doc.workbook} onReady={(h) => { handle.current = h; setApi(() => h.api); }} onEdited={scheduleRefresh} />
+          <div className="univer-grid">
+            <UniverSheet workbook={doc.workbook} onReady={(h) => { handle.current = h; setApi(() => h.api); }} onEdited={scheduleRefresh} />
+          </div>
+          {doc.charts && doc.charts.length > 0 && <SheetCharts charts={doc.charts} sheet={activeSheet} />}
         </div>
       )}
     </div>
