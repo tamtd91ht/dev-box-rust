@@ -191,6 +191,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: đo lại ca "tách 2 bạn ra, vẽ lại đứng"; giữ tóc mái người vẽ.** Đo 2026-12-21
+  trên đúng ảnh + yêu cầu gặp trong app (1555 s, ra 2 ảnh): hết hai bộ mắt mũi — bé váy tím phủ 75% →
+  99% sau khi dời / nới mặt dán. Còn: mặt dán đè cả tóc mái người vẽ (trán "hói") → giờ phía trên
+  đường mắt, điểm tối ít màu của ảnh vẽ (tóc) được giữ, không dán đè (CHƯA đo). Vẫn yếu (ghi ở
+  handoff mục 8): kế hoạch cũ đặt bé đứng lên chảo đồ chơi; bước xoá dựng lại nền tự vẽ thêm một em bé
+  lạ; mặt cúi vẫn nhoè.
 - **Ảnh › Đổi tư thế: mặt dán không còn để lộ mắt / mũi của mặt vẽ (mặt "biến dạng").** Gặp
   2026-12-21 trong app ("tách 2 bạn ra và vẽ lại đứng", hai bé cúi mặt): mặt thật dán lệch sang
   phải, mắt của mặt vẽ lộ ra cạnh mặt thật → hai bộ mắt mũi chồng nhau. Giờ: (1) canh theo hai mắt

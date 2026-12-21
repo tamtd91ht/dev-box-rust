@@ -2097,13 +2097,28 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
       for (let q = 0; q < fRgb.length; q += 3) for (let c = 0; c < 3; c++) fRgb[q + c] = Math.min(255, Math.max(0, Math.round(fRgb[q + c] + d[c])));
     }
   }
+  // Giữ TÓC người vẽ phía trên đường mắt (mái, chân tóc): mặt thật thường gồm cả trán cao (bé buộc
+  // tóc ra sau) nên dán đè lên mái tóc vẽ → trán "hói", đầu như bị cắt phẳng (gặp 2026-12-21 trong
+  // app). Điểm tối, ít màu của ảnh vẽ phía trên mắt = tóc → không dán. Dưới đường mắt giữ nguyên
+  // (mắt / lông mày vẽ cũng tối — phải bị che).
+  const browY = gface.y0 + tH * 0.3;
+  const hairKeep = Buffer.alloc(gv.w * gv.h);
+  {
+    const y1 = Math.min(gv.h, Math.round(browY));
+    for (let y = Math.max(0, Math.round(gface.y0 - tH * 0.3)); y < y1; y++) for (let x = Math.max(0, Math.round(gface.x0 - tW * 0.3)); x < Math.min(gv.w, Math.round(gface.x1 + tW * 0.3)); x++) {
+      const i = (y * gv.w + x) * 3, r = gRaw0[i], g = gRaw0[i + 1], bl = gRaw0[i + 2];
+      const L = 0.299 * r + 0.587 * g + 0.114 * bl, ch = Math.max(r, g, bl) - Math.min(r, g, bl);
+      if (L < 75 && ch < 45) hairKeep[y * gv.w + x] = 255;
+    }
+  }
+  const hairSoft = await sharp(dilate(hairKeep, gv.w, gv.h, 1), { raw: { width: gv.w, height: gv.h, channels: 1 } }).blur(Math.max(1, tW * 0.015)).extractChannel(0).raw().toBuffer();
   for (let y = 0; y < ph; y++) {
     const gy = oy + y;
     if (gy < 0 || gy >= gv.h) continue;
     for (let x = 0; x < pw; x++) {
       const gx = ox + x;
       if (gx < 0 || gx >= gv.w) continue;
-      const t = fMask[y * pw + x] / 255 * (tgt ? tgt[gy * gv.w + gx] / 255 : 1);
+      const t = fMask[y * pw + x] / 255 * (tgt ? tgt[gy * gv.w + gx] / 255 : 1) * (1 - hairSoft[gy * gv.w + gx] / 255);
       if (!t) continue;
       const q = (gy * gv.w + gx) * 3, f = (y * pw + x) * 3;
       for (let c = 0; c < 3; c++) gRgb[q + c] = Math.round(gRgb[q + c] * (1 - t) + fRgb[f + c] * t);

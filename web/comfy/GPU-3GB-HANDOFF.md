@@ -235,6 +235,18 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   `from` mỗi bước. Đo 1 lượt (2 bạn ngồi ghế xe → 2 ảnh đứng, 980 s): chạy trọn; mặt nhỏ / bị
   che trong ảnh gốc ra nhoè. Mặt dán chỉ lên da mặt người vẽ (không phủ mũ) — đã đo.
 
+**Làm tiếp NGAY (phiên 2026-12-21 dừng giữa chừng) — ca người dùng gặp trong app:** ảnh
+`F:/images/05127c85bb6c62323b7d.jpg`, yêu cầu "tách 2 bạn ra và vẽ lại với hình dáng đứng thay vì
+ngồi"; bản của người dùng: `data/image-work/9332bb97-…` (v14–v20). Kế hoạch đã lưu trong scratchpad
+(plan76 = cũ, plan77 = sau luật "chân trên sàn trống"). Lượt đo run76 (1555 s, kế hoạch cũ):
+- Đã hết hai bộ mắt mũi (dời / nới mặt dán phủ kín lõi mặt vẽ — đo: 75% → 99%).
+- Mặt dán đè tóc mái người vẽ → đã thêm giữ tóc phía trên đường mắt, CHƯA đo. Bé 1 không có ghi
+  chú "hoà nhẹ" → `tgt` (da mặt vẽ) có lẽ null ở bé đó: xem vì sao `faceSkinMask` thất bại.
+- Bé vẫn đứng lên chảo đồ chơi (kế hoạch cũ) → chạy lại với plan77 để đo luật mới.
+- Bước xoá bé ngồi: SD dựng lại nền rồi VẼ THÊM một em bé tóc vàng lạ giữa ảnh — cần chặn (câu
+  tránh "person, child, people" khi xoá người, hoặc kiểm vùng xoá có người mới bằng SAM rồi xoá lại).
+- Mặt cúi dán lên đầu nhìn thẳng vẫn nhoè / lộ ghép; `faceRefNo` (ảnh chân dung kèm) là đường tốt.
+
 **Đứng sau (`behind`):** đã xét TỪNG người (node `DevBoxMaskLabels` → ảnh nhãn). Mới đo 1 ảnh;
 chưa gặp ca người hàng sau có sẵn chạm vai hàng trước.
 
