@@ -1398,9 +1398,33 @@ function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: st
       const X0 = Math.max(0, Math.round(j.box[0] * w)), X1 = Math.min(w, Math.round(j.box[2] * w));
       const Y0 = Math.max(0, Math.round(j.box[1] * h)), Y1 = Math.min(h, Math.round(j.box[3] * h));
       const lMed = L(med[0], med[1], med[2]);
+      // SAM hay lấy thiếu một phần món đồ (đo 2026-12-21: chỉ nửa dưới quần short, còn dải be ở
+      // cạp) → nới vùng ra các điểm LIỀN KỀ cùng màu vải gốc (gần trung vị màu trong vùng SAM), trong
+      // khung món đồ. Da khác màu vải đủ xa nên không lan sang.
+      const grown = Buffer.from(gm);
+      // Quần: cho nới lên trên khung một đoạn (cạp quần SD vẽ cao hơn điểm hông khung xương; áo đã
+      // tô xong trước đó nên khác màu, không lan sang).
+      const GY0 = j.name === 'quần' ? Math.max(0, Math.round((k.hip - 0.06) * h)) : Y0;
+      {
+        const gs: number[][] = [[], [], []];
+        for (let y = Y0; y < Y1; y += 2) for (let x = X0; x < X1; x += 2) if (gm[y * w + x] >= 128) { const i = (y * w + x) * 3; for (let c = 0; c < 3; c++) gs[c].push(rgb[i + c]); }
+        if (gs[0].length >= 20) {
+          const gMed = median(gs), q: number[] = [];
+          for (let y = Y0; y < Y1; y++) for (let x = X0; x < X1; x++) if (gm[y * w + x] >= 128) q.push(y * w + x);
+          while (q.length) {
+            const p = q.pop()!, x = p % w, y = (p / w) | 0;
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+              const nx = x + dx, ny = y + dy; if (nx < X0 || ny < GY0 || nx >= X1 || ny >= Y1) continue;
+              const n = ny * w + nx; if (grown[n] >= 128) continue;
+              const i = n * 3; if (isBg(i, nx, ny) || dist(i, gMed) >= 40) continue;
+              grown[n] = 255; q.push(n);
+            }
+          }
+        }
+      }
       const px: number[] = []; let sum = 0;
-      for (let y = Y0; y < Y1; y++) for (let x = X0; x < X1; x++) {
-        if (gm[y * w + x] < 128) continue;
+      for (let y = GY0; y < Y1; y++) for (let x = X0; x < X1; x++) {
+        if (grown[y * w + x] < 128) continue;
         const i = (y * w + x) * 3; if (isBg(i, x, y)) continue;
         if (L(rgb[i], rgb[i + 1], rgb[i + 2]) < lMed * 0.35) continue;
         px.push(i); sum += L(rgb[i], rgb[i + 1], rgb[i + 2]);

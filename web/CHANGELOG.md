@@ -164,6 +164,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: tô quần không còn sót dải màu cũ ở cạp.** Đo 2026-12-21 (bé trai giơ tay,
+  500 s): SAM chỉ lấy nửa dưới quần short nên cạp quần còn một dải be dưới áo vàng. Giờ vùng SAM
+  được nới sang các điểm liền kề cùng màu vải gốc (quần được nới lên trên hông khung xương một đoạn,
+  vì cạp SD vẽ cao hơn); da và áo đã tô khác màu nên không lan sang. Kiểm lại trên 3 thân người đã
+  vẽ (không cần engine): dải be hết, chân / tay không bị tô. Cùng lượt đo: dáng "wave" ra đúng tay
+  giơ lên (bé chạm vành mũ, chưa hẳn là vẫy).
 - **Ảnh › Đổi tư thế: đo bước hoà mặt; trợ lý báo trước khi mặt ảnh kèm khó ghép.** Đo 2026-12-21
   (bé trai đội mũ, 320 s): hoà mặt 0,3 an toàn nhưng gần như không đổi (viền mềm hơn chút, nét mặt
   giữ nguyên); tô áo / quần theo vùng SAM cũng chạy đúng trên ảnh này. Gốc của mặt "lộ ghép" là mặt
