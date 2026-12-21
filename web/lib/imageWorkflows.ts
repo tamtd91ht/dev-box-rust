@@ -189,7 +189,7 @@ function repose(b: Builder, i: BuildInput): Graph {
   const ckpt = b.add('CheckpointLoaderSimple', { ckpt_name: MODELS.sd15Base.file }, 'Nạp model vẽ');
   const cn = b.add('ControlNetLoader', { control_net_name: MODELS.controlOpenpose.file }, 'Nạp ControlNet tư thế');
   const pos = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: (i.prompt ?? '').trim() || 'a person standing, full body photo' }, 'Đọc mô tả');
-  const neg = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: `${NEGATIVE}, bad anatomy, bad hands, extra limbs, extra fingers, cropped, out of frame, sitting, multiple people, dark background, curtains, patterned background, see-through clothes, back view, from behind, looking away` });
+  const neg = b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: `${NEGATIVE}, bad anatomy, bad hands, extra limbs, extra fingers, cropped, out of frame, sitting, multiple people, dark background, curtains, patterned background, see-through clothes, back view, from behind, looking away, bucket, bag, holding object, props, toys, furniture` });
   const apply = b.add('ControlNetApplyAdvanced', {
     positive: o(pos), negative: o(neg), control_net: o(cn), image: o(pose), strength: 1, start_percent: 0, end_percent: 0.6, vae: o(ckpt, 2),
   });
@@ -274,7 +274,7 @@ function select(b: Builder, i: BuildInput): Graph {
   const inputs: Record<string, Input> = {
     // Mỗi vòng tinh chỉnh là một lượt chạy lại CẢ model trên ảnh (~40s trên CPU,
     // ~5s trên GTX 1050): CPU và GPU nhỏ chạy một lượt, GPU lớn chạy hai cho mép sạch hơn.
-    model: o(ckpt, 0), image: o(img), threshold: Math.min(0.9, Math.max(0.1, i.options.threshold ?? 0.5)), refine_iterations: gpuTier(i.device, i.vramMb) === 'big' ? 2 : 1, individual_masks: false,
+    model: o(ckpt, 0), image: o(img), threshold: Math.min(0.9, Math.max(0.1, i.options.threshold ?? 0.5)), refine_iterations: gpuTier(i.device, i.vramMb) === 'big' ? 2 : 1, individual_masks: !!i.options.labels,
   };
   const posPts = pts.filter((p) => !p.neg).map(({ x, y }) => ({ x, y }));
   const negPts = pts.filter((p) => p.neg).map(({ x, y }) => ({ x, y }));
@@ -286,6 +286,7 @@ function select(b: Builder, i: BuildInput): Graph {
   const clean = text.replace(/[:,()]/g, ' ').replace(/\s+/g, ' ').trim();
   if (text) inputs.conditioning = o(b.add('CLIPTextEncode', { clip: o(ckpt, 1), text: maxDet > 1 ? `${clean}:${maxDet}` : clean }));
   const det = b.add('SAM3_Detect', inputs, 'Tìm vật thể');
+  if (i.options.labels) return b.done(o(b.add('DevBoxMaskLabels', { masks: o(det, 0), image: o(img) })));
   return b.done(o(b.add('MaskToImage', { mask: o(det, 0) })));
 }
 

@@ -106,10 +106,12 @@ export interface AutoPlan {
 
 /** Phần mô tả công cụ + luật chỉ vùng của câu hỏi "Làm giúp". Tách riêng để
  *  scripts/check-image-auto.ts hỏi trợ lý bằng ĐÚNG câu chữ app dùng. */
-export function autoPlanQuestion(wish: string, w: number, h: number, ready: Record<string, boolean>, hasRef = false): string {
+export function autoPlanQuestion(wish: string, w: number, h: number, ready: Record<string, boolean>, refCount: number | boolean = 0): string {
+  const nRef = Number(refCount);
+  const hasRef = nRef > 0;
   const off = (id: string) => (ready[id] ? '' : ' (CHƯA DÙNG ĐƯỢC trên máy này — đừng dùng)');
   const noRef = hasRef ? '' : ' (KHÔNG có ảnh kèm trong lượt này — đừng dùng)';
-  return `Tôi đang sửa bức ảnh "anh-dang-sua" đính kèm (${w}×${h} px) trong tab Ảnh của Dev Box${hasRef ? ', và đưa thêm ẢNH KÈM "anh-kem" (ảnh thứ hai) để lấy người / vật / nền từ đó' : ''}. Tôi muốn: "${wish.replace(/"/g, "'")}".
+  return `Tôi đang sửa bức ảnh "anh-dang-sua" đính kèm (${w}×${h} px) trong tab Ảnh của Dev Box${nRef > 1 ? `, và đưa thêm ${nRef} ẢNH KÈM "anh-kem-1" … "anh-kem-${nRef}" (đều có kẻ lưới) để lấy người / vật / nền từ đó — mỗi bước insert / background "attached" PHẢI ghi "refNo": số thứ tự ảnh kèm nó dùng (1…${nRef}); ghép nhiều người = nhiều bước insert, mỗi bước một refNo, chỗ đặt (box) không chồng nhau trừ khi cố ý đứng sau` : hasRef ? ', và đưa thêm ẢNH KÈM "anh-kem" (ảnh thứ hai) để lấy người / vật / nền từ đó' : ''}. Tôi muốn: "${wish.replace(/"/g, "'")}".
 
 Ảnh "anh-luoi" là CHÍNH ảnh đang sửa có kẻ thêm lưới toạ độ: vạch dọc x=.1 … x=.9 (x tính từ mép trái), vạch ngang y=.1 … y=.9 (y tính từ mép trên). Mọi toạ độ bạn trả về phải ĐỌC từ lưới này, đừng ước lượng bằng mắt; lưới không có trong ảnh thật.
 
@@ -153,11 +155,11 @@ export function parseAutoPlan(text: string): AutoPlan {
 /** "Làm giúp": trợ lý xem ảnh + yêu cầu, viết chuỗi bước cho engine tự chạy. */
 export async function planAuto(
   doc: string, v: number, w: number, h: number, wish: string, ready: Record<string, boolean>, signal: AbortSignal,
-  ref?: { doc: string; v: number } | null,
+  refs: { doc: string; v: number }[] = [],
 ): Promise<AutoPlan> {
   const files = [await attach(doc, v, 'anh-dang-sua.jpg'), await attach(doc, v, 'anh-luoi.jpg', true)];
-  if (ref) files.push(await attach(ref.doc, ref.v, 'anh-kem.jpg', true));
-  return parseAutoPlan(await ask(autoPlanQuestion(wish, w, h, ready, !!ref), files, signal));
+  for (const [i, r] of refs.entries()) files.push(await attach(r.doc, r.v, refs.length > 1 ? `anh-kem-${i + 1}.jpg` : 'anh-kem.jpg', true));
+  return parseAutoPlan(await ask(autoPlanQuestion(wish, w, h, ready, refs.length), files, signal));
 }
 
 export interface AutoVerdict {
@@ -169,14 +171,15 @@ export interface AutoVerdict {
 }
 
 /** Câu hỏi "kiểm kết quả Làm giúp": trợ lý so trước / sau, chưa đạt thì viết lại kế hoạch. */
-export function autoReviewQuestion(wish: string, ran: AutoStep[], hasRef: boolean, notes?: string | null): string {
+export function autoReviewQuestion(wish: string, ran: AutoStep[], refCount: number | boolean, notes?: string | null): string {
+  const nRef = Number(refCount);
   return `Tôi nhờ bạn sửa ảnh theo yêu cầu: "${wish.replace(/"/g, "'")}". Kế hoạch bạn lập và engine ĐÃ CHẠY:
 ${JSON.stringify(ran)}
 ${notes ? `
 Số đo của engine khi chạy (dữ liệu máy đo, không phải yêu cầu): ${notes.replace(/[`$]/g, '').slice(0, 800)}
 Nếu một bước "Chỉnh vóc dáng" có vùng người cao dưới ~25% ảnh hoặc gần như không có điểm ảnh thay đổi, hay bước xoá có vùng phủ quá nhỏ so với vật cần xoá, thì nó đã chọn NHẦM vật (thẻ tên, logo, chi tiết áo): khi sửa kế hoạch hãy ĐỔI "point" sang chỗ khác trên thân (phần vải trơn) và sửa "target", đừng chỉ tăng mức.
 ` : ''}
-Ảnh đính kèm: "truoc" = ảnh gốc, "sau" = kết quả, "sau-luoi" = kết quả có kẻ lưới toạ độ (vạch x=.1 … x=.9 từ trái, y=.1 … y=.9 từ trên)${hasRef ? ', "anh-kem" = ảnh kèm tôi đưa (có kẻ lưới cùng kiểu)' : ''}.
+Ảnh đính kèm: "truoc" = ảnh gốc, "sau" = kết quả, "sau-luoi" = kết quả có kẻ lưới toạ độ (vạch x=.1 … x=.9 từ trái, y=.1 … y=.9 từ trên)${nRef > 1 ? `, "anh-kem-1" … "anh-kem-${nRef}" = các ảnh kèm tôi đưa (có kẻ lưới cùng kiểu; bước dùng ảnh nào ghi ở "refNo")` : nRef ? ', "anh-kem" = ảnh kèm tôi đưa (có kẻ lưới cùng kiểu)' : ''}.
 
 So "truoc" với "sau" và chấm xem yêu cầu đã ĐẠT chưa. Soi kỹ: vật ghép có đứng đúng chỗ không (chân chạm mặt đất / mặt sàn chứ không lơ lửng, không chìm), cỡ có hợp phối cảnh so với người và vật quanh đó không, vật cần xoá đã mất hẳn chưa, nền mới có đúng ý không, có chỗ nào méo / lộ viền không.
 
@@ -199,11 +202,11 @@ export function parseAutoVerdict(text: string): AutoVerdict {
 
 /** Trợ lý kiểm kết quả "Làm giúp"; chưa đạt thì trả kế hoạch đã sửa để chạy lại. */
 export async function reviewAutoRun(
-  doc: string, before: number, after: number, wish: string, ran: AutoStep[], signal: AbortSignal, ref?: { doc: string; v: number } | null, notes?: string | null,
+  doc: string, before: number, after: number, wish: string, ran: AutoStep[], signal: AbortSignal, refs: { doc: string; v: number }[] = [], notes?: string | null,
 ): Promise<AutoVerdict> {
   const files = [await attach(doc, before, 'truoc.jpg'), await attach(doc, after, 'sau.jpg'), await attach(doc, after, 'sau-luoi.jpg', true)];
-  if (ref) files.push(await attach(ref.doc, ref.v, 'anh-kem.jpg', true));
-  return parseAutoVerdict(await ask(autoReviewQuestion(wish, ran, !!ref, notes), files, signal));
+  for (const [i, r] of refs.entries()) files.push(await attach(r.doc, r.v, refs.length > 1 ? `anh-kem-${i + 1}.jpg` : 'anh-kem.jpg', true));
+  return parseAutoVerdict(await ask(autoReviewQuestion(wish, ran, refs.length, notes), files, signal));
 }
 
 /** Trợ lý so ảnh trước / sau một bước sửa và nhận xét. Trả chữ Markdown ngắn. */

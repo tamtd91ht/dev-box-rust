@@ -486,6 +486,36 @@ class DevBoxICLight:
         return (work, {"samples": empty})
 
 
+# ── DevBoxMaskLabels ────────────────────────────────────────────────────────
+
+class DevBoxMaskLabels:
+    """Mask từng vật (SAM3_Detect individual_masks) → MỘT ảnh nhãn: vật thứ i (đã xếp theo
+    điểm tin cậy giảm dần) có mức xám (i+1)*10/255; chỗ chồng nhau thì vật điểm cao giữ chỗ.
+    Server tách lại từng người theo mức xám — "đứng sau" cần biết TỪNG người (người chạm nhau
+    gộp một khối thì người hàng sau chạm vai hàng trước bị coi là đứng trước)."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"masks": ("MASK",), "image": ("IMAGE",)}}
+
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "run"
+    CATEGORY = "devbox"
+
+    def run(self, masks, image):
+        h, w = image.shape[1], image.shape[2]
+        lab = torch.zeros((h, w), dtype=torch.float32)
+        if masks is not None and masks.numel() > 0:
+            m = masks if masks.dim() == 3 else masks.reshape(-1, masks.shape[-2], masks.shape[-1])
+            n = min(int(m.shape[0]), 25)
+            for i in range(n - 1, -1, -1):   # vật điểm thấp vẽ trước, điểm cao đè lên
+                mi = m[i].float().cpu()
+                if mi.shape[0] != h or mi.shape[1] != w:
+                    mi = torch.nn.functional.interpolate(mi[None, None], size=(h, w), mode="nearest")[0, 0]
+                lab[mi > 0.5] = (i + 1) * 10.0 / 255.0
+        return (lab[None, :, :, None].repeat(1, 1, 1, 3),)
+
+
 NODE_CLASS_MAPPINGS = {
     "DevBoxCropRegion": DevBoxCropRegion,
     "DevBoxStitch": DevBoxStitch,
@@ -493,9 +523,11 @@ NODE_CLASS_MAPPINGS = {
     "DevBoxLoadInpaintModel": DevBoxLoadInpaintModel,
     "DevBoxLama": DevBoxLama,
     "DevBoxICLight": DevBoxICLight,
+    "DevBoxMaskLabels": DevBoxMaskLabels,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "DevBoxMaskLabels": "DevBox · Ảnh nhãn từng vật",
     "DevBoxCropRegion": "DevBox · Cắt vùng quanh mask",
     "DevBoxStitch": "DevBox · Dán lại (khớp màu, viền mềm)",
     "DevBoxDiffStitch": "DevBox · Chỉ lấy phần đã đổi",

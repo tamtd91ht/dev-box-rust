@@ -181,6 +181,7 @@ async function main(): Promise<void> {
       ['edit trong vùng tô (gpu)', { ...common, tool: 'edit', mask: 'devbox/m.png', prompt: 'x', device: 'cuda', vramMb: 24000, hasEditPack: true }],
       ['select bằng điểm', { ...common, tool: 'select', device: 'cpu', options: { points: [{ x: 10, y: 10 }, { x: 5, y: 5, neg: true }] } }],
       ['select bằng tên', { ...common, tool: 'select', device: 'cpu', options: { text: 'dog' } }],
+      ['select nhãn từng vật (nhiều người)', { ...common, tool: 'select', device: 'cuda', vramMb: 3072, options: { text: 'person', maxDetections: 20, threshold: 0.3, labels: true } }],
       ['repose (đổi tư thế, gpu nhỏ)', { ...common, tool: 'repose', prompt: 'a woman', device: 'cuda', vramMb: 3072, options: { size: [512, 768] } }],
     ];
     for (const [name, input] of cases) checkGraph(name, info, input);

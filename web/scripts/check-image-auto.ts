@@ -5,7 +5,7 @@
 //
 //   npm run check:image-auto
 //   npm run check:image-auto -- --image=<file> --wish="bỏ cái cốc" --keep=<thư mục>
-//   npm run check:image-auto -- --image=<cảnh> --ref=<ảnh người> --wish="ghép người này vào"
+//   npm run check:image-auto -- --image=<cảnh> --ref=<ảnh người>[,<ảnh người 2>…] --wish="ghép người này vào"
 //   --cloud: cho bước đổi tư thế dùng OpenAI (GỬI ảnh kèm ra ngoài — chỉ khi người dùng đồng ý)
 //   npm run check:image-auto -- --plan='{"steps":[…]}'     (bỏ qua trợ lý, chỉ thử engine)
 //   thêm --no-review để bỏ vòng kiểm lại; --leave để không tắt engine khi xong; --shared để chạy chung engine app đang dùng
@@ -95,13 +95,14 @@ async function main(): Promise<void> {
   const wish = arg('wish') ?? 'bỏ quả bóng đỏ đi';
   const doc = await docOpen(src);
   const v0 = doc.versions[0];
-  const refPath = arg('ref');
-  const refDoc = refPath ? await docOpen(refPath) : null;
-  const ref = refDoc ? { doc: refDoc.id, v: 0 } : null;
+  // --ref=a.jpg,b.jpg → nhiều ảnh kèm (tối đa 3, như giao diện).
+  const refPaths = (arg('ref') ?? '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 3);
+  const refs: { doc: string; v: number }[] = [];
+  for (const rp of refPaths) refs.push({ doc: (await docOpen(rp)).id, v: 0 });
   const view = engineView();
-  console.log(`Ảnh ${v0.w}×${v0.h}${ref ? ' + ảnh kèm' : ''} · thiết bị ${view.device}${view.gpu ? ` (${view.gpu.name})` : ''}`);
+  console.log(`Ảnh ${v0.w}×${v0.h}${refs.length ? ` + ${refs.length} ảnh kèm` : ''} · thiết bị ${view.device}${view.gpu ? ` (${view.gpu.name})` : ''}`);
   console.log(`Yêu cầu: "${wish}"`);
-  const refAtt = ref ? [await att(ref.doc, 0, 'anh-kem.jpg')] : [];
+  const refAtt = await Promise.all(refs.map((r, i) => att(r.doc, 0, refs.length > 1 ? `anh-kem-${i + 1}.jpg` : 'anh-kem.jpg', true)));
 
   let plan: AutoPlan;
   const given = arg('plan');
@@ -110,7 +111,7 @@ async function main(): Promise<void> {
   } else {
     const ready: Record<string, boolean> = { ...Object.fromEntries(view.tools.map((t) => [t.id, t.ready])), cloud: process.argv.includes('--cloud') };
     const t0 = Date.now();
-    const answer = await askAssistant(autoPlanQuestion(wish, v0.w, v0.h, ready, !!ref),
+    const answer = await askAssistant(autoPlanQuestion(wish, v0.w, v0.h, ready, refs.length),
       [await att(doc.id, 0, 'anh-dang-sua.jpg'), await att(doc.id, 0, 'anh-luoi.jpg', true), ...refAtt]);
     console.log(`\nTrợ lý lập kế hoạch sau ${((Date.now() - t0) / 1000).toFixed(1)}s:\n${answer.trim()}\n`);
     plan = parseAutoPlan(answer);
@@ -122,7 +123,7 @@ async function main(): Promise<void> {
   const runPlan = async (steps: AutoStep[], round: number): Promise<number | null> => {
     const t0 = Date.now();
     const vram = vramPeak();
-    const { id } = await runAutoStart({ doc: doc.id, v: 0, steps, ref, cloud: process.argv.includes('--cloud') });
+    const { id } = await runAutoStart({ doc: doc.id, v: 0, steps, refs, cloud: process.argv.includes('--cloud') });
     let last = '';
     let job = runPoll(id);
     for (;;) {
@@ -153,7 +154,7 @@ async function main(): Promise<void> {
   if (final === null) failed = true;
   else if (!given && !flag('no-review')) {
     const t0 = Date.now();
-    const answer = await askAssistant(autoReviewQuestion(wish, plan.steps, !!ref, lastNote),
+    const answer = await askAssistant(autoReviewQuestion(wish, plan.steps, refs.length, lastNote),
       [await att(doc.id, 0, 'truoc.jpg'), await att(doc.id, final, 'sau.jpg'), await att(doc.id, final, 'sau-luoi.jpg', true), ...refAtt]);
     const verdict = parseAutoVerdict(answer);
     console.log(`\nTrợ lý kiểm sau ${((Date.now() - t0) / 1000).toFixed(1)}s: ${verdict.ok ? 'ĐẠT' : 'CHƯA ĐẠT'} — ${verdict.review}`);

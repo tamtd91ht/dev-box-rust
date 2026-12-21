@@ -210,6 +210,8 @@ export interface RunOptions {
   /** Chỉ server đặt (select theo tên): số vật tối đa SAM trả — mặc định 1 (cú pháp "tên:N" của
    *  SAM3 CLIP; CLIPTextEncode thường chỉ cho MỘT vật, kể cả khi ảnh có nhiều người). */
   maxDetections?: number;
+  /** Chỉ server đặt (select): trả ẢNH NHÃN — vật thứ i có mức xám (i+1)*10 — thay vì mask gộp. */
+  labels?: boolean;
   /** Chỉ server đặt (repose): cỡ ảnh vẽ [rộng, cao], bội của 8. */
   size?: [number, number];
   /** cutout: nền sau khi tách. */
@@ -271,6 +273,8 @@ export interface AutoStep {
   repose?: boolean;
   /** insert + repose: mô tả tiếng Anh người đó (tuổi, giới, tóc, quần áo + màu) để vẽ lại cơ thể. */
   look?: string;
+  /** insert / background "attached": dùng ẢNH KÈM thứ mấy (1..3) khi người dùng đưa nhiều ảnh kèm. */
+  refNo?: number;
   /** insert: người ghép đứng SAU (hàng sau) — người có sẵn trong ảnh mà chân thấp hơn chân người
    *  ghép (gần máy hơn) được giữ ở trước, che người ghép như chụp thật. */
   behind?: boolean;

@@ -186,7 +186,7 @@ Log engine: hộp thoại Engine › Nhật ký (có dòng `[devbox] LaMa WxH �
   SAM 3 đọc N = số vật tối đa, mặc định 1). Dùng `options.maxDetections` của bước `select`.
 - `runTask({ tool: 'select' })` trả mask **thô 1 kênh** cỡ ảnh, không phải PNG — đừng `sharp(mask)`.
 
-## 8. Mục còn yếu — làm tiếp từ đây (cập nhật 2026-12-18)
+## 8. Mục còn yếu — làm tiếp từ đây (cập nhật 2026-12-21)
 
 Ưu tiên của người dùng: **ghép người từ ảnh khác vào ảnh gia đình cho hài hoà**, xoá người,
 chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người khác (đã từ chối, trợ lý được dặn).
@@ -197,24 +197,24 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
 - Mặt cúi trong ảnh kèm vẫn lệch hướng với thân vẽ nhìn thẳng. Đã thử nghiêng đầu khung xương
   → SD vẽ người **quay lưng**, mặt dán lên gáy (đã bỏ, có chốt chặn). Chưa thử: điểm mặt
   OpenPose đầy đủ (70 điểm) hoặc chọn người nhìn thẳng trong ảnh kèm.
-- Quần áo SD vẽ theo `look`, có thể khác đồ thật (legging đen → quần đùi).
+- Quần áo SD vẽ theo `look`, có thể khác đồ thật (legging đen → quần đùi) và hay TRÁO màu giữa
+  các món (áo vàng quần trắng → áo kem quần vàng, đo 2026-12-21). Đã bỏ chữ màu ở nền (nền
+  "xám" làm áo xám) và đổi "bucket hat" → "sun hat" (SD vẽ thêm cái xô).
 - 262–300 s mỗi người: ControlNet 688 MB + UNet 1,6 GB không vừa 3 GB.
-- Bước tìm mặt thật bỏ SAM khi trợ lý có `refFace` (SAM chỉ trả 1 mặt — lỗi `maxDetections` ở
-  mục 7, đã sửa). Bật lại SAM "face" với `maxDetections: 10` rồi lấy mặt gần `refFace` sẽ ra
-  viền mặt đúng hơn elip — chưa đo.
+- Mặt thật: có `refFace` thì dùng elip co 10% trong khung. Đã thử viền mặt SAM (ảnh nhãn, lấy
+  mặt trùng khung) 2026-12-21: lấy cả trán nên dán đè lên tóc mái, lộ viền — tệ hơn elip.
 - Chỉ có một khung xương (đứng thẳng, tay buông).
 
-**Đứng sau (`behind`):** người có sẵn chạm nhau thành một khối → người hàng sau chạm vai hàng
-trước cũng bị coi là đứng trước. Hướng sửa: `individual_masks: true` cho từng người. Mới đo 1 ảnh.
+**Đứng sau (`behind`):** đã xét TỪNG người (node `DevBoxMaskLabels` → ảnh nhãn). Mới đo 1 ảnh;
+chưa gặp ca người hàng sau có sẵn chạm vai hàng trước.
 
-**Chọn theo tên:** các chỗ chọn khác (`autoRegion`, vd "xoá tất cả quả bóng") vẫn 1 vật — chưa
-đo với nhiều vật.
+**Chọn theo tên:** `autoRegion` không "single" giờ lấy tối đa 20 vật — chưa đo lượt "xoá tất cả …".
 
 **Ghép / xoá người:**
 - Xoá người đang chạm người bên cạnh: tay người bên cạnh có thể thành cầm một vật lạ.
 - Ảnh kèm chụp khác góc (từ trên xuống) không khớp được; ảnh kèm cắt ngang chân thì người ghép
   luôn dính mép dưới ảnh.
-- Nhiều ảnh kèm trong một lượt (ghép 2–3 người cùng lúc) chưa làm.
+- Nhiều ảnh kèm (tối đa 3, `refNo`) đã chạy qua script; giao diện chọn nhiều ảnh chưa bấm thử.
 - IC-Light vẫn tắt (`DEVBOX_RELIGHT=1` để đo).
 
 **Chưa kiểm trong app desktop thật:** bật engine sớm khi bấm "Làm giúp", cảnh báo thiếu RAM

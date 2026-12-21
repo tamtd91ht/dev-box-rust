@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › "Làm giúp" nhận tối đa 3 ảnh kèm — ghép nhiều người trong một lượt.** Dưới ô Trợ lý
+  đưa lần lượt ảnh riêng của từng người (mỗi ảnh một dòng, ✕ bỏ riêng). Trợ lý nhận
+  "anh-kem-1…3" (đều kẻ lưới) và lập mỗi người một bước ghép, ghi ảnh nào bằng `refNo`; vòng
+  tự kiểm cũng thấy đủ các ảnh. Một ảnh kèm thì mọi thứ như cũ. Đo trên GTX 1050 (lớp học + 2
+  ảnh kèm, trợ lý tự lập kế hoạch): bé gái từ ảnh 1 sang bên trái, bé trai từ ảnh 2 sang bên
+  phải — bé trai bị cắt ngang đùi nên trợ lý tự bật đổi tư thế; trợ lý tự kiểm chấm đạt, 324 s.
+  Kèm theo: "bucket hat" trong mô tả làm SD vẽ thêm cái XÔ cạnh chân (đổi thành "sun hat", cấm
+  vẽ đồ cầm tay), nền "xám" làm áo thành xám (bỏ chữ màu ở nền). Còn: SD 1.5 hay tráo màu giữa
+  các món đồ (áo vàng quần trắng → áo kem quần vàng). Giao diện nhiều ảnh kèm chưa bấm thử.
 - **Ảnh › Ghép người ĐỨNG SAU người khác (hàng sau ảnh gia đình / ảnh nhóm).** Bước ghép có cờ
   `behind`: engine tìm mọi người có sẵn trong ảnh (SAM "person", tối đa 20, ngưỡng 0.3), ai có
   chân thấp hơn chân người ghép (gần máy hơn) được giữ ở TRƯỚC và che người ghép đúng chỗ như
@@ -84,6 +93,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › "Đứng sau" xét TỪNG người, "xoá tất cả …" xoá đủ, đổi tư thế lấy đúng viền mặt.**
+  Node mới `DevBoxMaskLabels` gộp mask từng vật SAM tìm được thành một ảnh nhãn (mỗi vật một mức
+  xám) để server tách lại từng người:
+  - Ghép đứng sau: người có sẵn chạm nhau không còn bị gộp một khối (người hàng sau chạm vai hàng
+    trước trước đây cũng bị coi là đứng trước). Đo: ảnh 5 bé + cô giáo + các bé ở xa tách được 11
+    người, 5 người đứng trước, che 67% người ghép (gộp khối: 75%), 260 s.
+  - Chọn theo tên khi trợ lý không đánh dấu "single" lấy tối đa 20 vật — trước đây luôn 1
+    ("xoá tất cả quả bóng" chỉ xoá một quả). Chưa đo lại lượt xoá nhiều vật.
+  - Đổi tư thế: SAM "face" giờ tìm ra mặt (trước luôn trả mặt bé khác). Nhưng viền mặt SAM lấy
+    cả trán nên dán đè lên tóc mái người vẽ, lộ viền và má tái (đo) → khi trợ lý có khung mặt
+    vẫn dùng elip như cũ; SAM chỉ dùng khi không có khung.
 - **Ảnh › Chọn theo tên chỉ trả MỘT vật dù ảnh có nhiều.** Node chọn (SAM 3) đọc số vật tối đa
   từ cú pháp "tên:N" của bộ mã hoá chữ; không ghi N thì là 1 — "person" trên ảnh 5 bé chỉ ra 1
   bé, "face" trả mặt của bé KHÁC nên bị loại (lý do "SAM không tìm ra mặt" ở bước đổi tư thế).

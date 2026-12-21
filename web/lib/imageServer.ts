@@ -298,8 +298,10 @@ interface Job {
   base: string | null;
   /** "Làm giúp": chuỗi bước trợ lý đã lập — chạy lần lượt trong MỘT job. */
   auto: AutoStep[] | null;
-  /** "Làm giúp": ảnh kèm (người / nền muốn ghép vào) — một tài liệu khác. */
+  /** "Làm giúp": ảnh kèm ĐANG DÙNG cho bước hiện tại (một trong `refs`). */
   ref: { doc: string; v: number } | null;
+  /** "Làm giúp": mọi ảnh kèm người dùng đưa (tối đa 3) — bước chọn bằng `refNo`. */
+  refs: { doc: string; v: number }[];
   /** "Làm giúp": người dùng đã TICK cho phép gửi ảnh kèm lên OpenAI (hướng C) cho bước đổi tư thế. */
   cloud: boolean;
   /** Mọi phiên bản job này tạo ra, theo thứ tự (job thường: một; auto: mỗi bước một). */
@@ -361,13 +363,13 @@ export async function runStart(body: Record<string, unknown>): Promise<{ id: str
   return enqueue({ doc: doc.id, v: ver.v, tool, prompt, options, mask, auto: null, ref: null });
 }
 
-function enqueue(init: Pick<Job, 'doc' | 'v' | 'tool' | 'prompt' | 'options' | 'mask' | 'auto' | 'ref'> & { cloud?: boolean }): { id: string } {
+function enqueue(init: Pick<Job, 'doc' | 'v' | 'tool' | 'prompt' | 'options' | 'mask' | 'auto' | 'ref'> & { cloud?: boolean; refs?: Job['refs'] }): { id: string } {
   const s = jobs();
   const now = Date.now();
   for (const [id, j] of s.jobs) if (j.endedAt && now - j.endedAt > KEEP_JOB_MS) s.jobs.delete(id);
   const job: Job = {
     id: `img_${now.toString(36)}${Math.random().toString(36).slice(2, 8)}`,
-    ...init, cloud: init.cloud === true, status: 'queued', stage: 'Chờ lượt', progress: null,
+    ...init, refs: init.refs ?? (init.ref ? [init.ref] : []), cloud: init.cloud === true, status: 'queued', stage: 'Chờ lượt', progress: null,
     preview: 0, previewBuf: null, previewType: 'image/jpeg', error: null, createdAt: now, startedAt: null, endedAt: null,
     version: null, maskOut: null, promptId: null, cancel: false, base: null, versions: [], note: null, stagePrefix: '',
   };
@@ -741,6 +743,10 @@ async function runTask(job: Job, base: string, t: Task): Promise<{ version: Vers
         : t.options;
       const out = await runGraphSafe(job, base, buildGraph({ ...common, options, image: await upload(base, small, `${tag}-i.png`) }));
       job.stage = 'Hoàn thiện';
+      // Ảnh nhãn (từng vật một mức xám): phóng kiểu "điểm gần nhất" để không trộn nhãn hai vật.
+      if (t.tool === 'select' && t.options.labels) {
+        return { version: null, mask: await sharp(out).removeAlpha().greyscale().resize(ver.w, ver.h, { fit: 'fill', kernel: 'nearest' }).toColourspace('b-w').raw().toBuffer() };
+      }
       const m = sharp(out).removeAlpha().greyscale().resize(ver.w, ver.h, { fit: 'fill', kernel: 'cubic' });
       if (t.tool === 'select') return { version: null, mask: await m.threshold(128).toColourspace('b-w').raw().toBuffer() };
       const matte = await m.toColourspace('b-w').raw().toBuffer();
@@ -897,6 +903,7 @@ function parseSteps(raw: unknown): AutoStep[] {
     step.flip = o.flip === true;
     step.shadow = o.shadow === true;
     if (o.source === 'attached') step.source = 'attached';
+    if ((step.tool === 'insert' || step.source === 'attached') && typeof o.refNo === 'number' && Number.isInteger(o.refNo) && o.refNo >= 1 && o.refNo <= 3) step.refNo = o.refNo;
     if (typeof o.label === 'string') step.label = o.label.trim().slice(0, 120);
     const needsRegion = step.tool === 'remove' || step.tool === 'inpaint' || step.tool === 'harmonize';
     if (needsRegion && !step.target && !step.point && !step.box) throw new Error(`Bước ${i + 1}: không biết sửa ở vùng nào.`);
@@ -914,15 +921,19 @@ export async function runAutoStart(body: Record<string, unknown>): Promise<{ id:
   const steps = parseSteps(body.steps);
   const { doc, ver } = await versionOf(body.doc, body.v);
   // Ảnh kèm: một tài liệu khác (đã upload qua docUpload) — kiểm nó có thật.
-  let ref: Job['ref'] = null;
-  const r = body.ref as { doc?: unknown; v?: unknown } | undefined;
-  if (r && typeof r === 'object') {
+  // Nhiều ảnh kèm (body.refs, tối đa 3) hoặc một (body.ref — bản cũ).
+  const refs: Job['refs'] = [];
+  const raw = Array.isArray(body.refs) ? body.refs.slice(0, 3) : body.ref ? [body.ref] : [];
+  for (const r of raw as { doc?: unknown; v?: unknown }[]) {
+    if (!r || typeof r !== 'object') continue;
     const x = await versionOf(r.doc, r.v ?? 0);
-    ref = { doc: x.doc.id, v: x.ver.v };
+    refs.push({ doc: x.doc.id, v: x.ver.v });
   }
+  const ref: Job['ref'] = refs[0] ?? null;
   const need = new Set<ToolId>();
   for (const [i, s] of steps.entries()) {
     if ((s.tool === 'insert' || s.source === 'attached') && !ref) throw new Error(`Bước ${i + 1} cần ảnh kèm — bấm "Ảnh kèm" trong ô Trợ lý để đưa ảnh vào.`);
+    if ((s.tool === 'insert' || s.source === 'attached') && (s.refNo ?? 1) > refs.length) throw new Error(`Bước ${i + 1} dùng ảnh kèm thứ ${s.refNo} nhưng chỉ có ${refs.length} ảnh kèm.`);
     if (s.tool === 'insert') { need.add('cutout'); if (s.repose) { need.add('select'); if (body.cloud !== true) need.add('repose'); } }
     else if (s.tool === 'background') { need.add('cutout'); if (s.source !== 'attached') need.add('inpaint'); }
     else if (s.tool === 'reshape') need.add('select');
@@ -939,7 +950,7 @@ export async function runAutoStart(body: Record<string, unknown>): Promise<{ id:
   if (body.cloud === true && steps.some((s) => s.repose) && !(await hasImageProfile())) {
     throw new Error('Chưa có cấu hình OpenAI kèm khoá API — vào tab OpenAI › ⚙ thêm khoá, hoặc bỏ tick "dùng OpenAI".');
   }
-  return enqueue({ doc: doc.id, v: ver.v, tool: 'select', prompt: '', options: {}, mask: null, auto: steps, ref, cloud: body.cloud === true });
+  return enqueue({ doc: doc.id, v: ver.v, tool: 'select', prompt: '', options: {}, mask: null, auto: steps, ref, refs, cloud: body.cloud === true });
 }
 
 /** Tỉ lệ pixel trắng của mask 0/255. */
@@ -949,7 +960,10 @@ const coverage = (m: Buffer): number => { let n = 0; for (let i = 0; i < m.lengt
 async function autoRegion(job: Job, getBase: () => Promise<string>, step: AutoStep, v: number, tag: string): Promise<{ mask: Buffer; how: string }> {
   const { ver } = await versionOf(job.doc, v);
   const tries: { how: string; options: RunOptions }[] = [];
-  const byText = step.target ? { how: `tìm "${step.target}"`, options: { text: step.target } } : null;
+  // Tên chọn TẤT CẢ vật cùng loại (tối đa 20) — trừ khi trợ lý đánh dấu "single" (khi đó tên
+  // chỉ là phương án dự phòng sau điểm, lấy 1 vật). Trước 2026-12-21 tên luôn ra đúng 1 vật vì
+  // SAM 3 mặc định max_detections = 1 ("xoá tất cả quả bóng" chỉ xoá một quả).
+  const byText = step.target ? { how: `tìm "${step.target}"`, options: { text: step.target, maxDetections: step.single ? 1 : 20 } } : null;
   const byPoint = step.point ? { how: 'chọn theo điểm trợ lý chỉ', options: { points: [{ x: step.point[0] * ver.w, y: step.point[1] * ver.h }] } } : null;
   // Nhiều vật cùng loại mà chỉ sửa một: điểm trước (tên sẽ chọn TẤT CẢ).
   for (const t of step.single ? [byPoint, byText] : [byText, byPoint]) if (t) tries.push(t);
@@ -1281,27 +1295,60 @@ function poseSkeleton(w: number, h: number, child: boolean): Buffer {
   return Buffer.from(`${svg}</svg>`);
 }
 
-/** Các người (mảng liền trong mask "person") có đáy THẤP hơn `footY` — đứng gần máy hơn chỗ
- *  ghép → nằm trước người ghép. Mask kết quả nở 1 px để mép che khỏi lộ viền người ghép. */
-function frontPeople(m: Buffer, w: number, h: number, footY: number): Uint8Array {
-  const lab = new Int32Array(w * h).fill(-1), out = new Uint8Array(w * h);
-  const stack: number[] = [];
-  for (let s0 = 0; s0 < m.length; s0++) {
-    if (m[s0] < 128 || lab[s0] >= 0) continue;
-    const pix: number[] = []; let bottom = 0;
-    lab[s0] = s0; stack.push(s0);
-    while (stack.length) {
-      const p = stack.pop()!; pix.push(p);
-      const x = p % w, y = (p / w) | 0; if (y > bottom) bottom = y;
-      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1]) {
-        if (q >= 0 && lab[q] < 0 && m[q] >= 128) { lab[q] = s0; stack.push(q); }
-      }
-    }
-    if (bottom > footY && pix.length > w * h * 0.002) for (const p of pix) out[p] = 1;
+/** Người đứng TRƯỚC chỗ ghép, từ ảnh nhãn SAM (người thứ i có mức xám (i+1)*10): người có đáy
+ *  (chân, hoặc mép ảnh nếu bị cắt) THẤP hơn `footY` = gần máy hơn → che người ghép. Xét TỪNG
+ *  người: trước đây gộp mảng liền nên người hàng sau chạm vai hàng trước cũng bị tính là trước.
+ *  Mask kết quả nở 1 px để mép che khỏi lộ viền người ghép. */
+function frontPeople(lab: Buffer, w: number, h: number, footY: number): { mask: Uint8Array; front: number; total: number } {
+  const bottom = new Int32Array(26).fill(-1), size = new Int32Array(26);
+  for (let p = 0; p < lab.length; p++) {
+    const k = Math.round(lab[p] / 10);
+    if (k < 1 || k > 25) continue;
+    size[k]++;
+    const y = (p / w) | 0; if (y > bottom[k]) bottom[k] = y;
   }
+  const isFront = new Uint8Array(26);
+  let front = 0, total = 0;
+  for (let k = 1; k <= 25; k++) {
+    if (size[k] < w * h * 0.002) continue;
+    total++;
+    if (bottom[k] > footY) { isFront[k] = 1; front++; }
+  }
+  const out = new Uint8Array(w * h);
+  for (let p = 0; p < lab.length; p++) { const k = Math.round(lab[p] / 10); if (k >= 1 && k <= 25 && isFront[k]) out[p] = 1; }
   const grown = new Uint8Array(out);
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const p = y * w + x; if (!out[p] && (out[p - 1] || out[p + 1] || out[p - w] || out[p + w])) grown[p] = 1; }
-  return grown;
+  return { mask: grown, front, total };
+}
+
+/** Từ ảnh nhãn (vật i có mức xám (i+1)*10): vật trùng nhiều nhất với khung `box` (nếu có —
+ *  không trùng chút nào thì null: là mặt NGƯỜI KHÁC), không có khung thì vật có tâm gần (cx, cy). */
+function labelNear(lab: Buffer, w: number, h: number, cx: number, cy: number, box: number[] | null): { x0: number; y0: number; x1: number; y1: number; mask: Buffer } | null {
+  const n = new Int32Array(26), inBox = new Int32Array(26), sx = new Float64Array(26), sy = new Float64Array(26);
+  for (let p = 0; p < lab.length; p++) {
+    const k = Math.round(lab[p] / 10);
+    if (k < 1 || k > 25) continue;
+    const x = p % w, y = (p / w) | 0;
+    n[k]++; sx[k] += x; sy[k] += y;
+    if (box && x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3]) inBox[k]++;
+  }
+  let best = 0, score = -Infinity;
+  for (let k = 1; k <= 25; k++) {
+    if (n[k] < 30) continue;
+    // Có khung: tỉ lệ phần nằm trong khung (mặt to tràn khung vẫn thắng mặt nhỏ ngoài khung).
+    const sc = box ? inBox[k] / n[k] + inBox[k] / Math.max(1, (box[2] - box[0]) * (box[3] - box[1]))
+      : -Math.hypot(sx[k] / n[k] - cx, sy[k] / n[k] - cy);
+    if (box && !inBox[k]) continue;
+    if (sc > score) { score = sc; best = k; }
+  }
+  if (!best) return null;
+  const m = Buffer.alloc(w * h);
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let p = 0; p < lab.length; p++) if (Math.round(lab[p] / 10) === best) {
+    m[p] = 255; const x = p % w, y = (p / w) | 0;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  return { x0, y0, x1, y1, mask: m };
 }
 
 /** Mặt dựng từ một khung (khi SAM không ra): elip nội tiếp khung — mép mềm do bước dán làm. */
@@ -1335,22 +1382,19 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
   // 1) Mặt thật trong ảnh kèm: SAM "face", lấy mảng gần khung mặt trợ lý chỉ (hoặc gần đỉnh người).
   job.stage = 'Tìm khuôn mặt trong ảnh kèm';
   job.progress = null;
-  // Trợ lý đã chỉ khung mặt → dùng luôn (SAM "face" trên ảnh kèm trẻ nhỏ trả rỗng cả 3 lần đo
-  // 2026-12-18, mất ~60 s mỗi lần). Không có khung mới hỏi SAM.
+  // Có khung mặt trợ lý chỉ → dùng elip trong khung, KHÔNG hỏi SAM: đo 2026-12-21, viền mặt SAM
+  // lấy cả trán (bé vén tóc) nên dán đè lên tóc mái người vẽ, lộ viền + má tái; elip co 10% tự
+  // nhiên hơn và đỡ ~60 s. Không có khung: SAM "face" trả MỌI mặt (ảnh nhãn) — lấy mặt gần điểm gợi ý.
   const fr = step.refFace ? { mask: null as Buffer | null }
-    : await runTask(job, await getBase(), { tool: 'select', doc: ref.doc, v: ref.v, mask: null, prompt: '', options: { text: 'face' }, tag: `${tag}f` });
+    : await runTask(job, await getBase(), { tool: 'select', doc: ref.doc, v: ref.v, mask: null, prompt: '', options: { text: 'face', maxDetections: 10, threshold: 0.35, labels: true }, tag: `${tag}f` });
   const hint = step.refFace
     ? [(step.refFace[0] + step.refFace[2]) / 2 * rv.w, (step.refFace[1] + step.refFace[3]) / 2 * rv.h]
     : step.refPoint ? [step.refPoint[0] * rv.w, Math.max(0, step.refPoint[1] - 0.2) * rv.h] : [rv.w / 2, rv.h * 0.3];
-  let face = fr.mask ? boxNear(fr.mask, rv.w, rv.h, hint[0], hint[1]) : null;
-  if (face && step.refFace) {
-    // Mảng SAM phải chạm khung trợ lý chỉ — không thì là mặt NGƯỜI KHÁC.
-    const [fx0, fy0, fx1, fy1] = [step.refFace[0] * rv.w, step.refFace[1] * rv.h, step.refFace[2] * rv.w, step.refFace[3] * rv.h];
-    if (face.x1 < fx0 || face.x0 > fx1 || face.y1 < fy0 || face.y0 > fy1) face = null;
-  }
-  if (face) notes.push('Đổi tư thế: mặt thật lấy theo vùng SAM tìm được');
+  let face = fr.mask ? labelNear(fr.mask, rv.w, rv.h, hint[0], hint[1],
+    step.refFace ? [step.refFace[0] * rv.w, step.refFace[1] * rv.h, step.refFace[2] * rv.w, step.refFace[3] * rv.h] : null) : null;
+  if (face) notes.push('Đổi tư thế: mặt thật lấy theo viền mặt SAM tìm được');
   else if (step.refFace) {
-    // Khung trợ lý đọc từ lưới (SAM "face" hay trả rỗng với mặt trẻ nhỏ / nghiêng), co
+    // Khung trợ lý đọc từ lưới, co
     // lại 10% mỗi bên (khung trợ lý thường rộng ra tóc / nền).
     const [a0, b0, a1, b1] = step.refFace, dx = (a1 - a0) * 0.1, dy = (b1 - b0) * 0.06;
     face = ellipseBox(rv.w, rv.h, (a0 + dx) * rv.w, (b0 + dy) * rv.h, (a1 - dx) * rv.w, (b1 - dy) * rv.h);
@@ -1379,7 +1423,9 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     job.stage = 'Vẽ người theo tư thế đứng';
     body = await runGraphSafe(job, base, buildGraph({
       tool: 'repose', image: poseName,
-      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ')}:1.15), ${kidWords}full body photo, standing upright, front view, facing the camera, arms relaxed at sides, (plain empty light grey studio background:1.2), soft even light, realistic photo, sharp focus`,
+      // "bucket hat" → SD vẽ thêm cái XÔ cạnh chân, bước tách người ghép luôn (đo 2026-12-21).
+      // Nền không ghi màu: "light grey studio background" làm áo vàng thành áo xám 2/5 lượt.
+      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ').replace(/\bbucket hats?\b/gi, 'sun hat')}:1.15), ${kidWords}full body photo, standing upright, front view, facing the camera, arms relaxed at sides, empty hands, (plain empty seamless studio backdrop:1.2), soft even light, realistic photo, sharp focus`,
       options: { size: [w, h] }, device, vramMb: gpu?.vramMb ?? 0, hasEditPack: false,
     }));
     notes.push('Đổi tư thế: dáng đứng + quần áo do SD 1.5 vẽ lại theo mô tả (có thể khác đồ thật), mặt là ảnh thật');
@@ -1566,11 +1612,12 @@ async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number,
   if (step.behind) {
     // Đứng sau: người có sẵn mà chân thấp hơn chân người ghép (gần máy hơn) che người ghép.
     job.stage = 'Tìm những người đứng phía trước';
-    const pm = (await runTask(job, await getBase(), { tool: 'select', v, mask: null, prompt: '', options: { text: 'person', threshold: 0.3, maxDetections: 20 }, tag: `${tag}b` })).mask;
+    const pm = (await runTask(job, await getBase(), { tool: 'select', v, mask: null, prompt: '', options: { text: 'person', threshold: 0.3, maxDetections: 20, labels: true }, tag: `${tag}b` })).mask;
     if (pm && process.env.DEVBOX_IMAGE_DEBUG_DIR) await gray(pm, ver.w, ver.h).png().toFile(path.join(process.env.DEVBOX_IMAGE_DEBUG_DIR, `${tag}-people.png`)).catch(() => {});
     if (pm) {
       // runTask select trả mask THÔ 1 kênh cỡ ảnh (không phải PNG).
-      const front = frontPeople(pm, ver.w, ver.h, top + nh - Math.round(ver.h * 0.01));
+      const fp = frontPeople(pm, ver.w, ver.h, top + nh - Math.round(ver.h * 0.01));
+      const front = fp.mask;
       let hid = 0, tot = 0, fHid = 0, fTot = 0;
       for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {
         const p = y * nw + x, foot = y >= nh * 0.94;
@@ -1579,7 +1626,7 @@ async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number,
       }
       // Chân đã bị người trước che → không vẽ bóng tiếp đất (bóng sẽ đè lên người phía trước).
       feetHidden = fTot > 0 && fHid / fTot > 0.3;
-      notesOut?.push(`Đứng sau: người phía trước che ${tot ? Math.round(hid / tot * 100) : 0}% người ghép`);
+      notesOut?.push(`Đứng sau: ${fp.front}/${fp.total} người có sẵn đứng trước, che ${tot ? Math.round(hid / tot * 100) : 0}% người ghép`);
     } else notesOut?.push('Đứng sau: không tìm thấy người nào phía trước');
   }
   const rgba = Buffer.alloc(nw * nh * 4);
@@ -1855,6 +1902,8 @@ async function executeAuto(job: Job): Promise<void> {
         job.stage = 'Áp chỉnh màu';
         version = await basicApply(job.doc, v, { type: 'adjust', ...step.adjust });
       } else if (step.tool === 'insert' || step.tool === 'background') {
+        // Ảnh kèm của bước này (nhiều ảnh kèm: trợ lý chỉ bằng refNo, mặc định ảnh 1).
+        if (job.refs.length) job.ref = job.refs[Math.min(job.refs.length, step.refNo ?? 1) - 1];
         let r: { version: VersionView; bin: Buffer | null; w: number; h: number };
         if (step.tool === 'insert' && step.repose) {
           // Đổi tư thế: vẽ lại người trong ảnh kèm ĐỨNG (trên máy / OpenAI), dán mặt thật, rồi
