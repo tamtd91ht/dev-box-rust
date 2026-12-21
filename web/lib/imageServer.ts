@@ -673,10 +673,13 @@ interface Task {
   doc?: string;
   /** cutout: chỉ trả matte chủ thể (0..255, cỡ ảnh), không tạo phiên bản. */
   matteOnly?: boolean;
+  /** Trả ảnh kết quả (PNG) thay vì thêm phiên bản: phiên bản luôn vào job.doc (ảnh người dùng
+   *  đang sửa) — bước phụ chạy trên ảnh tạm (vd vẽ lại vùng quần) không được chèn vào lịch sử đó. */
+  resultOnly?: boolean;
 }
 
 /** Chạy `t` trong engine. Trả phiên bản mới — hoặc, với 'select', mask 0/255 cỡ ảnh. */
-async function runTask(job: Job, base: string, t: Task): Promise<{ version: VersionView | null; mask: Buffer | null }> {
+async function runTask(job: Job, base: string, t: Task): Promise<{ version: VersionView | null; mask: Buffer | null; image?: Buffer }> {
   {
     const { ver, file } = await versionOf(t.doc ?? job.doc, t.v);
     const { device, gpu } = hardware();
@@ -784,6 +787,7 @@ async function runTask(job: Job, base: string, t: Task): Promise<{ version: Vers
 
     const def = TOOLS.find((x) => x.id === t.tool);
     const label = `${def?.label ?? t.tool}${t.prompt ? ` — ${t.prompt.slice(0, 40)}` : ''}`;
+    if (t.resultOnly) return { version: null, mask: null, image: await result.png({ compressionLevel: 1 }).toBuffer() };
     return { version: await addVersion(job.doc, result, label), mask: null };
   }
 }
@@ -1321,7 +1325,7 @@ function clothRgb(text?: string): [number, number, number] | null {
  *  vải (giữa thân áo; ngay dưới hông) — điểm gần mẫu nào thì thuộc mẫu đó. Một khoảng màu da
  *  chung không dùng được: vải be / kaki / vàng nhạt trùng sắc độ da (đo 2026-12-21: áo be bị coi
  *  là da; tô riêng giữa thân thì ra một mảng chữ nhật). Hai mẫu quá giống nhau → không tô món đó. */
-function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: string, bottom?: string, matte?: Buffer): string[] {
+function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: string, bottom?: string, matte?: Buffer, unsure?: string[]): string[] {
   const k = poseRatios(child), done: string[] = [];
   const L = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b;
   const dist = (i: number, c: number[]) => Math.abs(rgb[i] - c[0]) + Math.abs(rgb[i + 1] - c[1]) + Math.abs(rgb[i + 2] - c[2]);
@@ -1352,7 +1356,9 @@ function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: st
   const shortish = /\b(shorts|skirt|dress)\b/i.test(bottom ?? '');
   // Vùng món đồ (x0, y0, x1, y1) + các ô CHẮC CHẮN là vải để lấy mẫu màu vải (x0, y0, x1, y1).
   const jobs: { rgbT: [number, number, number] | null; box: [number, number, number, number]; seeds: [number, number, number, number][]; name: string }[] = [
-    { rgbT: clothRgb(top), box: [0.5 - k.shw - 0.09, k.sh - 0.01, 0.5 + k.shw + 0.09, k.hip + 0.02],
+    // Áo từ sát cổ (vai áo SD vẽ cao hơn điểm vai khung xương; bắt đầu ở vai thì còn một dải vàng
+    // nhạt ngang vai, đo 2026-12-21).
+    { rgbT: clothRgb(top), box: [0.5 - k.shw - 0.09, k.neck - 0.015, 0.5 + k.shw + 0.09, k.hip + 0.02],
       seeds: [[0.5 - k.shw * 0.6, k.sh + 0.05, 0.5 + k.shw * 0.6, k.hip - 0.03]], name: 'áo' },
     { rgbT: clothRgb(bottom), box: [0.5 - k.hw - 0.11, k.hip + 0.01, 0.5 + k.hw + 0.11, shortish ? k.kn : k.an - 0.03],
       seeds: [[0.5 - k.hw - 0.025, k.hip + 0.015, 0.5 - k.hw + 0.025, k.hip + 0.06], [0.5 + k.hw - 0.025, k.hip + 0.015, 0.5 + k.hw + 0.025, k.hip + 0.06]], name: 'quần' },
@@ -1371,7 +1377,7 @@ function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: st
     // Đã gần đúng màu (vd áo navy SD vẽ đúng): để nguyên, khỏi làm phẳng màu vải.
     if (Math.abs(med[0] - j.rgbT[0]) + Math.abs(med[1] - j.rgbT[1]) + Math.abs(med[2] - j.rgbT[2]) < 90) continue;
     // Vải trùng sắc độ da (be, kaki…): không tách được da / vải theo màu → không tô (tô sẽ loang).
-    if (skinC && Math.abs(medC[0] - skinC[0]) + Math.abs(medC[1] - skinC[1]) + Math.abs(medC[2] - skinC[2]) < 0.06) continue;
+    if (skinC && Math.abs(medC[0] - skinC[0]) + Math.abs(medC[1] - skinC[1]) + Math.abs(medC[2] - skinC[2]) < 0.06) { unsure?.push(j.name); continue; }
     const X0 = Math.max(0, Math.round(j.box[0] * w)), X1 = Math.min(w, Math.round(j.box[2] * w));
     const Y0 = Math.max(0, Math.round(j.box[1] * h)), Y1 = Math.min(h, Math.round(j.box[3] * h));
     const cloth: number[] = []; let sum = 0;
@@ -1385,7 +1391,7 @@ function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: st
         const i = (y * w + x) * 3; if (isBg(i, x, y)) continue;
         tot++; if (isSkinPx(i)) bad++;
       }
-      if (!tot || bad / tot > 0.15) continue;
+      if (!tot || bad / tot > 0.15) { unsure?.push(j.name); continue; }
     }
     for (let y = Y0; y < Y1; y++) for (let x = X0; x < X1; x++) {
       const i = (y * w + x) * 3;
@@ -1393,9 +1399,11 @@ function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: st
       if (isSkinPx(i)) continue;
       // Khác hẳn màu vải mà SÁNG hơn nhiều: đồ khác (vành mũ…) — nếp tối / hoạ tiết sẫm vẫn là vải.
       if (dist(i, med) > 110 && L(rgb[i], rgb[i + 1], rgb[i + 2]) > lMed + 25) continue;
+      // Tối hẳn so với vải (tóc rủ xuống cổ, bóng nách): không tô.
+      if (L(rgb[i], rgb[i + 1], rgb[i + 2]) < lMed * 0.35) continue;
       cloth.push(i); sum += L(rgb[i], rgb[i + 1], rgb[i + 2]);
     }
-    if (cloth.length < (X1 - X0) * (Y1 - Y0) * 0.12) continue;   // ít vải quá: không chắc là đúng món
+    if (cloth.length < (X1 - X0) * (Y1 - Y0) * 0.12) { unsure?.push(j.name); continue; }   // ít vải quá: không chắc là đúng món
     const mean = sum / cloth.length, lt = L(...j.rgbT);
     for (const i of cloth) {
       // Sáng tối tương đối của nếp vải (quanh 1) nhân vào màu đích; màu sáng (trắng) nén lại cho khỏi cháy.
@@ -1669,12 +1677,37 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     const bm = await subjectMatte(job, getBase, gdoc.id, 0, `${tag}w`).catch(() => null);
     const { data, info } = await sharp(body).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     if (dbg && bm) await gray(bm, info.width, info.height).png().toFile(path.join(dbg, `${tag}-body-matte.png`)).catch(() => {});
-    const fixed = bm && bm.length === info.width * info.height ? recolorWear(data, info.width, info.height, child, step.wearTop, step.wearBottom, bm) : [];
+    const unsure: string[] = [];
+    const fixed = bm && bm.length === info.width * info.height ? recolorWear(data, info.width, info.height, child, step.wearTop, step.wearBottom, bm, unsure) : [];
     if (fixed.length) {
       body = await rawPng(data, info.width, info.height, 3);
       gdoc = await createDoc(await sharp(body).png().toBuffer(), 'dang-dung.png', '');
       notes.push(`Đổi tư thế: tô lại màu ${fixed.join(' + ')} theo mô tả`);
       if (dbg) await sharp(body).png().toFile(path.join(dbg, `${tag}-recolor.png`)).catch(() => {});
+    }
+    // Quần SD vẽ sai màu mà tô lại không chắc (màu trùng da: cát, kaki — đo 2026-12-21): cho SD
+    // VẼ LẠI riêng vùng quần (khung xương hông → gối / mắt cá, trong matte) với câu chỉ có quần.
+    if (bm && unsure.includes('quần') && step.wearBottom && clothRgb(step.wearBottom) && toolState('inpaint').ready) {
+      const W = info.width, H = info.height, k = poseRatios(child);
+      const shortish = /\b(shorts|skirt|dress)\b/i.test(step.wearBottom);
+      const y0 = Math.round((k.hip - 0.01) * H), y1 = Math.round((shortish ? k.kn + 0.03 : k.an - 0.02) * H);
+      const x0 = Math.round((0.5 - k.hw - 0.12) * W), x1 = Math.round((0.5 + k.hw + 0.12) * W);
+      const mm = Buffer.alloc(W * H);
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (bm[y * W + x] >= 128) mm[y * W + x] = 255;
+      const grownM = dilate(mm, W, H, 4);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (y < y0 || y >= y1 || x < x0 || x >= x1) grownM[y * W + x] = 0;
+      job.stage = 'Vẽ lại vùng quần cho đúng màu';
+      const r = await runTask(job, await getBase(), {
+        tool: 'inpaint', doc: gdoc.id, v: 0, mask: await gray(grownM, W, H).png().toBuffer(),
+        prompt: `${step.wearBottom.replace(/[()]/g, ' ')}, ${child ? 'small child legs, ' : ''}full body photo, plain studio backdrop, soft even light, realistic photo`,
+        options: { avoid: 'skin colored clothes, nude, beige, khaki, tan' }, tag: `${tag}wb`, resultOnly: true,
+      }).catch(() => null);
+      if (r?.image) {
+        body = await sharp(r.image).removeAlpha().png().toBuffer();
+        gdoc = await createDoc(body, 'dang-dung.png', '');
+        notes.push('Đổi tư thế: vẽ lại vùng quần cho đúng màu mô tả');
+        if (dbg) await fs.writeFile(path.join(dbg, `${tag}-redraw-bottom.png`), body).catch(() => {});
+      }
     }
   }
   const { ver: gv, file: gfile } = await versionOf(gdoc.id, 0);

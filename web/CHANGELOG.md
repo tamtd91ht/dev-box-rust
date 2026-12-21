@@ -141,6 +141,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: quần SD vẽ sai màu da (cát, kaki) giờ được VẼ LẠI đúng màu.** Khi bước tô màu
+  báo không chắc ở món quần (màu trùng da), engine cho SD 1.5 inpaint vẽ lại riêng vùng quần (khung
+  xương hông → gối / mắt cá, trong matte tách người) với câu chỉ có quần (vd "white shorts"). Đo
+  (ép chạy bước này một lần): quần kaki → quần trắng tự nhiên, có nếp và gấu, không loang; cả lượt
+  749 s (thêm ~5–6 phút nạp model inpaint trên GTX 1050). `runTask` có thêm `resultOnly` — bước phụ
+  trên ảnh tạm trả ảnh thẳng, không chèn phiên bản vào lịch sử ảnh người dùng (lần đầu chạy bước
+  này đã báo "Không có phiên bản này" vì kết quả luôn lưu vào ảnh đang sửa).
+  Tô áo giờ bắt đầu sát cổ (trước còn một dải vàng nhạt ngang vai) và bỏ điểm tối hẳn (tóc rủ cổ).
 - **Ảnh › Đổi tư thế: tô màu quần áo không còn ra loang lổ.** Lượt đo mới (bé trai, quần SD vẽ màu
   cát) cho quần trắng / cát xen kẽ: khi viết lại bước tô ở lần trước đã lỡ bỏ chốt "tô ra loang thì
   thôi", và màu cát lệch màu da vừa đủ để lọt chốt "trùng sắc độ da". Chốt mới: các ô mẫu chắc chắn
