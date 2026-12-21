@@ -212,7 +212,8 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   ĐÃ GIẢI (2026-12-21): SAM tìm áo / quần theo tên trên người vẽ rồi tô trong vùng đó — be / vàng
   nhạt tô đúng, giữ dáng (đo 1 lượt). Vẽ lại chỉ còn là đường lùi khi SAM không tìm được.
   SAM hay lấy thiếu một phần món đồ → nới theo màu vải liền kề (2026-12-21). Dáng "wave" đo 1 lượt:
-  tay giơ lên nhưng chạm vành mũ hơn là vẫy; faceTurn vẫn chưa đo. Màu chỉ nhận bảng tên cơ bản
+  tay giơ lên nhưng chạm vành mũ hơn là vẫy → đã sửa (khuỷu ra ngoài): đo lại ra vẫy đúng; faceTurn
+  trái ra đầu quay ¾ (2026-12-21, thân người vẽ; lượt bị dừng vì chạy chồng engine khác). Màu chỉ nhận bảng tên cơ bản
   (`CLOTH_RGB`); hoạ tiết bị tô phẳng. Đã thử và bỏ: vẽ theo VÙNG (ConditioningSetArea).
 - 262–300 s mỗi người: ControlNet 688 MB + UNet 1,6 GB không vừa 3 GB.
 - Mặt "nhạt" khi đội mũ hoá ra là mặt bị phóng quá cỡ (SAM ôm vành mũ) — đã sửa: khung SAM

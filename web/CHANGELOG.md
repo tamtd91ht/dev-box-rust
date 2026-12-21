@@ -164,6 +164,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › script đo: không chạy chồng lên engine ảnh khác.** File run chỉ nhớ engine bật sau cùng;
+  2026-12-21 một lượt đo bật engine thứ hai cạnh một engine không có trong file → RAM còn 0,6 GB, mỗi
+  bước vẽ 60–80 s thay vì ~1 s, phải dừng giữa chừng. `check:image-auto` giờ quét tiến trình ComfyUI
+  dùng model của repo (Windows) và dừng nếu có (trừ `--shared` / `--plan-only`); thử: thấy đúng
+  engine đang chạy. Lượt đo đó kịp cho thấy: dáng "vẫy tay" mới ra đúng (tay giơ cao, xoè bàn tay, xa
+  vành mũ) và `faceTurn` trái ra đầu quay ¾ — chưa có ảnh ghép cuối.
 - **Ảnh › Đổi tư thế: dáng "vẫy tay" đưa tay ra xa đầu.** Đo 2026-12-21: khuỷu tay chỉ lệch khỏi vai
   một chút nên bàn tay sát đầu, SD vẽ thành tay chạm vành mũ chứ không vẫy. Giờ khuỷu đưa ra ngoài
   ngang vai, cẳng tay dựng lên, bàn tay xa đầu; câu mô tả nói rõ "vẫy chào, lòng bàn tay mở". CHƯA đo

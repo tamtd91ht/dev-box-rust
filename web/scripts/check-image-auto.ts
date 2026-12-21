@@ -80,6 +80,16 @@ function vramPeak(): { stop: () => number | null } {
   return { stop: () => { clearInterval(t); return peak; } };
 }
 
+/** Tiến trình ComfyUI (main.py --listen) đang chạy trên máy, chỉ tính bản dùng model của repo này. */
+function otherEngines(): Promise<number[]> {
+  const ps = "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*main.py --listen*' } | ForEach-Object { '' + $_.ProcessId + ' ' + $_.CommandLine }";
+  const repo = path.resolve('data', 'comfyui').toLowerCase();
+  return new Promise((resolve) => execFile('powershell', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 20000 }, (err, out) => {
+    if (err) return resolve([]);
+    resolve(String(out).split(/\r?\n/).filter((l) => l.toLowerCase().includes(repo)).map((l) => Number(l.split(' ')[0])).filter((n) => n > 0));
+  }));
+}
+
 async function main(): Promise<void> {
   if (!isInstalled()) throw new Error('Engine chưa cài — chạy `npm run image:setup` trước.');
 
@@ -88,6 +98,13 @@ async function main(): Promise<void> {
   const shared = process.argv.includes('--shared');
   if (foreign && !shared && !flag('plan-only')) {
     throw new Error(`Engine (pid ${foreign}) đang chạy cho app / tiến trình khác — đo lúc này sẽ tranh GPU / RAM và làm chậm cả hai. Chờ engine tự tắt (rảnh 10 phút) rồi chạy lại, hoặc thêm --shared để chạy chung (khi xong sẽ KHÔNG tắt engine).`);
+  }
+  // File run chỉ nhớ engine bật SAU CÙNG: hai engine cùng chạy (vd app + phiên khác) thì file chỉ
+  // chỉ một cái. Đo 2026-12-21: lượt đo bật engine thứ hai cạnh một engine không có trong file → RAM
+  // còn 0,6 GB, mỗi bước vẽ 60–80 s thay vì ~1 s. Quét tiến trình ComfyUI của repo này (Windows).
+  if (!shared && !flag('plan-only') && process.platform === 'win32') {
+    const others = await otherEngines();
+    if (others.length) throw new Error(`Đang có engine ảnh khác chạy (pid ${others.join(', ')}) — đo lúc này sẽ tranh GPU / RAM. Chờ nó tắt rồi chạy lại, hoặc thêm --shared.`);
   }
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'devbox-auto-'));
   const keep = arg('keep');
