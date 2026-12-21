@@ -141,6 +141,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: áo trùng màu da cũng được VẼ LẠI đúng màu.** Bước vẽ lại riêng một món (SD 1.5
+  inpaint, câu chỉ có món đó) giờ áp cho cả áo khi tô màu không chắc (áo be / vàng nhạt): vùng từ
+  sát cổ tới hông trong matte, TRỪ cẳng tay + bàn tay (SD 1.5 vẽ lại tay rất dễ hỏng); mỗi món một
+  lượt (gộp một câu hai màu thì lại tráo màu). Đo (ép chạy cả hai một lần): quần kaki → trắng, áo
+  vàng nhạt → polo vàng tươi rõ cổ / viền tay (SD tự thêm một logo nhỏ), tay giữ nguyên; cả lượt
+  438 s.
 - **Ảnh › Đổi tư thế: quần SD vẽ sai màu da (cát, kaki) giờ được VẼ LẠI đúng màu.** Khi bước tô màu
   báo không chắc ở món quần (màu trùng da), engine cho SD 1.5 inpaint vẽ lại riêng vùng quần (khung
   xương hông → gối / mắt cá, trong matte tách người) với câu chỉ có quần (vd "white shorts"). Đo

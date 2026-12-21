@@ -205,7 +205,8 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   không tô" chặn ca loang lổ. Đã thử và bỏ: tìm gấu quần theo hàng ở hai ống chân (đoán sớm
   ~60 px), cấm SD màu áo lan xuống quần qua negative prompt (vẫn vẽ quần cát). Quần trùng màu da
   giờ được inpaint lại riêng vùng quần (đo 1 lần, ép chạy: kaki → trắng tốt; thêm ~5–6 phút). Áo
-  trùng màu da (be, vàng nhạt) thì chưa có bước vẽ lại — để nguyên màu SD vẽ. Màu chỉ nhận bảng tên cơ bản
+  trùng màu da cũng vẽ lại (trừ cẳng tay + bàn tay; đo 1 lần ép chạy: vàng nhạt → vàng tươi, SD
+  có thể thêm chi tiết như logo). Mỗi món vẽ lại thêm vài phút trên GTX 1050. Màu chỉ nhận bảng tên cơ bản
   (`CLOTH_RGB`); hoạ tiết bị tô phẳng. Đã thử và bỏ: vẽ theo VÙNG (ConditioningSetArea).
 - 262–300 s mỗi người: ControlNet 688 MB + UNet 1,6 GB không vừa 3 GB.
 - Mặt "nhạt" khi đội mũ hoá ra là mặt bị phóng quá cỡ (SAM ôm vành mũ) — đã sửa: khung SAM

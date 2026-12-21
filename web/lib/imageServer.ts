@@ -1685,29 +1685,34 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
       notes.push(`Đổi tư thế: tô lại màu ${fixed.join(' + ')} theo mô tả`);
       if (dbg) await sharp(body).png().toFile(path.join(dbg, `${tag}-recolor.png`)).catch(() => {});
     }
-    // Quần SD vẽ sai màu mà tô lại không chắc (màu trùng da: cát, kaki — đo 2026-12-21): cho SD
-    // VẼ LẠI riêng vùng quần (khung xương hông → gối / mắt cá, trong matte) với câu chỉ có quần.
-    if (bm && unsure.includes('quần') && step.wearBottom && clothRgb(step.wearBottom) && toolState('inpaint').ready) {
-      const W = info.width, H = info.height, k = poseRatios(child);
-      const shortish = /\b(shorts|skirt|dress)\b/i.test(step.wearBottom);
-      const y0 = Math.round((k.hip - 0.01) * H), y1 = Math.round((shortish ? k.kn + 0.03 : k.an - 0.02) * H);
-      const x0 = Math.round((0.5 - k.hw - 0.12) * W), x1 = Math.round((0.5 + k.hw + 0.12) * W);
+    // Món SD vẽ sai màu mà tô lại không chắc (màu trùng da: quần cát / kaki, áo be — đo
+    // 2026-12-21): cho SD VẼ LẠI riêng vùng món đó (theo khung xương, trong matte) với câu chỉ có
+    // món đó. Áo: trừ cẳng tay + bàn tay (SD 1.5 vẽ lại tay rất dễ hỏng). Mỗi món một lượt — gộp
+    // một câu hai màu thì SD lại tráo màu.
+    const W = info.width, H = info.height, kr = poseRatios(child);
+    for (const item of ['quần', 'áo'] as const) {
+      const desc = item === 'quần' ? step.wearBottom : step.wearTop;
+      if (!bm || !unsure.includes(item) || !desc || !clothRgb(desc) || !toolState('inpaint').ready) continue;
+      const shortish = /\b(shorts|skirt|dress)\b/i.test(desc);
+      const [y0, y1, x0, x1] = item === 'quần'
+        ? [Math.round((kr.hip - 0.01) * H), Math.round((shortish ? kr.kn + 0.03 : kr.an - 0.02) * H), Math.round((0.5 - kr.hw - 0.12) * W), Math.round((0.5 + kr.hw + 0.12) * W)]
+        : [Math.round((kr.neck - 0.015) * H), Math.round((kr.hip + 0.03) * H), Math.round((0.5 - kr.shw - 0.09) * W), Math.round((0.5 + kr.shw + 0.09) * W)];
+      const inArmZone = (x: number, y: number) => item === 'áo' && y > kr.el * H && (x < (0.5 - kr.shw + 0.01) * W || x > (0.5 + kr.shw - 0.01) * W);
       const mm = Buffer.alloc(W * H);
-      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (bm[y * W + x] >= 128) mm[y * W + x] = 255;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (bm[y * W + x] >= 128 && !inArmZone(x, y)) mm[y * W + x] = 255;
       const grownM = dilate(mm, W, H, 4);
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (y < y0 || y >= y1 || x < x0 || x >= x1) grownM[y * W + x] = 0;
-      job.stage = 'Vẽ lại vùng quần cho đúng màu';
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (y < y0 || y >= y1 || x < x0 || x >= x1 || inArmZone(x, y)) grownM[y * W + x] = 0;
+      job.stage = `Vẽ lại vùng ${item} cho đúng màu`;
       const r = await runTask(job, await getBase(), {
         tool: 'inpaint', doc: gdoc.id, v: 0, mask: await gray(grownM, W, H).png().toBuffer(),
-        prompt: `${step.wearBottom.replace(/[()]/g, ' ')}, ${child ? 'small child legs, ' : ''}full body photo, plain studio backdrop, soft even light, realistic photo`,
-        options: { avoid: 'skin colored clothes, nude, beige, khaki, tan' }, tag: `${tag}wb`, resultOnly: true,
+        prompt: `${desc.replace(/[()]/g, ' ')}, ${child ? 'small child, ' : ''}full body photo, plain studio backdrop, soft even light, realistic photo`,
+        options: { avoid: 'skin colored clothes, nude, beige, khaki, tan' }, tag: `${tag}w${item === 'quần' ? 'b' : 't'}`, resultOnly: true,
       }).catch(() => null);
-      if (r?.image) {
-        body = await sharp(r.image).removeAlpha().png().toBuffer();
-        gdoc = await createDoc(body, 'dang-dung.png', '');
-        notes.push('Đổi tư thế: vẽ lại vùng quần cho đúng màu mô tả');
-        if (dbg) await fs.writeFile(path.join(dbg, `${tag}-redraw-bottom.png`), body).catch(() => {});
-      }
+      if (!r?.image) continue;
+      body = await sharp(r.image).removeAlpha().png().toBuffer();
+      gdoc = await createDoc(body, 'dang-dung.png', '');
+      notes.push(`Đổi tư thế: vẽ lại vùng ${item} cho đúng màu mô tả`);
+      if (dbg) await fs.writeFile(path.join(dbg, `${tag}-redraw-${item === 'quần' ? 'bottom' : 'top'}.png`), body).catch(() => {});
     }
   }
   const { ver: gv, file: gfile } = await versionOf(gdoc.id, 0);
