@@ -214,7 +214,9 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   ngước / cúi thì mắt, miệng không trùng mặt vẽ nhìn thẳng. `findEyes` (tìm mắt không cần model)
   canh theo hai mắt khi chắc, nhưng trên 2 ảnh kèm thật (mặt nghiêng mờ, mặt cúi) đều không tìm
   chắc được → vẫn canh tâm khung. Chưa thử: SAM "eye" trên ảnh kèm (chậm ~60 s).
-- Mặt thật: có `refFace` thì thu khung về vùng da rồi dùng elip co 6% trong khung. Đã thử viền mặt SAM (ảnh nhãn, lấy
+- Mặt thật: có `refFace` thì thu khung về vùng da rồi dùng elip co 6% trong khung; mask cắt theo
+  DA (`faceSkinMask`, 2026-12-21: hết vành mũ lẫn vào). Mặt ảnh kèm nhỏ / mờ / nghiêng 3/4 vẫn lộ
+  rõ là ghép trên mặt vẽ nhìn thẳng — cần mặt ảnh kèm nhìn thẳng, hoặc cách khác hẳn (chưa có). Đã thử viền mặt SAM (ảnh nhãn, lấy
   mặt trùng khung) 2026-12-21: lấy cả trán nên dán đè lên tóc mái, lộ viền — tệ hơn elip.
 - Chỉ có một khung xương (đứng thẳng, tay buông).
 

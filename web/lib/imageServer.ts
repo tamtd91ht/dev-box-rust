@@ -1587,6 +1587,66 @@ function ellipseBox(w: number, h: number, x0: number, y0: number, x1: number, y1
   return { x0: bx0, y0: by0, x1: bx1, y1: by1, mask: m };
 }
 
+/** Thu mask mặt (elip) về DA MẶT thật: bỏ vành mũ / quai mũ / nền lọt vào elip (đo 2026-12-21: mặt
+ *  bé đội mũ vải kem, elip dán cả một mảng kem lên má người vẽ). Da = sắc độ (Cb, Cr) gần mẫu ở
+ *  giữa-dưới mặt; mắt, lông mày, miệng không phải màu da nhưng nằm TRONG da → lấp lỗ (đóng hình
+ *  học + lấp vùng không thông ra mép elip). Giữ mảng liền lớn nhất. Không chắc (da < 30% elip — elip cố ý ôm cả chóp mũ) → null. */
+function faceSkinMask(rgb: Buffer, W: number, H: number, face: { x0: number; y0: number; x1: number; y1: number; mask: Buffer }): Buffer | null {
+  const bx = face.x0, by = face.y0, w = face.x1 - face.x0 + 1, h = face.y1 - face.y0 + 1;
+  if (w < 16 || h < 16) return null;
+  const cb = new Float32Array(w * h), cr = new Float32Array(w * h), inE = new Uint8Array(w * h);
+  let eN = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const g = (by + y) * W + bx + x, i = g * 3, r = rgb[i], gg = rgb[i + 1], b = rgb[i + 2];
+    cb[y * w + x] = 128 - 0.1687 * r - 0.3313 * gg + 0.5 * b; cr[y * w + x] = 128 + 0.5 * r - 0.4187 * gg - 0.0813 * b;
+    if (face.mask[g]) { inE[y * w + x] = 1; eN++; }
+  }
+  // Mẫu da: má + mũi (45–75% cao, 30–70% ngang) — tránh mắt, tóc mái, vành mũ.
+  const sCb: number[] = [], sCr: number[] = [];
+  for (let y = Math.round(h * 0.45); y < Math.round(h * 0.75); y++) for (let x = Math.round(w * 0.3); x < Math.round(w * 0.7); x++) { sCb.push(cb[y * w + x]); sCr.push(cr[y * w + x]); }
+  if (sCb.length < 20) return null;
+  const med = (a: number[]) => a.sort((p, q) => p - q)[a.length >> 1];
+  const mCb = med(sCb), mCr = med(sCr);
+  const skin = Buffer.alloc(w * h);
+  // Môi: đỏ hơn da (Cr cao hơn), Cb gần da — vẫn là mặt (môi chạm mép elip thì lấp lỗ không cứu được).
+  for (let p = 0; p < w * h; p++) {
+    if (!inE[p]) continue;
+    const dcb = cb[p] - mCb, dcr = cr[p] - mCr;
+    if (Math.hypot(dcb, dcr) < 11 || (dcr > 0 && dcr < 32 && Math.abs(dcb) < 14)) skin[p] = 255;
+  }
+  // Đóng hình học (nối các mảng da bị mắt / miệng cắt), rồi lấp lỗ: điểm không-da không thông ra
+  // ngoài elip qua điểm không-da khác là lỗ trong mặt (mắt, miệng) → giữ.
+  const rc = Math.max(2, Math.round(w * 0.05));
+  const closed = erode(dilate(skin, w, h, rc), w, h, rc);
+  const out = Buffer.alloc(w * h), seen = new Uint8Array(w * h), q: number[] = [];
+  for (let p = 0; p < w * h; p++) if (!inE[p] || !closed[p]) { const x = p % w, y = (p / w) | 0; if (!inE[p] || x === 0 || y === 0 || x === w - 1 || y === h - 1) { if (!seen[p]) { seen[p] = 1; q.push(p); } } }
+  while (q.length) {
+    const p = q.pop()!, x = p % w, y = (p / w) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const n = ny * w + nx; if (seen[n] || (inE[n] && closed[n])) continue; seen[n] = 1; q.push(n);
+    }
+  }
+  for (let p = 0; p < w * h; p++) if (inE[p] && !seen[p]) out[p] = 255;
+  // Mở hình học nhẹ: bỏ sợi mỏng dính vào mặt (quai mũ, mép nền).
+  const ro = Math.max(1, Math.round(w * 0.025));
+  const opened = dilate(erode(out, w, h, ro), w, h, ro);
+  for (let p = 0; p < w * h; p++) out[p] = out[p] && opened[p] ? 255 : 0;
+  // Mảng liền lớn nhất.
+  const lab = new Int32Array(w * h); let best = 0, bestN = 0, id = 0;
+  for (let p = 0; p < w * h; p++) {
+    if (!out[p] || lab[p]) continue;
+    id++; let n = 0; const st = [p]; lab[p] = id;
+    while (st.length) { const c = st.pop()!; n++; const x = c % w, y = (c / w) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue; const k = ny * w + nx; if (out[k] && !lab[k]) { lab[k] = id; st.push(k); } } }
+    if (n > bestN) { bestN = n; best = id; }
+  }
+  if (bestN < eN * 0.3) return null;
+  const full = Buffer.alloc(W * H);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (lab[y * w + x] === best) full[(by + y) * W + bx + x] = 255;
+  return full;
+}
+
 /** Khung bao của mảng liền gần (cx, cy) nhất trong mask; null nếu mask rỗng. */
 function boxNear(m: Buffer, w: number, h: number, cx: number, cy: number): { x0: number; y0: number; x1: number; y1: number; mask: Buffer } | null {
   const comp = componentNear(m, w, h, Math.round(cx), Math.round(cy));
@@ -1632,6 +1692,13 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     const dx = (a1 - a0) * (sb ? 0.06 : 0.1), dy = (b1 - b0) * (sb ? 0.03 : 0.06);
     face = ellipseBox(rv.w, rv.h, (a0 + dx) * rv.w, (b0 + dy) * rv.h, (a1 - dx) * rv.w, (b1 - dy) * rv.h);
     notes.push('Đổi tư thế: mặt thật lấy theo khung trợ lý chỉ');
+    // Elip trong khung đã thu thì hẹp dần ở trên → mặt dưới vành mũ mất mắt; elip rộng thì lẫn
+    // vành mũ kem (đo 2026-12-21). Elip cao tới đỉnh khung trợ lý ∩ DA MẶT (giữ mắt, môi; bỏ mũ,
+    // nền). Không chắc → giữ elip cũ. Khung (cỡ, tâm) giữ như cũ.
+    const tall = ellipseBox(rv.w, rv.h, face.x0, step.refFace[1] * rv.h, face.x1, face.y1);
+    const rRgb = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
+    const sk = faceSkinMask(rRgb, rv.w, rv.h, tall);
+    if (sk) { face = { ...face, mask: sk }; notes.push('Đổi tư thế: mặt thật cắt theo vùng da (bỏ vành mũ / nền)'); }
   }
   if (!face) throw new Error('Không tìm thấy khuôn mặt của người cần ghép trong ảnh kèm — thử ảnh rõ mặt hơn.');
 
@@ -2355,3 +2422,5 @@ export const _skinRows = skinRows;
 
 /** Cho script đo: tìm hai mắt trong khung mặt. */
 export const _findEyes = findEyes;
+export const _faceSkinMask = faceSkinMask;
+export const _ellipseBox = ellipseBox;

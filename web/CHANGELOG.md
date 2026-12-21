@@ -147,6 +147,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: mặt thật cắt theo VÙNG DA, không còn dán kèm vành mũ.** Trước đây mặt lấy
+  bằng elip trong khung đã thu về vùng da: elip hẹp dần ở trên nên mặt dưới vành mũ mất một mắt,
+  phía bên kia lại lẫn một mảng mũ vải kem (đo 2026-12-21). Giờ: elip cao tới đỉnh khung trợ lý ∩
+  điểm có sắc độ gần mẫu da má / mũi (môi — đỏ hơn da — vẫn tính là mặt), lấp lỗ cho mắt / lông
+  mày, bỏ sợi mỏng, giữ mảng lớn nhất; không chắc (da < 30% elip) thì giữ elip cũ. Đo: thử trên
+  ảnh 2 ảnh kèm (bé trai đội mũ nghiêng 3/4: đủ hai mắt + miệng, hết vành mũ; bé gái cúi: như cũ);
+  cả lượt 480 s. Mặt ảnh kèm nhỏ, mờ, nghiêng 3/4 thì dán lên mặt vẽ nhìn thẳng vẫn lộ rõ là ghép.
 - **Ảnh › Đổi tư thế: áo trùng màu da cũng được VẼ LẠI đúng màu.** Bước vẽ lại riêng một món (SD 1.5
   inpaint, câu chỉ có món đó) giờ áp cho cả áo khi tô màu không chắc (áo be / vàng nhạt): vùng từ
   sát cổ tới hông trong matte, TRỪ cẳng tay + bàn tay (SD 1.5 vẽ lại tay rất dễ hỏng); mỗi món một
