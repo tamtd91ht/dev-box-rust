@@ -172,6 +172,14 @@ export default function FocusPanel({ action, onConfigureMongo }: {
     return { total: live.length, done, over, pct: live.length ? Math.round((done / live.length) * 100) : 0 };
   }, [inPeriod, today]);
 
+  /**
+   * Nhiệm vụ CHƯA XONG của các kỳ trước (cùng loại kỳ). Sang tuần/tháng mới thì kỳ hiện tại trống trơn trong khi việc
+   * dở dang vẫn nằm ở kỳ cũ — nhắc ở đầu kỳ hiện tại để chuyển sang, không tự dời (dữ liệu chỉ đổi khi người dùng bấm).
+   */
+  const leftovers = useMemo(() => items
+    .filter((i) => i.period === period && i.periodKey < key && OPEN.includes(i.status))
+    .sort((a, b) => b.periodKey.localeCompare(a.periodKey) || a.title.localeCompare(b.title)), [items, period, key]);
+
   const cols = FOCUS_STATUSES.filter((s) => s !== 'dropped' || showDropped);
   const nextLabel = period === 'week' ? 'tuần sau' : 'tháng sau';
   const isCurrent = key === keyOf(period, today);
@@ -310,6 +318,16 @@ export default function FocusPanel({ action, onConfigureMongo }: {
       await patch(it.id, { periodKey: shiftKey(it.period, it.periodKey, 1) });
       setModal(null);
       setNote(`Đã chuyển “${it.title}” sang ${it.period === 'week' ? 'tuần' : 'tháng'} sau.`);
+    });
+  };
+
+  /** Chuyển mọi việc dở dang của các kỳ trước sang kỳ đang xem (mỗi việc tính thêm 1 lần dời). */
+  const carryLeftovers = () => {
+    const list = leftovers;
+    if (!list.length) return;
+    void run(async () => {
+      for (const it of list) await patch(it.id, { periodKey: key });
+      setNote(`Đã chuyển ${list.length} nhiệm vụ chưa xong sang ${period === 'week' ? 'tuần' : 'tháng'} này.`);
     });
   };
 
@@ -565,6 +583,20 @@ export default function FocusPanel({ action, onConfigureMongo }: {
         <div className="fc-banner">
           Có <b>{localPending}</b> nhiệm vụ trong file local (lưu từ trước khi dùng Mongo).
           <button className="sm" onClick={importLocal} disabled={busy}>⬆ Đưa lên Mongo</button>
+        </div>
+      )}
+      {isCurrent && leftovers.length > 0 && (
+        <div className="fc-banner">
+          <span>
+            ⏳ Còn <b>{leftovers.length}</b> nhiệm vụ chưa xong từ {period === 'week' ? 'các tuần' : 'các tháng'} trước:{' '}
+            {leftovers.slice(0, 3).map((i) => `“${i.title}”`).join(', ')}{leftovers.length > 3 ? ` và ${leftovers.length - 3} việc khác` : ''}.
+          </span>
+          <button className="sm" onClick={carryLeftovers} disabled={busy} title="Đổi kỳ của các nhiệm vụ này sang kỳ đang xem">
+            ↪ Chuyển cả {leftovers.length} sang {period === 'week' ? 'tuần' : 'tháng'} này
+          </button>
+          <button className="ghost sm" onClick={() => setKeys((k) => ({ ...k, [period]: leftovers[0].periodKey }))}>
+            Xem {periodLabel(period, leftovers[0].periodKey)}
+          </button>
         </div>
       )}
       {err && <pre className="code" style={{ color: 'var(--err)', whiteSpace: 'pre-wrap', margin: 0 }}>{err}</pre>}

@@ -10479,7 +10479,7 @@ select.input.api-m--get, select.input.api-m--post, select.input.api-m--put, sele
 .fc-bar-top { flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .fc-label { min-width: 190px; text-align: center; }
 .fc-banner {
-  flex: none; display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; font-size: 12.5px;
+  flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 6px 10px; border-radius: 8px; font-size: 12.5px;
   border: 1px solid color-mix(in srgb, var(--warn, #d90) 55%, transparent); background: color-mix(in srgb, var(--warn, #d90) 12%, transparent);
 }
 .fc-progress { flex: none; display: flex; align-items: center; gap: 10px; }
