@@ -1376,11 +1376,21 @@ function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: st
     const Y0 = Math.max(0, Math.round(j.box[1] * h)), Y1 = Math.min(h, Math.round(j.box[3] * h));
     const cloth: number[] = []; let sum = 0;
     const lMed = L(med[0], med[1], med[2]);
+    const isSkinPx = (i: number) => (skinC ? skinRange(i) && cdist(i, skinC) < cdist(i, medC) : skinRange(i));
+    // Các ô mẫu CHẮC CHẮN là vải: phân loại mà gán > 15% số điểm ở đó là da thì không đáng tin —
+    // tô sẽ loang lổ (đo 2026-12-21: quần cát gần màu da tô thành mảng trắng / cát xen kẽ).
+    {
+      let tot = 0, bad = 0;
+      for (const [sx0, sy0, sx1, sy1] of j.seeds) for (let y = Math.round(sy0 * h); y < Math.round(sy1 * h); y++) for (let x = Math.round(sx0 * w); x < Math.round(sx1 * w); x++) {
+        const i = (y * w + x) * 3; if (isBg(i, x, y)) continue;
+        tot++; if (isSkinPx(i)) bad++;
+      }
+      if (!tot || bad / tot > 0.15) continue;
+    }
     for (let y = Y0; y < Y1; y++) for (let x = X0; x < X1; x++) {
       const i = (y * w + x) * 3;
       if (isBg(i, x, y)) continue;
-      const skin = skinC ? skinRange(i) && cdist(i, skinC) < cdist(i, medC) : skinRange(i);
-      if (skin) continue;
+      if (isSkinPx(i)) continue;
       // Khác hẳn màu vải mà SÁNG hơn nhiều: đồ khác (vành mũ…) — nếp tối / hoạ tiết sẫm vẫn là vải.
       if (dist(i, med) > 110 && L(rgb[i], rgb[i + 1], rgb[i + 2]) > lMed + 25) continue;
       cloth.push(i); sum += L(rgb[i], rgb[i + 1], rgb[i + 2]);

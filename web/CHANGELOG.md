@@ -118,6 +118,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: tô màu quần áo không còn ra loang lổ.** Lượt đo mới (bé trai, quần SD vẽ màu
+  cát) cho quần trắng / cát xen kẽ: khi viết lại bước tô ở lần trước đã lỡ bỏ chốt "tô ra loang thì
+  thôi", và màu cát lệch màu da vừa đủ để lọt chốt "trùng sắc độ da". Chốt mới: các ô mẫu chắc chắn
+  là vải mà bị phân loại > 15% là da thì không tô món đó. Thử lại trên 6 người SD đã vẽ: không còn ca
+  loang; quần vàng → trắng vẫn tô được, quần cát / kaki và áo vàng sẫm thì để nguyên. Đã thử và bỏ
+  (không thấy tác dụng): tìm gấu quần theo hàng ở hai ống chân (đoán gấu sớm ~60 px), và cấm SD màu
+  áo lan xuống quần ("yellow shorts, beige shorts" — vẫn vẽ quần cát).
 - **Ảnh › Đổi tư thế: canh mặt thật theo hai mắt (khi tìm chắc được).** Tìm hai mắt trên mặt ảnh
   kèm và mặt người vẽ (không gọi model: ứng viên là chỗ tối cục bộ, chấm theo độ tối + độ tương
   phản — mắt có tròng đen sát lòng trắng, bóng tai thì tối đều; chọn CẶP cách nhau 20–58% bề ngang,

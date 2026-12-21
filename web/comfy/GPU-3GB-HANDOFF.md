@@ -201,8 +201,10 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   áo và quần → `recolorWear` (lib/imageServer.ts) tô lại từng món theo màu trong `wearTop` /
   `wearBottom`, trong matte BiRefNet của người vừa vẽ; da / vải phân theo sắc độ gần mẫu da (cẳng
   tay) hay mẫu vải hơn. CHƯA làm được: vải trùng sắc độ da (be, kaki, vàng nhạt) — bỏ qua món đó
-  (đo 2026-12-21: quần kaki không thành trắng). Hướng chưa thử: tìm gấu quần theo hàng (đổi màu
-  đột ngột ở dải ống chân) rồi tô cả khối trên gấu trừ tay. Màu chỉ nhận bảng tên cơ bản
+  (đo 2026-12-21: quần kaki không thành trắng); chốt "ô mẫu vải bị phân loại > 15% là da thì
+  không tô" chặn ca loang lổ. Đã thử và bỏ: tìm gấu quần theo hàng ở hai ống chân (đoán sớm
+  ~60 px), cấm SD màu áo lan xuống quần qua negative prompt (vẫn vẽ quần cát). Gốc lỗi là SD vẽ
+  sai màu; hướng còn lại: inpaint lại riêng vùng quần bằng SD với câu chỉ có màu quần. Màu chỉ nhận bảng tên cơ bản
   (`CLOTH_RGB`); hoạ tiết bị tô phẳng. Đã thử và bỏ: vẽ theo VÙNG (ConditioningSetArea).
 - 262–300 s mỗi người: ControlNet 688 MB + UNet 1,6 GB không vừa 3 GB.
 - Mặt "nhạt" khi đội mũ hoá ra là mặt bị phóng quá cỡ (SAM ôm vành mũ) — đã sửa: khung SAM
