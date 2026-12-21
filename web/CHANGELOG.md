@@ -164,6 +164,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: dáng "vẫy tay" đưa tay ra xa đầu.** Đo 2026-12-21: khuỷu tay chỉ lệch khỏi vai
+  một chút nên bàn tay sát đầu, SD vẽ thành tay chạm vành mũ chứ không vẫy. Giờ khuỷu đưa ra ngoài
+  ngang vai, cẳng tay dựng lên, bàn tay xa đầu; câu mô tả nói rõ "vẫy chào, lòng bàn tay mở". CHƯA đo
+  bản mới (lượt đo kèm quay đầu sang trái đang chạy).
 - **Ảnh › Đổi tư thế: tô quần không còn sót dải màu cũ ở cạp.** Đo 2026-12-21 (bé trai giơ tay,
   500 s): SAM chỉ lấy nửa dưới quần short nên cạp quần còn một dải be dưới áo vàng. Giờ vùng SAM
   được nới sang các điểm liền kề cùng màu vải gốc (quần được nới lên trên hông khung xương một đoạn,
