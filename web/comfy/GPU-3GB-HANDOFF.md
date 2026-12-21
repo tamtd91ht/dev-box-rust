@@ -197,13 +197,13 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
 - Mặt cúi trong ảnh kèm vẫn lệch hướng với thân vẽ nhìn thẳng. Đã thử nghiêng đầu khung xương
   → SD vẽ người **quay lưng**, mặt dán lên gáy (đã bỏ, có chốt chặn). Chưa thử: điểm mặt
   OpenPose đầy đủ (70 điểm) hoặc chọn người nhìn thẳng trong ảnh kèm.
-- Quần áo SD vẽ theo mô tả, có thể khác đồ thật. Màu giữa các món chưa giữ được: gộp trong
-  `look` thì tráo (áo vàng quần trắng → áo kem quần vàng), tách `wearTop` / `wearBottom` thành
-  cụm trọng số riêng thì áo đúng nhưng màu áo lan xuống quần (cả bộ vàng). Vẽ theo VÙNG khung
-  xương (ConditioningSetArea) đã thử 2026-12-21: áp từ đầu thì vẽ cả em bé tí hon trong vùng
-  chân, áp muộn (40%→) thì không đổi được màu — đã bỏ. Hướng chưa thử: vẽ xong rồi tô lại vùng
-  quần bằng inpaint SD với riêng câu "white shorts". Đã bỏ chữ màu ở nền (nền "xám" làm áo xám)
-  và đổi "bucket hat" → "sun hat" (SD vẽ thêm cái xô).
+- Quần áo SD vẽ theo mô tả, có thể khác đồ thật. SD 1.5 không giữ được hai màu khác nhau cho
+  áo và quần → `recolorWear` (lib/imageServer.ts) tô lại từng món theo màu trong `wearTop` /
+  `wearBottom` sau khi vẽ (đo 2026-12-21: quần vàng → trắng đúng). Còn sót: vệt nếp nâu cam lọt
+  khoảng màu da; đồ khác cùng màu sát quần (mũ rơi cạnh chân) có thể bị tô theo; màu chỉ nhận
+  bảng tên màu cơ bản (`CLOTH_RGB`), hoạ tiết (kẻ sọc, hoa) thì bị tô phẳng thành một màu. Đã thử
+  và bỏ: vẽ theo VÙNG khung xương (ConditioningSetArea) — áp từ đầu vẽ cả em bé tí hon trong vùng
+  chân, áp muộn không đổi được màu.
 - 262–300 s mỗi người: ControlNet 688 MB + UNet 1,6 GB không vừa 3 GB.
 - Mặt thật: có `refFace` thì dùng elip co 10% trong khung. Đã thử viền mặt SAM (ảnh nhãn, lấy
   mặt trùng khung) 2026-12-21: lấy cả trán nên dán đè lên tóc mái, lộ viền — tệ hơn elip.

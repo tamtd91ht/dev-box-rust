@@ -93,6 +93,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: tô lại màu áo / quần sau khi SD vẽ.** SD 1.5 không giữ được hai màu khác
+  nhau cho áo và quần (màu áo lan xuống quần). Giờ vẽ xong thì server tô lại từng món theo màu
+  trong `wearTop` / `wearBottom` (vd "white shorts" → trắng): vùng lấy từ khung xương, chỉ đổi
+  điểm ảnh vải (bỏ da, bỏ phông theo màu hai mép từng dòng, bỏ thứ khác màu chủ đạo của món như
+  mũ rơi cạnh chân), giữ sáng tối nếp vải; món đã gần đúng màu thì để nguyên. Đo trên GTX
+  1050 (bé trai áo vàng quần trắng, 258 s): SD vẽ quần vàng → tô lại thành quần trắng, áo vàng
+  giữ nguyên; bé gái áo navy quần đen SD đã vẽ đúng → không đụng. Còn sót: vài vệt nếp màu nâu
+  cam (lọt khoảng màu da nên bị bỏ qua); đồ khác CÙNG màu nằm sát quần (mũ rơi cạnh chân) có thể
+  bị tô theo.
 - **Ảnh › Đổi tư thế: áo / quần mô tả riêng, mô tả người không còn màu.** Trợ lý giờ ghi áo
   (`wearTop`) và quần / váy + giày (`wearBottom`) riêng khỏi `look`; câu vẽ đặt mỗi món một cụm
   trọng số riêng. Màu trong `look` (vd "cream bucket hat") lan sang cả bộ đồ (đo: áo vàng quần

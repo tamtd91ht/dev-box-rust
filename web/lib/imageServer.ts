@@ -1275,6 +1275,86 @@ const poseRatios = (child: boolean) => child
   ? { head: 0.19, neck: 0.29, sh: 0.31, el: 0.44, wr: 0.56, hip: 0.59, kn: 0.76, an: 0.92, shw: 0.115, hw: 0.06 }
   : { head: 0.13, neck: 0.20, sh: 0.21, el: 0.35, wr: 0.48, hip: 0.50, kn: 0.70, an: 0.90, shw: 0.11, hw: 0.055 };
 
+const CLOTH_RGB: [RegExp, [number, number, number]][] = [
+  [/\bnavy\b/, [30, 40, 85]], [/\bwhite\b/, [238, 238, 234]], [/\bblack\b/, [28, 28, 30]], [/\b(grey|gray)\b/, [128, 128, 130]],
+  [/\bred\b/, [200, 35, 40]], [/\borange\b/, [235, 125, 35]], [/\byellow\b/, [245, 205, 40]], [/\bgreen\b/, [55, 140, 70]],
+  [/\b(light blue|sky blue)\b/, [130, 180, 230]], [/\bblue\b/, [40, 90, 185]], [/\b(purple|violet)\b/, [120, 70, 160]],
+  [/\bpink\b/, [235, 140, 175]], [/\bbrown\b/, [110, 70, 45]], [/\b(beige|cream|khaki)\b/, [215, 200, 165]],
+];
+/** Màu ĐẦU TIÊN nhắc tới trong mô tả món đồ (vd "white shorts, barefoot" → trắng); null nếu không có. */
+function clothRgb(text?: string): [number, number, number] | null {
+  if (!text) return null;
+  const t = text.toLowerCase();
+  let best: [number, number, number] | null = null, at = Infinity;
+  for (const [re, rgb] of CLOTH_RGB) { const m = re.exec(t); if (m && m.index < at) { at = m.index; best = rgb; } }
+  return best;
+}
+
+/** Tô lại màu ÁO / QUẦN người vừa vẽ theo mô tả: SD 1.5 không giữ được hai màu khác nhau cho áo
+ *  và quần (màu áo lan xuống quần, đo 2026-12-21). Vùng lấy từ khung xương; chỉ đổi điểm ảnh VẢI
+ *  (không phải da — YCbCr — không phải phông nền — gần màu góc ảnh); giữ sáng tối của nếp vải. */
+function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: string, bottom?: string): string[] {
+  const k = poseRatios(child), done: string[] = [];
+  const L = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b;
+  const dist = (i: number, c: number[]) => Math.abs(rgb[i] - c[0]) + Math.abs(rgb[i + 1] - c[1]) + Math.abs(rgb[i + 2] - c[2]);
+  const isSkin = (i: number) => {
+    const r = rgb[i], g = rgb[i + 1], b = rgb[i + 2];
+    const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b, cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
+    return cb >= 77 && cb <= 127 && cr >= 137 && cr <= 173 && r > g;
+  };
+  const shortish = /\b(shorts|skirt|dress)\b/i.test(bottom ?? '');
+  // Dải lấy mẫu màu (tâm x, nửa bề rộng): áo ở giữa thân; quần ở TỪNG ỐNG chân — giữa hai chân
+  // là phông nền (lấy mẫu ở đó thì tô đen cả phông, đo 2026-12-21).
+  const jobs: { rgbT: [number, number, number] | null; x0: number; x1: number; y0: number; y1: number; strips: [number, number][]; name: string }[] = [
+    { rgbT: clothRgb(top), x0: 0.5 - k.shw - 0.09, x1: 0.5 + k.shw + 0.09, y0: k.sh - 0.01, y1: k.hip + 0.02, strips: [[0.5, k.shw * 0.6]], name: 'áo' },
+    { rgbT: clothRgb(bottom), x0: 0.5 - k.hw - 0.11, x1: 0.5 + k.hw + 0.11, y0: k.hip + 0.01, y1: shortish ? k.kn : k.an - 0.03, strips: [[0.5 - k.hw, 0.025], [0.5 + k.hw, 0.025]], name: 'quần' },
+  ];
+  for (const j of jobs) {
+    if (!j.rgbT) continue;
+    const X0 = Math.max(0, Math.round(j.x0 * w)), X1 = Math.min(w, Math.round(j.x1 * w));
+    const Y0 = Math.max(0, Math.round(j.y0 * h)), Y1 = Math.min(h, Math.round(j.y1 * h));
+    // Màu chủ đạo của món đồ: trung vị từng kênh ở DẢI GIỮA thân (không da) — chỉ đổi điểm ảnh gần
+    // màu này, nên phông nền, mũ rơi cạnh chân, thắt lưng… không bị tô theo (đo 2026-12-21).
+    const ch: number[][] = [[], [], []];
+    for (const [cx, hw] of j.strips) {
+      const cx0 = Math.round((cx - hw) * w), cx1 = Math.round((cx + hw) * w);
+      for (let y = Y0; y < Y1; y += 2) {
+        const lb = [0, 1, 2].map((c) => rgb[(y * w + 2) * 3 + c]), rb = [0, 1, 2].map((c) => rgb[(y * w + w - 3) * 3 + c]);
+        for (let x = cx0; x < cx1; x += 2) {
+          const i = (y * w + x) * 3; if (isSkin(i) || dist(i, lb) < 40 || dist(i, rb) < 40) continue;
+          for (let c = 0; c < 3; c++) ch[c].push(rgb[i + c]);
+        }
+      }
+    }
+    if (ch[0].length < 30) continue;
+    const med = ch.map((a) => a.sort((p, q) => p - q)[a.length >> 1]);
+    // Đã gần đúng màu (vd áo navy SD vẽ đúng): để nguyên, khỏi làm phẳng màu vải.
+    if (Math.abs(med[0] - j.rgbT[0]) + Math.abs(med[1] - j.rgbT[1]) + Math.abs(med[2] - j.rgbT[2]) < 90) continue;
+    const cloth: number[] = []; let sum = 0;
+    for (let y = Y0; y < Y1; y++) {
+      // Phông nền của DÒNG này = điểm ở hai mép trái / phải (nền có thể khác màu trên / dưới).
+      const lb = [0, 1, 2].map((c) => rgb[(y * w + 2) * 3 + c]), rb = [0, 1, 2].map((c) => rgb[(y * w + w - 3) * 3 + c]);
+      for (let x = X0; x < X1; x++) {
+        const i = (y * w + x) * 3;
+        if (dist(i, lb) < 40 || dist(i, rb) < 40 || isSkin(i)) continue;
+        // Khác màu chủ đạo: chỉ bỏ khi SÁNG hơn nhiều (đồ khác, phông) — nếp vải tối / hoạ tiết sẫm
+        // vẫn là vải (ngưỡng 110 để lại vệt vàng nâu trên quần trắng, đo 2026-12-21).
+        if (dist(i, med) > 110 && L(rgb[i], rgb[i + 1], rgb[i + 2]) > L(med[0], med[1], med[2]) + 25) continue;
+        cloth.push(i); sum += L(rgb[i], rgb[i + 1], rgb[i + 2]);
+      }
+    }
+    if (cloth.length < (X1 - X0) * (Y1 - Y0) * 0.12) continue;   // ít vải quá: không chắc là đúng món
+    const mean = sum / cloth.length, lt = L(...j.rgbT);
+    for (const i of cloth) {
+      // Sáng tối tương đối của nếp vải (quanh 1) nhân vào màu đích; màu sáng (trắng) nén lại cho khỏi cháy.
+      const f = Math.min(1.35, Math.max(0.45, L(rgb[i], rgb[i + 1], rgb[i + 2]) / Math.max(1, mean)));
+      for (let c = 0; c < 3; c++) rgb[i + c] = Math.min(255, Math.max(0, Math.round(j.rgbT[c] * (lt > 200 ? 0.6 + 0.4 * f : f))));
+    }
+    done.push(j.name);
+  }
+  return done;
+}
+
 function poseSkeleton(w: number, h: number, child: boolean): Buffer {
   const k = poseRatios(child);
   // 0 mũi,1 cổ,2 vai P,3 khuỷu P,4 cổ tay P,5 vai T,6 khuỷu T,7 cổ tay T,8 hông P,9 gối P,10 cổ chân P,
@@ -1442,6 +1522,11 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
   // 3) Mặt trong ảnh vừa vẽ → thay bằng mặt thật.
   const dbg = process.env.DEVBOX_IMAGE_DEBUG_DIR;
   if (dbg) await sharp(body).png().toFile(path.join(dbg, `${tag}-body.png`)).catch(() => {});
+  if (!job.cloud && (step.wearTop || step.wearBottom)) {
+    const { data, info } = await sharp(body).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const fixed = recolorWear(data, info.width, info.height, child, step.wearTop, step.wearBottom);
+    if (fixed.length) { body = await rawPng(data, info.width, info.height, 3); notes.push(`Đổi tư thế: tô lại màu ${fixed.join(' + ')} theo mô tả`); }
+  }
   const gdoc = await createDoc(await sharp(body).removeAlpha().png().toBuffer(), 'dang-dung.png', '');
   const { ver: gv, file: gfile } = await versionOf(gdoc.id, 0);
   job.stage = 'Tìm khuôn mặt trong người vừa vẽ';
@@ -2016,3 +2101,6 @@ async function executeAuto(job: Job): Promise<void> {
 /** Đường dẫn file meta — cho script kiểm tra. */
 export const _workDir = (): string => WORK_DIR;
 export const _readVersion = async (id: string, v: number): Promise<Buffer> => readFileSync((await versionOf(id, v)).file);
+
+/** Cho script đo: tô lại màu áo / quần trên ảnh RGB thô (không cần engine). */
+export const _recolorWear = recolorWear;
