@@ -93,6 +93,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: áo / quần mô tả riêng, mô tả người không còn màu.** Trợ lý giờ ghi áo
+  (`wearTop`) và quần / váy + giày (`wearBottom`) riêng khỏi `look`; câu vẽ đặt mỗi món một cụm
+  trọng số riêng. Màu trong `look` (vd "cream bucket hat") lan sang cả bộ đồ (đo: áo vàng quần
+  trắng → cả bộ màu kem). Đã thử vẽ theo VÙNG khung xương (ConditioningSetArea): áp từ đầu thì
+  SD vẽ cả một em bé tí hon trong vùng chân, áp muộn thì không đổi được màu → bỏ. Đo lại (bé
+  trai áo vàng quần trắng, 296 s): áo đúng vàng, nhưng quần cũng thành vàng — SD 1.5 vẫn chưa
+  giữ được hai màu khác nhau cho áo và quần.
+- **Ảnh › "Xoá tất cả …" đã đo:** "xoá tất cả các con bò đồ chơi màu đỏ" trên ảnh lớp học — cả
+  4 con mất hẳn (trước đây chọn theo tên chỉ ra 1), mặt bàn dựng lại liền mạch, trợ lý tự kiểm
+  chấm đạt, 190 s.
 - **Ảnh › "Đứng sau" xét TỪNG người, "xoá tất cả …" xoá đủ, đổi tư thế lấy đúng viền mặt.**
   Node mới `DevBoxMaskLabels` gộp mask từng vật SAM tìm được thành một ảnh nhãn (mỗi vật một mức
   xám) để server tách lại từng người:

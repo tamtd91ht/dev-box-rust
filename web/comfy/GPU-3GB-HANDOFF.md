@@ -197,9 +197,13 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
 - Mặt cúi trong ảnh kèm vẫn lệch hướng với thân vẽ nhìn thẳng. Đã thử nghiêng đầu khung xương
   → SD vẽ người **quay lưng**, mặt dán lên gáy (đã bỏ, có chốt chặn). Chưa thử: điểm mặt
   OpenPose đầy đủ (70 điểm) hoặc chọn người nhìn thẳng trong ảnh kèm.
-- Quần áo SD vẽ theo `look`, có thể khác đồ thật (legging đen → quần đùi) và hay TRÁO màu giữa
-  các món (áo vàng quần trắng → áo kem quần vàng, đo 2026-12-21). Đã bỏ chữ màu ở nền (nền
-  "xám" làm áo xám) và đổi "bucket hat" → "sun hat" (SD vẽ thêm cái xô).
+- Quần áo SD vẽ theo mô tả, có thể khác đồ thật. Màu giữa các món chưa giữ được: gộp trong
+  `look` thì tráo (áo vàng quần trắng → áo kem quần vàng), tách `wearTop` / `wearBottom` thành
+  cụm trọng số riêng thì áo đúng nhưng màu áo lan xuống quần (cả bộ vàng). Vẽ theo VÙNG khung
+  xương (ConditioningSetArea) đã thử 2026-12-21: áp từ đầu thì vẽ cả em bé tí hon trong vùng
+  chân, áp muộn (40%→) thì không đổi được màu — đã bỏ. Hướng chưa thử: vẽ xong rồi tô lại vùng
+  quần bằng inpaint SD với riêng câu "white shorts". Đã bỏ chữ màu ở nền (nền "xám" làm áo xám)
+  và đổi "bucket hat" → "sun hat" (SD vẽ thêm cái xô).
 - 262–300 s mỗi người: ControlNet 688 MB + UNet 1,6 GB không vừa 3 GB.
 - Mặt thật: có `refFace` thì dùng elip co 10% trong khung. Đã thử viền mặt SAM (ảnh nhãn, lấy
   mặt trùng khung) 2026-12-21: lấy cả trán nên dán đè lên tóc mái, lộ viền — tệ hơn elip.
@@ -208,7 +212,8 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
 **Đứng sau (`behind`):** đã xét TỪNG người (node `DevBoxMaskLabels` → ảnh nhãn). Mới đo 1 ảnh;
 chưa gặp ca người hàng sau có sẵn chạm vai hàng trước.
 
-**Chọn theo tên:** `autoRegion` không "single" giờ lấy tối đa 20 vật — chưa đo lượt "xoá tất cả …".
+**Chọn theo tên:** `autoRegion` không "single" lấy tối đa 20 vật — đã đo "xoá tất cả các con bò
+đồ chơi" (4/4 con, 190 s).
 
 **Ghép / xoá người:**
 - Xoá người đang chạm người bên cạnh: tay người bên cạnh có thể thành cầm một vật lạ.

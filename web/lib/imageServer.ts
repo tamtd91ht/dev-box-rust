@@ -874,6 +874,9 @@ function parseSteps(raw: unknown): AutoStep[] {
     if (step.tool === 'insert' && o.repose === true) {
       step.repose = true;
       if (typeof o.look === 'string') step.look = o.look.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 240) || undefined;
+      for (const f of ['wearTop', 'wearBottom'] as const) {
+        if (typeof o[f] === 'string') step[f] = (o[f] as string).replace(/[^\x20-\x7e]/g, ' ').replace(/[():,]/g, ' ').replace(/\bbucket hats?\b/gi, 'sun hat').trim().slice(0, 120) || undefined;
+      }
       if (Array.isArray(o.refFace) && o.refFace.length === 4) {
         const f = o.refFace.map((x) => unit(x, 0, 1));
         if (f.every((x) => x !== null) && f[2]! - f[0]! > 0.01 && f[3]! - f[1]! > 0.01) step.refFace = f as [number, number, number, number];
@@ -1268,10 +1271,12 @@ async function autoRelight(job: Job, getBase: GetBase, v: number, bgV: number, b
 /** Khung xương OpenPose 18 điểm, người ĐỨNG thẳng nhìn thẳng, tay buông — vẽ theo màu chuẩn
  *  của bộ vẽ OpenPose (controlnet_aux) vì ControlNet học trên đúng bảng màu đó. Toạ độ
  *  0..1 trên khung `w`×`h` dọc. Trẻ em (`child`): đầu to, chân ngắn hơn. */
+const poseRatios = (child: boolean) => child
+  ? { head: 0.19, neck: 0.29, sh: 0.31, el: 0.44, wr: 0.56, hip: 0.59, kn: 0.76, an: 0.92, shw: 0.115, hw: 0.06 }
+  : { head: 0.13, neck: 0.20, sh: 0.21, el: 0.35, wr: 0.48, hip: 0.50, kn: 0.70, an: 0.90, shw: 0.11, hw: 0.055 };
+
 function poseSkeleton(w: number, h: number, child: boolean): Buffer {
-  const k = child
-    ? { head: 0.19, neck: 0.29, sh: 0.31, el: 0.44, wr: 0.56, hip: 0.59, kn: 0.76, an: 0.92, shw: 0.115, hw: 0.06 }
-    : { head: 0.13, neck: 0.20, sh: 0.21, el: 0.35, wr: 0.48, hip: 0.50, kn: 0.70, an: 0.90, shw: 0.11, hw: 0.055 };
+  const k = poseRatios(child);
   // 0 mũi,1 cổ,2 vai P,3 khuỷu P,4 cổ tay P,5 vai T,6 khuỷu T,7 cổ tay T,8 hông P,9 gối P,10 cổ chân P,
   // 11 hông T,12 gối T,13 cổ chân T,14 mắt P,15 mắt T,16 tai P,17 tai T. "P" = bên phải NGƯỜI = bên trái ảnh.
   const P: [number, number][] = [
@@ -1412,7 +1417,7 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     const cy0 = Math.max(0, Math.round(face.y0 - fh * 0.8)), cy1 = Math.min(rv.h, Math.round(face.y1 + fh * 7));
     const crop = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract({ left: cx0, top: cy0, width: cx1 - cx0, height: cy1 - cy0 }).png().toBuffer();
     body = await imageEdit('', crop,
-      `Full-body photo of this exact same person standing upright on both feet, facing the camera, arms relaxed at the sides, whole body visible from head to feet, on a plain light grey studio background, soft even light. Keep the same face, hair, age, body type and the same clothes and colours. ${step.look ?? ''}`.trim());
+      `Full-body photo of this exact same person standing upright on both feet, facing the camera, arms relaxed at the sides, whole body visible from head to feet, on a plain light grey studio background, soft even light. Keep the same face, hair, age, body type and the same clothes and colours. ${step.look ?? ''}${step.wearTop ? `. Top: ${step.wearTop}` : ''}${step.wearBottom ? `. Bottom: ${step.wearBottom}` : ''}`.trim());
     notes.push('Đổi tư thế: dáng đứng do OpenAI vẽ (đã gửi phần ảnh kèm quanh người đó ra ngoài)');
   } else {
     const { device, gpu } = hardware();
@@ -1425,7 +1430,10 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
       tool: 'repose', image: poseName,
       // "bucket hat" → SD vẽ thêm cái XÔ cạnh chân, bước tách người ghép luôn (đo 2026-12-21).
       // Nền không ghi màu: "light grey studio background" làm áo vàng thành áo xám 2/5 lượt.
-      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ').replace(/\bbucket hats?\b/gi, 'sun hat')}:1.15), ${kidWords}full body photo, standing upright, front view, facing the camera, arms relaxed at sides, empty hands, (plain empty seamless studio backdrop:1.2), soft even light, realistic photo, sharp focus`,
+      // Áo / quần mỗi món một cụm trọng số riêng (gộp trong "look" thì SD tráo màu giữa các món;
+      // thử vẽ theo VÙNG bằng ConditioningSetArea 2026-12-21: vẽ cả em bé tí hon trong vùng chân,
+      // áp muộn thì không đổi được màu → bỏ).
+      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ').replace(/\bbucket hats?\b/gi, 'sun hat')}:1.1), ${step.wearTop ? `(wearing ${step.wearTop}:1.3), ` : ''}${step.wearBottom ? `(${step.wearBottom}:1.15), ` : ''}${kidWords}full body photo, standing upright, front view, facing the camera, arms relaxed at sides, empty hands, (plain empty seamless studio backdrop:1.2), soft even light, realistic photo, sharp focus`,
       options: { size: [w, h] }, device, vramMb: gpu?.vramMb ?? 0, hasEditPack: false,
     }));
     notes.push('Đổi tư thế: dáng đứng + quần áo do SD 1.5 vẽ lại theo mô tả (có thể khác đồ thật), mặt là ảnh thật');

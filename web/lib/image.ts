@@ -278,6 +278,10 @@ export interface AutoStep {
   /** insert: người ghép đứng SAU (hàng sau) — người có sẵn trong ảnh mà chân thấp hơn chân người
    *  ghép (gần máy hơn) được giữ ở trước, che người ghép như chụp thật. */
   behind?: boolean;
+  /** insert + repose: ÁO / QUẦN (váy, giày) tiếng Anh kèm màu — mỗi món một cụm có trọng số riêng
+   *  trong câu vẽ (gộp chung trong "look" thì SD 1.5 tráo màu giữa các món, đo 2026-12-21). */
+  wearTop?: string;
+  wearBottom?: string;
   /** insert + repose: khung mặt [x0, y0, x1, y1] (0..1) trên ẢNH KÈM của đúng người cần lấy. */
   refFace?: [number, number, number, number];
   /** insert: vẽ bóng tiếp đất dưới chân (chủ thể đứng trên mặt đất, thấy chân). */
