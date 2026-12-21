@@ -225,7 +225,8 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   DA (`faceSkinMask`, 2026-12-21: hết vành mũ lẫn vào). Mặt ảnh kèm nhỏ / mờ / nghiêng 3/4 vẫn lộ
   rõ là ghép trên mặt vẽ nhìn thẳng — cần mặt ảnh kèm nhìn thẳng, hoặc cách khác hẳn (chưa có).
   Hoà nhẹ mặt sau khi dán (Hài hoà 0,3) — an toàn, gần như không đổi (2026-12-21). Trợ lý báo trước
-  và gợi ý ảnh nhìn thẳng khi mặt ảnh kèm nghiêng / nhỏ / mờ / bị che. Đã thử viền mặt SAM (ảnh nhãn, lấy
+  và gợi ý ảnh nhìn thẳng khi mặt ảnh kèm nghiêng / nhỏ / mờ / bị che. Có `faceRefNo` (mặt từ ảnh kèm
+  chân dung khác của cùng người, 2026-12-21) — chưa đo ca thật. Đã thử viền mặt SAM (ảnh nhãn, lấy
   mặt trùng khung) 2026-12-21: lấy cả trán nên dán đè lên tóc mái, lộ viền — tệ hơn elip.
 - Khung xương: đứng tay buông / vẫy một tay / giơ hai tay (`pose`), đầu xoay theo `faceTurn`.
   `faceTurn` qua khung xương + câu vẽ: ra đầu quay ¾ (đo 1 lượt). Vẫy tay: đúng sau khi sửa (đo 1

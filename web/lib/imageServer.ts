@@ -920,6 +920,7 @@ function parseSteps(raw: unknown): AutoStep[] {
     if ((step.tool === 'insert' || step.source === 'attached') && typeof o.refNo === 'number' && Number.isInteger(o.refNo) && o.refNo >= 1 && o.refNo <= 3) step.refNo = o.refNo;
     // Người có sẵn trong ảnh đang sửa → đứng: insert + repose lấy chính ảnh đang sửa làm ảnh kèm.
     if (step.tool === 'insert' && step.repose && o.refNo === 0) step.refNo = 0;
+    if (step.tool === 'insert' && step.repose && typeof o.faceRefNo === 'number' && Number.isInteger(o.faceRefNo) && o.faceRefNo >= 1 && o.faceRefNo <= 3) step.faceRefNo = o.faceRefNo;
     if (typeof o.from === 'number' && Number.isInteger(o.from) && o.from >= 0 && o.from <= i) step.from = o.from;
     if (typeof o.label === 'string') step.label = o.label.trim().slice(0, 120);
     const needsRegion = step.tool === 'remove' || step.tool === 'inpaint' || step.tool === 'harmonize';
@@ -1757,7 +1758,12 @@ function boxNear(m: Buffer, w: number, h: number, cx: number, cy: number): { x0:
  *  rời máy). Mặt là pixel thật từ ảnh kèm — không vẽ lại. */
 async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string, notes: string[]): Promise<{ doc: string; v: number }> {
   const ref = job.ref!;
-  const { ver: rv, file: rfile } = await versionOf(ref.doc, ref.v);
+  // Mặt có thể lấy từ ẢNH KÈM KHÁC của cùng người (`faceRefNo`: ảnh rõ mặt / nhìn thẳng hơn ảnh lấy
+  // dáng). rv / rfile dưới đây là ảnh lấy MẶT; ảnh lấy dáng chỉ cần cho đường OpenAI.
+  const fRef = step.faceRefNo && job.refs[step.faceRefNo - 1] ? job.refs[step.faceRefNo - 1] : ref;
+  const ownFace = fRef === ref || (fRef.doc === ref.doc && fRef.v === ref.v);
+  if (!ownFace) notes.push(`Đổi tư thế: mặt lấy từ ảnh kèm ${step.faceRefNo} (rõ mặt hơn)`);
+  const { ver: rv, file: rfile } = await versionOf(fRef.doc, fRef.v);
   const child = /\b(child|kid|boy|girl|toddler|baby|little)\b/i.test(step.look ?? '');
   // Trẻ: khung vẽ thấp hơn (2:3 → 3:4 bè ra) và nói rõ tuổi để SD không vẽ thành thiếu niên.
   const kidWords = child ? 'small child, toddler proportions, chubby cheeks, short legs, ' : '';
@@ -1769,10 +1775,10 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
   // lấy cả trán (bé vén tóc) nên dán đè lên tóc mái người vẽ, lộ viền + má tái; elip co 10% tự
   // nhiên hơn và đỡ ~60 s. Không có khung: SAM "face" trả MỌI mặt (ảnh nhãn) — lấy mặt gần điểm gợi ý.
   const fr = step.refFace ? { mask: null as Buffer | null }
-    : await runTask(job, await getBase(), { tool: 'select', doc: ref.doc, v: ref.v, mask: null, prompt: '', options: { text: 'face', maxDetections: 10, threshold: 0.35, labels: true }, tag: `${tag}f` });
+    : await runTask(job, await getBase(), { tool: 'select', doc: fRef.doc, v: fRef.v, mask: null, prompt: '', options: { text: 'face', maxDetections: 10, threshold: 0.35, labels: true }, tag: `${tag}f` });
   const hint = step.refFace
     ? [(step.refFace[0] + step.refFace[2]) / 2 * rv.w, (step.refFace[1] + step.refFace[3]) / 2 * rv.h]
-    : step.refPoint ? [step.refPoint[0] * rv.w, Math.max(0, step.refPoint[1] - 0.2) * rv.h] : [rv.w / 2, rv.h * 0.3];
+    : step.refPoint && ownFace ? [step.refPoint[0] * rv.w, Math.max(0, step.refPoint[1] - 0.2) * rv.h] : [rv.w / 2, rv.h * 0.3];
   let face = fr.mask ? labelNear(fr.mask, rv.w, rv.h, hint[0], hint[1],
     step.refFace ? [step.refFace[0] * rv.w, step.refFace[1] * rv.h, step.refFace[2] * rv.w, step.refFace[3] * rv.h] : null) : null;
   if (face) notes.push('Đổi tư thế: mặt thật lấy theo viền mặt SAM tìm được');
@@ -1805,7 +1811,10 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     const fw = face.x1 - face.x0 + 1, fh = face.y1 - face.y0 + 1;
     const cx0 = Math.max(0, Math.round(face.x0 - fw * 2.2)), cx1 = Math.min(rv.w, Math.round(face.x1 + fw * 2.2));
     const cy0 = Math.max(0, Math.round(face.y0 - fh * 0.8)), cy1 = Math.min(rv.h, Math.round(face.y1 + fh * 7));
-    const crop = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract({ left: cx0, top: cy0, width: cx1 - cx0, height: cy1 - cy0 }).png().toBuffer();
+    // Mặt lấy từ ảnh khác → không biết khung người trong ảnh lấy dáng: gửi cả ảnh lấy dáng.
+    const crop = ownFace
+      ? await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract({ left: cx0, top: cy0, width: cx1 - cx0, height: cy1 - cy0 }).png().toBuffer()
+      : await sharp((await versionOf(ref.doc, ref.v)).file, { limitInputPixels: MAX_PIXELS }).removeAlpha().png().toBuffer();
     body = await imageEdit('', crop,
       `Full-body photo of this exact same person standing upright on both feet, facing the camera, ${step.pose === 'wave' ? 'waving one hand' : step.pose === 'arms-up' ? 'both arms raised up happily' : 'arms relaxed at the sides'}, whole body visible from head to feet, on a plain light grey studio background, soft even light. Keep the same face, hair, age, body type and the same clothes and colours. ${step.look ?? ''}${step.wearTop ? `. Top: ${step.wearTop}` : ''}${step.wearBottom ? `. Bottom: ${step.wearBottom}` : ''}`.trim());
     notes.push('Đổi tư thế: dáng đứng do OpenAI vẽ (đã gửi phần ảnh kèm quanh người đó ra ngoài)');

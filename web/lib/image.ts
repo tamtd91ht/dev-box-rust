@@ -293,6 +293,9 @@ export interface AutoStep {
   wearBottom?: string;
   /** insert + repose: khung mặt [x0, y0, x1, y1] (0..1) trên ẢNH KÈM của đúng người cần lấy. */
   refFace?: [number, number, number, number];
+  /** insert + repose: lấy MẶT từ ảnh kèm thứ mấy (1..3) — cùng người đó, ảnh rõ mặt / nhìn thẳng hơn
+   *  ảnh lấy dáng (vd ảnh toàn thân mặt cúi + ảnh chân dung). Khi có, `refFace` đọc trên ảnh NÀY. */
+  faceRefNo?: number;
   /** Mặt người đó trong ảnh kèm quay về phía nào (theo người xem); khung xương xoay đầu theo. */
   faceTurn?: 'left' | 'right';
   /** insert + repose: dáng tay khi đứng — buông (mặc định), vẫy một tay, giơ hai tay. */

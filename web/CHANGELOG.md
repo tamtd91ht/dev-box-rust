@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › Đổi tư thế: lấy MẶT từ một ảnh kèm khác của cùng người (`faceRefNo`).** Ảnh lấy dáng
+  thường có mặt cúi / nhỏ / nghiêng nên mặt dán lên lộ ghép. Giờ có thể đưa thêm một ảnh chân dung
+  rõ mặt của chính người đó: dáng vẽ theo ảnh lấy dáng, mặt dán lấy từ ảnh chân dung (cả khi người
+  lấy từ chính ảnh đang sửa — `refNo: 0`). Trợ lý chỉ dùng khi chắc là cùng một người; không bao giờ
+  lấy mặt người khác. Kiểm: với hai ảnh kèm khác người, trợ lý không dùng (đúng); ca dùng thật CHƯA đo
+  (chưa có cặp ảnh cùng một người).
 - **Ảnh › Làm giúp: làm được nhiều kiểu yêu cầu hơn trên máy (GTX 1050), ít từ chối hơn.**
   Trước đây "tách thành 2 ảnh, mỗi bạn một ảnh, cho các bạn đứng" (không có ảnh kèm) bị từ chối.
   - Đổi tư thế người CÓ SẴN trong ảnh: insert + repose với `refNo: 0` lấy người từ chính ảnh đang
