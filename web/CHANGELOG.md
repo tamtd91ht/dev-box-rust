@@ -115,6 +115,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: mặt thật không còn bị phóng quá cỡ.** Mặt dán "nhạt" ở các lượt trước thật
+  ra là mặt bị phóng to và lệch, tràn qua tai xuống cổ áo, kèm vệt vành mũ của ảnh kèm: SAM "face"
+  trên người vừa vẽ ôm cả vành mũ rộng nên tưởng mặt rất to. Giờ khung SAM rộng hơn 1,4 lần cỡ mặt
+  dự kiến hoặc lệch tâm đầu thì bỏ, dùng khung theo khung xương (đầu luôn nằm đúng chỗ khung xương
+  đặt); khung dự phòng canh đúng mũi khung xương (trước đặt cao hơn ~15 px). Thu khung theo màu da
+  như phía ảnh kèm thì không được: phông be, mũ cói cùng khoảng màu da. Đo lại (314 s): mặt đúng
+  cỡ, nằm gọn trong mặt vẽ; còn lệch vì mặt trong ảnh kèm nghiêng, ngước nhìn lên (mắt / miệng
+  không trùng mặt vẽ nhìn thẳng).
 - **Ảnh › Đổi tư thế: tô màu quần áo theo matte tách người; khung mặt bỏ mũ.** Chạy cả quy trình
   (trợ lý tự lập kế hoạch, bé trai áo vàng quần trắng) lộ hai lỗi:
   (1) phông SD vẽ cùng màu be với quần → đoán phông theo màu mép dòng bỏ gần hết quần, chỉ tô vài

@@ -1613,11 +1613,23 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
   const headY = child ? 0.17 : 0.13;
   let gface = gr.mask ? boxNear(gr.mask, gv.w, gv.h, gv.w / 2, gv.h * headY) : null;
   if (gface && (gface.y0 > gv.h * 0.4 || gface.x1 - gface.x0 > gv.w * 0.6)) gface = null;
+  // Trên máy, đầu nằm đúng chỗ khung xương đặt, cỡ mặt biết trước. SAM "face" hay ôm cả vành mũ
+  // rộng → tưởng mặt rất to, mặt thật bị phóng quá cỡ, tràn qua tai / cổ áo (đo 2026-12-21; tách
+  // theo màu da không được: phông be, mũ cói cùng khoảng màu da) → khung SAM rộng hơn hẳn cỡ dự
+  // kiến hoặc lệch tâm đầu thì bỏ, dùng khung theo khung xương.
+  if (gface && !job.cloud) {
+    const efw = gv.w * (child ? 0.13 : 0.11), cxF = (gface.x0 + gface.x1) / 2, cyF = (gface.y0 + gface.y1) / 2;
+    if (gface.x1 - gface.x0 > efw * 1.4 || Math.abs(cxF - gv.w / 2) > efw * 0.5 || Math.abs(cyF - gv.h * poseRatios(child).head) > efw * 0.8) {
+      gface = null;
+      notes.push('Đổi tư thế: khung mặt SAM ôm cả mũ / tóc — dùng khung theo khung xương');
+    }
+  }
   if (!gface && !job.cloud) {
     // Trên máy: đầu nằm đúng chỗ khung xương đặt (mũi ở (0.5, headY)) → mặt quanh đó, rộng
     // theo tỉ lệ mặt / ảnh kèm khi vẽ đầu cỡ chuẩn (~13% bề ngang khung với trẻ em, 11% người lớn).
     const fw = gv.w * (child ? 0.13 : 0.11), fh = fw * Math.min(1.5, Math.max(1, (face.y1 - face.y0 + 1) / (face.x1 - face.x0 + 1)));
-    gface = ellipseBox(gv.w, gv.h, gv.w / 2 - fw / 2, gv.h * headY - fh * 0.55, gv.w / 2 + fw / 2, gv.h * headY + fh * 0.45);
+    const noseY = gv.h * poseRatios(child).head;   // đúng mũi khung xương đặt (headY chỉ là gợi ý tìm)
+    gface = ellipseBox(gv.w, gv.h, gv.w / 2 - fw / 2, noseY - fh * 0.5, gv.w / 2 + fw / 2, noseY + fh * 0.5);
     notes.push('Đổi tư thế: mặt người vẽ đặt theo khung xương');
   }
   if (!gface) throw new Error('Người vừa vẽ không rõ mặt — chạy lại thử (mỗi lần vẽ khác nhau).');

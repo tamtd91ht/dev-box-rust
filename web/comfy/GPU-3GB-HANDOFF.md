@@ -205,9 +205,10 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   đột ngột ở dải ống chân) rồi tô cả khối trên gấu trừ tay. Màu chỉ nhận bảng tên cơ bản
   (`CLOTH_RGB`); hoạ tiết bị tô phẳng. Đã thử và bỏ: vẽ theo VÙNG (ConditioningSetArea).
 - 262–300 s mỗi người: ControlNet 688 MB + UNet 1,6 GB không vừa 3 GB.
-- Mặt dán vẫn SÁNG / nhạt hơn thân khi người trong ảnh kèm đội mũ (đo 2026-12-21, run52–55),
-  dù khung mặt đã thu về vùng da (`skinRows`). Nghi bước khớp tông theo lõi mặt SD vẽ (mặt SD
-  dưới vành mũ khác sáng) — chưa kiểm.
+- Mặt "nhạt" khi đội mũ hoá ra là mặt bị phóng quá cỡ (SAM ôm vành mũ) — đã sửa: khung SAM
+  lệch / to hơn cỡ dự kiến thì dùng khung theo khung xương. Còn lại: mặt ảnh kèm NGHIÊNG /
+  ngước lên thì mắt, miệng không trùng mặt vẽ nhìn thẳng (canh theo tâm khung, chưa canh theo
+  điểm mắt / mũi). Hướng chưa thử: SAM "eye" / "nose" trên cả hai ảnh rồi canh theo hai mắt.
 - Mặt thật: có `refFace` thì thu khung về vùng da rồi dùng elip co 6% trong khung. Đã thử viền mặt SAM (ảnh nhãn, lấy
   mặt trùng khung) 2026-12-21: lấy cả trán nên dán đè lên tóc mái, lộ viền — tệ hơn elip.
 - Chỉ có một khung xương (đứng thẳng, tay buông).
