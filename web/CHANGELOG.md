@@ -164,6 +164,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: đo trên engine bản dán mặt mới; bỏ phần canh cỡ / chỗ theo vùng da.** Đo
+  2026-12-21: chỉ-dán-lên-da-mặt-người-vẽ chạy đúng (mặt thật không còn phủ vành mũ, 370 s); canh
+  theo vùng da (mục ngay dưới) làm mặt TO hơn và vẫn chạm vành mũ → bỏ, giữ canh theo khung / hai
+  mắt. Xoay đầu khung xương theo `faceTurn` không làm SD vẽ đầu nghiêng (1 lượt) → thêm "head
+  turned …, three-quarter view" vào câu vẽ (chưa đo). Đổi tư thế từ chính ảnh đang sửa + nhiều ảnh
+  từ một ảnh chạy trọn: "tách 2 ảnh, mỗi bạn đứng" (ảnh 2 bạn ngồi ghế xe) → xoá cả hai (vùng 54%
+  ảnh, ghế dựng lại khá thật) → 2 ảnh mỗi bạn đứng, 980 s; mặt bạn ngồi phía trong (nhỏ, bị che)
+  ra nhoè.
 - **Ảnh › Đổi tư thế: mặt thật không còn đè lên vành mũ / tóc của người vẽ, cỡ và chỗ theo vùng da.**
   Đo 2026-12-21 (hai bạn ngồi ghế xe → đứng): mặt dán phủ cả vành mũ cói, to và cao hơn mặt vẽ
   (khung mặt ảnh kèm ôm cả tay chống cằm). Giờ: chỉ dán lên DA MẶT người vẽ (`faceSkinMask` trên

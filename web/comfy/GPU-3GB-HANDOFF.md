@@ -219,9 +219,11 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   rõ là ghép trên mặt vẽ nhìn thẳng — cần mặt ảnh kèm nhìn thẳng, hoặc cách khác hẳn (chưa có). Đã thử viền mặt SAM (ảnh nhãn, lấy
   mặt trùng khung) 2026-12-21: lấy cả trán nên dán đè lên tóc mái, lộ viền — tệ hơn elip.
 - Khung xương: đứng tay buông / vẫy một tay / giơ hai tay (`pose`), đầu xoay theo `faceTurn`.
-  Chưa đo trên engine (2026-12-21). Chưa có: ngồi, nghiêng người, chạy.
+  `faceTurn` qua khung xương KHÔNG làm SD vẽ đầu nghiêng (đo 1 lượt); đã thêm vào câu vẽ, chưa đo.
+  Vẫy tay / giơ hai tay chưa đo. Chưa có: ngồi, nghiêng người, chạy.
 - Người có sẵn trong ảnh → đứng: `refNo: 0` (ảnh đang sửa làm ảnh kèm); nhiều ảnh từ một ảnh:
-  `from` mỗi bước. Chưa đo trên engine.
+  `from` mỗi bước. Đo 1 lượt (2 bạn ngồi ghế xe → 2 ảnh đứng, 980 s): chạy trọn; mặt nhỏ / bị
+  che trong ảnh gốc ra nhoè. Mặt dán chỉ lên da mặt người vẽ (không phủ mũ) — đã đo.
 
 **Đứng sau (`behind`):** đã xét TỪNG người (node `DevBoxMaskLabels` → ảnh nhãn). Mới đo 1 ảnh;
 chưa gặp ca người hàng sau có sẵn chạm vai hàng trước.
