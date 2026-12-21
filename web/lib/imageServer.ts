@@ -1420,6 +1420,66 @@ async function skinRows(file: string, W: number, H: number, box: [number, number
   return [(left + x0) / W, (top + y0) / H, (left + x1 + 1) / W, (top + y1 + 1) / H];
 }
 
+/** Hai MẮT trong khung mặt (toạ độ ảnh), từ ảnh RGB thô `rgb` cỡ `W`×`H`: hai vùng tối nhất (làm
+ *  mờ cỡ mắt) ở dải 15–60% chiều cao khung, cách nhau 20–58% bề ngang, gần ngang hàng. Trả về
+ *  [trái, phải] theo x; null nếu không chắc (không đủ tối so với da quanh đó). */
+function findEyes(rgb: Buffer, W: number, H: number, box: { x0: number; y0: number; x1: number; y1: number }): [[number, number], [number, number]] | null {
+  const bw = box.x1 - box.x0 + 1, bh = box.y1 - box.y0 + 1;
+  const X0 = Math.max(0, Math.round(box.x0 + bw * 0.05)), X1 = Math.min(W, Math.round(box.x1 - bw * 0.05));
+  const Y0 = Math.max(0, Math.round(box.y0 + bh * 0.15)), Y1 = Math.min(H, Math.round(box.y0 + bh * 0.6));
+  const w = X1 - X0, h = Y1 - Y0;
+  if (w < 12 || h < 8) return null;
+  // Ảnh tích phân của độ sáng → trung bình cửa sổ (2r+1)² nhanh.
+  const I = new Float64Array((w + 1) * (h + 1));
+  let total = 0;
+  for (let y = 0; y < h; y++) {
+    let row = 0;
+    for (let x = 0; x < w; x++) {
+      const i = ((Y0 + y) * W + X0 + x) * 3, l = 0.299 * rgb[i] + 0.587 * rgb[i + 1] + 0.114 * rgb[i + 2];
+      row += l; total += l; I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + row;
+    }
+  }
+  const mean = total / (w * h), r = Math.max(2, Math.round(bw * 0.04));
+  const avg = (x: number, y: number) => {
+    const a0 = Math.max(0, x - r), a1 = Math.min(w, x + r + 1), b0 = Math.max(0, y - r), b1 = Math.min(h, y + r + 1);
+    return (I[b1 * (w + 1) + a1] - I[b0 * (w + 1) + a1] - I[b1 * (w + 1) + a0] + I[b0 * (w + 1) + a0]) / ((a1 - a0) * (b1 - b0));
+  };
+  // Ứng viên: các cực tiểu cục bộ của độ sáng trung bình (cách nhau ≥ 2r). Điểm = độ tối trừ nửa
+  // độ TƯƠNG PHẢN quanh đó: mắt có tròng đen sát lòng trắng (tương phản cao), bóng tai / tóc mai tối
+  // đều (đo 2026-12-21: bóng tai là chỗ tối nhất của mặt nghiêng). Chọn CẶP điểm thấp nhất.
+  const lum = (x: number, y: number) => { const i = ((Y0 + y) * W + X0 + x) * 3; return 0.299 * rgb[i] + 0.587 * rgb[i + 1] + 0.114 * rgb[i + 2]; };
+  const cands: { x: number; y: number; v: number; score: number }[] = [];
+  for (let y = r; y < h - r; y += 2) for (let x = r; x < w - r; x += 2) {
+    const v = avg(x, y);
+    if (v > mean * 0.85) continue;
+    let isMin = true;
+    for (let dy = -2 * r; dy <= 2 * r && isMin; dy += r) for (let dx = -2 * r; dx <= 2 * r; dx += r) {
+      if (!dx && !dy) continue;
+      const xx = x + dx, yy = y + dy;
+      if (xx < r || yy < r || xx >= w - r || yy >= h - r) continue;
+      if (avg(xx, yy) < v) { isMin = false; break; }
+    }
+    if (!isMin) continue;
+    let lo = 255, hi = 0;
+    for (let yy = Math.max(0, y - 2 * r); yy < Math.min(h, y + 2 * r + 1); yy += 1) for (let xx = Math.max(0, x - 2 * r); xx < Math.min(w, x + 2 * r + 1); xx += 1) {
+      const l = lum(xx, yy); if (l < lo) lo = l; if (l > hi) hi = l;
+    }
+    cands.push({ x, y, v, score: v - 0.5 * (hi - lo) });
+  }
+  cands.sort((p, q) => p.score - q.score);
+  const top = cands.slice(0, 10);
+  let best: [typeof top[0], typeof top[0]] | null = null, bestS = Infinity;
+  for (let a = 0; a < top.length; a++) for (let b = a + 1; b < top.length; b++) {
+    const A = top[a], B = top[b], dx = Math.abs(A.x - B.x);
+    // Hai mắt cách nhau ~35–50% bề ngang khung da mặt; xa hơn 58% thường là bóng tai / tóc mai.
+    if (dx < bw * 0.2 || dx > bw * 0.58 || Math.abs(A.y - B.y) > bh * 0.15) continue;
+    if (A.score + B.score < bestS) { bestS = A.score + B.score; best = [A, B]; }
+  }
+  if (!best) return null;
+  const a: [number, number] = [X0 + best[0].x, Y0 + best[0].y], b: [number, number] = [X0 + best[1].x, Y0 + best[1].y];
+  return a[0] < b[0] ? [a, b] : [b, a];
+}
+
 function poseSkeleton(w: number, h: number, child: boolean): Buffer {
   const k = poseRatios(child);
   // 0 mũi,1 cổ,2 vai P,3 khuỷu P,4 cổ tay P,5 vai T,6 khuỷu T,7 cổ tay T,8 hông P,9 gối P,10 cổ chân P,
@@ -1647,20 +1707,53 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
   const fW = face.x1 - face.x0 + 1, fH = face.y1 - face.y0 + 1;
   const tW = gface.x1 - gface.x0 + 1, tH = gface.y1 - gface.y0 + 1;
   // Cỡ theo bề ngang mặt (đầu vẽ ra hay thiếu / thừa tóc phía trên), canh tâm hai khung.
-  const sc = tW / fW;
+  let sc = tW / fW;
+  // Canh theo HAI MẮT nếu tìm được trên cả hai mặt: cỡ + góc nghiêng + vị trí (mặt ảnh kèm nghiêng /
+  // ngước thì canh theo tâm khung làm lệch mắt, miệng — đo 2026-12-21). Không chắc thì canh tâm.
+  const rRaw = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
+  const gRaw0 = await sharp(gfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
+  const rEyes = findEyes(rRaw, rv.w, rv.h, face), gEyes = findEyes(gRaw0, gv.w, gv.h, gface);
+  let eyeFit: { angle: number; rMid: [number, number]; gMid: [number, number] } | null = null;
+  if (rEyes && gEyes) {
+    const rd = Math.hypot(rEyes[1][0] - rEyes[0][0], rEyes[1][1] - rEyes[0][1]), gd = Math.hypot(gEyes[1][0] - gEyes[0][0], gEyes[1][1] - gEyes[0][1]);
+    const sc2 = gd / Math.max(1, rd);
+    const angle = (Math.atan2(gEyes[1][1] - gEyes[0][1], gEyes[1][0] - gEyes[0][0]) - Math.atan2(rEyes[1][1] - rEyes[0][1], rEyes[1][0] - rEyes[0][0])) * 180 / Math.PI;
+    // Mắt người vẽ phải nằm ở dải giữa khung mặt (28–55% chiều cao, gần tâm ngang): ra ngoài dải
+    // thường là chỗ tối dưới vành mũ / tóc (đo 2026-12-21) → không canh theo mắt.
+    const gmx = (gEyes[0][0] + gEyes[1][0]) / 2, gmy = (gEyes[0][1] + gEyes[1][1]) / 2;
+    const inBand = (gmy - gface.y0) / tH >= 0.28 && (gmy - gface.y0) / tH <= 0.55 && Math.abs(gmx - (gface.x0 + tW / 2)) <= tW * 0.15;
+    if (inBand && sc2 > sc * 0.6 && sc2 < sc * 1.6 && Math.abs(angle) <= 35) {
+      sc = sc2;
+      eyeFit = { angle, rMid: [(rEyes[0][0] + rEyes[1][0]) / 2, (rEyes[0][1] + rEyes[1][1]) / 2], gMid: [(gEyes[0][0] + gEyes[1][0]) / 2, (gEyes[0][1] + gEyes[1][1]) / 2] };
+      notes.push(`Đổi tư thế: mặt thật canh theo hai mắt (xoay ${angle.toFixed(0)}°)`);
+    }
+  }
   const nw = Math.max(8, Math.round(fW * sc)), nh = Math.max(8, Math.round(fH * sc));
   const pad = Math.round(Math.max(fW, fH) * 0.12);
   const ex = { left: Math.max(0, face.x0 - pad), top: Math.max(0, face.y0 - pad) };
   const ew = Math.min(rv.w, face.x1 + 1 + pad) - ex.left, eh = Math.min(rv.h, face.y1 + 1 + pad) - ex.top;
-  const pw = Math.max(8, Math.round(ew * sc)), ph = Math.max(8, Math.round(eh * sc));
-  const fRgb = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract({ left: ex.left, top: ex.top, width: ew, height: eh }).resize(pw, ph).raw().toBuffer();
+  let pw = Math.max(8, Math.round(ew * sc)), ph = Math.max(8, Math.round(eh * sc));
+  let fRgb = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract({ left: ex.left, top: ex.top, width: ew, height: eh }).resize(pw, ph).raw().toBuffer();
   const fMaskFull = Buffer.alloc(rv.w * rv.h);
   face.mask.copy(fMaskFull);
   const r0 = Math.max(1, Math.round(Math.min(fW, fH) * 0.05));
-  const fMask = await gray(erode(fMaskFull, rv.w, rv.h, r0), rv.w, rv.h).extract({ left: ex.left, top: ex.top, width: ew, height: eh })
+  let fMask = await gray(erode(fMaskFull, rv.w, rv.h, r0), rv.w, rv.h).extract({ left: ex.left, top: ex.top, width: ew, height: eh })
     .resize(pw, ph).blur(Math.max(1, r0 * sc * 0.8)).toColourspace('b-w').raw().toBuffer();
-  const gRgb = await sharp(gfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
-  const ox = Math.round(gface.x0 + tW / 2 - (face.x0 - ex.left + fW / 2) * sc), oy = Math.round(gface.y0 + tH / 2 - (face.y0 - ex.top + fH / 2) * sc);
+  const gRgb = gRaw0;
+  let ox = Math.round(gface.x0 + tW / 2 - (face.x0 - ex.left + fW / 2) * sc), oy = Math.round(gface.y0 + tH / 2 - (face.y0 - ex.top + fH / 2) * sc);
+  if (eyeFit) {
+    // Xoay mảnh mặt quanh tâm của nó (sharp: góc dương = chiều kim đồng hồ, khung nở ra), rồi đặt
+    // cho trung điểm hai mắt trùng trung điểm hai mắt người vẽ.
+    const m = [(eyeFit.rMid[0] - ex.left) * sc - pw / 2, (eyeFit.rMid[1] - ex.top) * sc - ph / 2];
+    if (Math.abs(eyeFit.angle) >= 1) {
+      const rr = await sharp(fRgb, { raw: { width: pw, height: ph, channels: 3 } }).rotate(eyeFit.angle, { background: { r: 0, g: 0, b: 0 } }).raw().toBuffer({ resolveWithObject: true });
+      const rm = await sharp(fMask, { raw: { width: pw, height: ph, channels: 1 } }).rotate(eyeFit.angle, { background: { r: 0, g: 0, b: 0 } }).extractChannel(0).raw().toBuffer({ resolveWithObject: true });
+      fRgb = rr.data; fMask = rm.data; pw = rr.info.width; ph = rr.info.height;
+    }
+    const t = eyeFit.angle * Math.PI / 180;
+    const mx = m[0] * Math.cos(t) - m[1] * Math.sin(t) + pw / 2, my = m[0] * Math.sin(t) + m[1] * Math.cos(t) + ph / 2;
+    ox = Math.round(eyeFit.gMid[0] - mx); oy = Math.round(eyeFit.gMid[1] - my);
+  }
   // Khớp tông mặt thật với DA MẶT vừa vẽ (cổ / tay liền màu với nó): so trung bình từng kênh
   // của mặt thật (lõi mask) với phần GIỮA khung mặt vẽ (bỏ mái tóc / nền — lấy cả vùng quanh
   // làm mặt tối + ám vàng, đo 2026-12-18), dịch 60% chênh lệch, tối đa ±40 mỗi kênh.
@@ -2211,3 +2304,6 @@ export const _recolorWear = recolorWear;
 
 /** Cho script đo: khung da trong khung mặt. */
 export const _skinRows = skinRows;
+
+/** Cho script đo: tìm hai mắt trong khung mặt. */
+export const _findEyes = findEyes;

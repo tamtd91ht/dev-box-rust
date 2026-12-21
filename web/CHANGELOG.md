@@ -117,6 +117,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: canh mặt thật theo hai mắt (khi tìm chắc được).** Tìm hai mắt trên mặt ảnh
+  kèm và mặt người vẽ (không gọi model: ứng viên là chỗ tối cục bộ, chấm theo độ tối + độ tương
+  phản — mắt có tròng đen sát lòng trắng, bóng tai thì tối đều; chọn CẶP cách nhau 20–58% bề ngang,
+  gần ngang hàng), rồi lấy cỡ + góc xoay + vị trí từ hai cặp mắt. Chặn: mắt người vẽ phải ở dải giữa
+  khung mặt, góc ≤ 35°, cỡ không lệch quá 0,6–1,6 lần cách cũ; không chắc thì canh tâm khung như
+  trước. Thử trên ảnh: 2/3 mặt SD vẽ tìm đúng, mặt thứ 3 tìm nhầm chỗ tối dưới vành mũ (bị chặn
+  bởi dải giữa); mặt bé trai nghiêng, mờ trong ảnh kèm: không tìm chắc được mắt. Chạy cả quy
+  trình 1 lần (bé gái mặt cúi, 339 s): mắt trong ảnh kèm cũng không tìm chắc được → vẫn canh tâm
+  như cũ, kết quả không đổi. Chưa gặp ca canh theo mắt thật sự chạy.
 - **Ảnh › Đổi tư thế: mặt thật không còn bị phóng quá cỡ.** Mặt dán "nhạt" ở các lượt trước thật
   ra là mặt bị phóng to và lệch, tràn qua tai xuống cổ áo, kèm vệt vành mũ của ảnh kèm: SAM "face"
   trên người vừa vẽ ôm cả vành mũ rộng nên tưởng mặt rất to. Giờ khung SAM rộng hơn 1,4 lần cỡ mặt
