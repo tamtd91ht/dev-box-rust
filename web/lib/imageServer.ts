@@ -1983,7 +1983,11 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     // thường là chỗ tối dưới vành mũ / tóc (đo 2026-12-21) → không canh theo mắt.
     const gmx = (gEyes[0][0] + gEyes[1][0]) / 2, gmy = (gEyes[0][1] + gEyes[1][1]) / 2;
     const inBand = (gmy - gface.y0) / tH >= 0.28 && (gmy - gface.y0) / tH <= 0.55 && Math.abs(gmx - (gface.x0 + tW / 2)) <= tW * 0.15;
-    if (inBand && sc2 > sc * 0.6 && sc2 < sc * 1.6 && Math.abs(angle) <= 35) {
+    // Mắt trên ẢNH KÈM cũng phải ở dải hợp lý của khung mặt: mặt cúi, mắt gần nhắm thì hay bắt
+    // nhầm mép tóc / lông mày lệch một bên (gặp 2026-12-21 trong app: mặt dán lệch hẳn sang phải).
+    const rmx = (rEyes[0][0] + rEyes[1][0]) / 2, rmy = (rEyes[0][1] + rEyes[1][1]) / 2;
+    const rBand = (rmy - face.y0) / fH >= 0.2 && (rmy - face.y0) / fH <= 0.65 && Math.abs(rmx - (face.x0 + fW / 2)) <= fW * 0.18;
+    if (inBand && rBand && sc2 > sc * 0.6 && sc2 < sc * 1.6 && Math.abs(angle) <= 35) {
       sc = sc2;
       eyeFit = { angle, rMid: [(rEyes[0][0] + rEyes[1][0]) / 2, (rEyes[0][1] + rEyes[1][1]) / 2], gMid: [(gEyes[0][0] + gEyes[1][0]) / 2, (gEyes[0][1] + gEyes[1][1]) / 2] };
       notes.push(`Đổi tư thế: mặt thật canh theo hai mắt (xoay ${angle.toFixed(0)}°)`);
@@ -2035,6 +2039,49 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     const t = eyeFit.angle * Math.PI / 180;
     const mx = m[0] * Math.cos(t) - m[1] * Math.sin(t) + pw / 2, my = m[0] * Math.sin(t) + m[1] * Math.cos(t) + ph / 2;
     ox = Math.round(eyeFit.gMid[0] - mx); oy = Math.round(eyeFit.gMid[1] - my);
+  }
+  // Mặt thật phải PHỦ KÍN mắt / mũi / miệng của mặt vẽ: dán lệch hoặc nhỏ hơn thì mắt vẽ lộ ra cạnh
+  // mặt thật → hai bộ mắt mũi, mặt "biến dạng" (gặp 2026-12-21 trong app: 2 bé cúi mặt → đứng).
+  // Đo độ phủ trên elip lõi mặt vẽ; thiếu thì dời tâm mặt dán về tâm lõi rồi nới cỡ tới 1,35×.
+  {
+    const ccx = gface.x0 + tW / 2, ccy = gface.y0 + tH * 0.6, rx = tW * 0.3, ry = tH * 0.3;
+    const cover = (fm: Buffer, w: number, h: number, x0: number, y0: number) => {
+      let sum = 0, n = 0;
+      for (let y = Math.round(ccy - ry); y <= ccy + ry; y += 2) for (let x = Math.round(ccx - rx); x <= ccx + rx; x += 2) {
+        if (((x - ccx) / rx) ** 2 + ((y - ccy) / ry) ** 2 > 1) continue;
+        n++;
+        const px = x - x0, py = y - y0;
+        if (px >= 0 && py >= 0 && px < w && py < h) sum += fm[py * w + px] / 255;
+      }
+      return n ? sum / n : 1;
+    };
+    let c = cover(fMask, pw, ph, ox, oy);
+    if (c < 0.85) {
+      const c0 = c;
+      let mx = 0, my = 0, mw = 0;
+      for (let p = 0; p < fMask.length; p++) if (fMask[p] > 128) { mx += p % pw; my += (p / pw) | 0; mw++; }
+      if (mw > 50) {
+        mx /= mw; my /= mw;
+        let best = { k: 1, x: ox, y: oy, c };
+        const cx = Math.round(ccx - mx), cy = Math.round(ccy - my), cc = cover(fMask, pw, ph, cx, cy);
+        if (cc > best.c) best = { k: 1, x: cx, y: cy, c: cc };
+        for (const k of [1.1, 1.2, 1.35]) {
+          if (best.c >= 0.9) break;
+          const w2 = Math.round(pw * k), h2 = Math.round(ph * k);
+          const m2 = await sharp(fMask, { raw: { width: pw, height: ph, channels: 1 } }).resize(w2, h2).extractChannel(0).raw().toBuffer();
+          const x2 = Math.round(ccx - mx * k), y2 = Math.round(ccy - my * k), c2 = cover(m2, w2, h2, x2, y2);
+          if (c2 > best.c + 0.02) best = { k, x: x2, y: y2, c: c2 };
+        }
+        if (best.k !== 1) {
+          const w2 = Math.round(pw * best.k), h2 = Math.round(ph * best.k);
+          fRgb = await sharp(fRgb, { raw: { width: pw, height: ph, channels: 3 } }).resize(w2, h2, { kernel: 'lanczos3' }).raw().toBuffer();
+          fMask = await sharp(fMask, { raw: { width: pw, height: ph, channels: 1 } }).resize(w2, h2).extractChannel(0).raw().toBuffer();
+          pw = w2; ph = h2;
+        }
+        ox = best.x; oy = best.y; c = best.c;
+        notes.push(`Đổi tư thế: mặt thật dời / nới để phủ kín mặt vẽ (phủ ${Math.round(c0 * 100)}% → ${Math.round(c * 100)}%${best.k !== 1 ? `, ×${best.k}` : ''})`);
+      }
+    }
   }
   // Khớp tông mặt thật với DA MẶT vừa vẽ (cổ / tay liền màu với nó): so trung bình từng kênh
   // của mặt thật (lõi mask) với phần GIỮA khung mặt vẽ (bỏ mái tóc / nền — lấy cả vùng quanh

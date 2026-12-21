@@ -170,6 +170,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: mặt dán không còn để lộ mắt / mũi của mặt vẽ (mặt "biến dạng").** Gặp
+  2026-12-21 trong app ("tách 2 bạn ra và vẽ lại đứng", hai bé cúi mặt): mặt thật dán lệch sang
+  phải, mắt của mặt vẽ lộ ra cạnh mặt thật → hai bộ mắt mũi chồng nhau. Giờ: (1) canh theo hai mắt
+  chỉ khi mắt tìm được trên ảnh kèm cũng nằm ở dải hợp lý của khung mặt (mặt cúi, mắt gần nhắm hay
+  bắt nhầm); (2) đo độ phủ của mặt dán trên lõi mặt vẽ (mắt → miệng), thiếu (< 85%) thì dời tâm mặt
+  dán về tâm lõi rồi nới cỡ tới 1,35× tới khi phủ kín. Trợ lý được dặn đáy khung đặt người phải là
+  sàn trống, không đè lên đồ vật (bé đứng trên bếp + chảo đồ chơi). Đã đo ở lượt này: dáng "giơ hai
+  tay" ra đúng (339 s). CHƯA đo bản sửa mặt (đang chạy lại đúng ảnh + yêu cầu đó).
 - **Ảnh › engine: app không bật engine thứ hai khi đã có engine đang chạy.** App chỉ dùng lại engine
   ghi trong file run; file đó chỉ nhớ engine bật sau cùng và mất khi engine ấy thoát, nên app có thể
   bật thêm engine cạnh một engine còn sống (server khác, script đo) → hai engine tranh GPU 3 GB +
