@@ -302,7 +302,8 @@ export function buildGraph(i: BuildInput): Graph {
     case 'remove': return remove(b, i);
     case 'cutout': return cutout(b, i);
     case 'upscale': return upscale(b, i);
-    case 'inpaint': return useQwen(i) ? qwenRegion(b, i) : sd15(b, i, 1);
+    // strength < 1: giữ hình khối cũ, chỉ đổi màu / chất (vẽ lại món đồ khi đổi tư thế dùng 0,8).
+    case 'inpaint': return useQwen(i) ? qwenRegion(b, i) : sd15(b, i, clamp(i.options.strength, 0.5, 1, 1));
     // Hài hoà = vẽ lại NHẸ: giữ hình khối, chỉ thống nhất ánh sáng / tông / mép.
     case 'harmonize': return sd15(b, i, clamp(i.options.strength, 0.15, 0.75, 0.4));
     case 'edit': return i.mask ? qwenRegion(b, i) : qwenWhole(b, i);

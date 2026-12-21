@@ -1806,7 +1806,9 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
         // Chỉ tả MÓN ĐÓ (bỏ giày dép / mũ: đo 2026-12-21 "white shorts, pink sandals" → SD kéo dài
         // áo xuống thay vì vẽ quần).
         prompt: `(${desc.replace(/[()]/g, ' ').split(/\s*,\s*/).filter((x) => !/\b(sandals?|shoes?|sneakers?|boots?|barefoot|socks?|hat|cap)\b/i.test(x)).join(', ')}:1.3), ${child ? 'small child, ' : ''}full body photo, plain studio backdrop, soft even light, realistic photo`,
-        options: { avoid: 'skin colored clothes, nude, beige, khaki, tan' }, tag: `${tag}w${item === 'quần' ? 'b' : 't'}`, resultOnly: true,
+        // 0,65: giữ dáng món đồ SD đã vẽ (đo 2026-12-21: vẽ lại 1,0 rồi 0,8 vẫn đổi áo polo thành áo
+        // bà ba rộng).
+        options: { avoid: 'skin colored clothes, nude, bare legs, beige, khaki, tan', strength: 0.65 }, tag: `${tag}w${item === 'quần' ? 'b' : 't'}`, resultOnly: true,
       }).catch(() => null);
       if (!r?.image) continue;
       // Kiểm: lõi vùng món đồ phải GẦN màu mô tả hơn trước, không thì bỏ bản vẽ lại.
@@ -1817,15 +1819,21 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
           : [0.5 - kr.shw * 0.8, kr.sh + 0.03, 0.5 + kr.shw * 0.8, kr.hip - 0.03];
         const meanD = async (buf: Buffer) => {
           const d = await sharp(buf).removeAlpha().raw().toBuffer();
-          let sd = 0, n = 0;
+          let sd = 0, n = 0, skin = 0;
           for (let y = Math.round(cy0 * H); y < Math.round(cy1 * H); y += 2) for (let x = Math.round(cx0 * W); x < Math.round(cx1 * W); x += 2) {
             if (bm[y * W + x] < 128) continue;
-            const i = (y * W + x) * 3; sd += Math.abs(d[i] - want[0]) + Math.abs(d[i + 1] - want[1]) + Math.abs(d[i + 2] - want[2]); n++;
+            const i = (y * W + x) * 3, r0 = d[i], g0 = d[i + 1], b0 = d[i + 2];
+            sd += Math.abs(r0 - want[0]) + Math.abs(g0 - want[1]) + Math.abs(b0 - want[2]); n++;
+            const cb = 128 - 0.1687 * r0 - 0.3313 * g0 + 0.5 * b0, cr = 128 + 0.5 * r0 - 0.4187 * g0 - 0.0813 * b0;
+            if (cb >= 77 && cb <= 127 && cr >= 137 && cr <= 173 && r0 > g0) skin++;
           }
-          return n ? sd / n : 999;
+          return { d: n ? sd / n : 999, skin: n ? skin / n : 0 };
         };
         const before = await meanD(body), after = await meanD(r.image);
-        if (after >= before - 15) { notes.push(`Đổi tư thế: vẽ lại ${item} không ra đúng màu — giữ bản trước`); continue; }
+        // Vẽ lại KHÔNG được làm mất món đồ (đo 2026-12-21: vẽ lại quần trắng ra chân trần — da sáng
+        // "gần trắng" hơn quần be nên phép so màu vẫn cho qua).
+        if (after.skin > before.skin + 0.1) { notes.push(`Đổi tư thế: vẽ lại ${item} làm lộ da — giữ bản trước`); continue; }
+        if (after.d >= before.d - 15) { notes.push(`Đổi tư thế: vẽ lại ${item} không ra đúng màu — giữ bản trước`); continue; }
       }
       body = await sharp(r.image).removeAlpha().png().toBuffer();
       gdoc = await createDoc(body, 'dang-dung.png', '');

@@ -164,6 +164,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: vẽ lại món đồ không bao giờ làm mất quần áo.** Đo 2026-12-21 trên engine
+  (bạn ngồi phía trong ghế xe → đứng): phép so màu bỏ đúng bản vẽ lại quần sai (669 s); nhưng ở mức
+  vẽ lại 1,0 rồi 0,8, áo polo thành áo bà ba rộng, và một lượt vẽ lại quần trắng ra CHÂN TRẦN mà
+  vẫn được nhận (da sáng gần trắng hơn quần be). Giờ: bản vẽ lại làm phần da trong lõi món đồ tăng
+  > 10% thì bỏ; "Vẽ lại vùng chọn" nhận `strength` (0,5–1) và vẽ lại món đồ dùng 0,65; câu tránh có
+  thêm "bare legs". Đo lượt cuối (462 s): áo ở 0,65 không đổi đủ màu → giữ bản SD vẽ (vàng nhạt,
+  quần be), quần áo nguyên vẹn. Chưa có mức vẽ lại vừa đổi đúng màu vừa giữ dáng áo. Trợ lý được dặn
+  dùng repose thay refCut khi ảnh kèm cắt ngang người mà chỗ ghép cần đứng đủ chân.
 - **Ảnh › Đổi tư thế: hết áo tô loang; vẽ lại món đồ chỉ giữ khi ra đúng màu.** Đo 2026-12-21 (2
   bạn ghế xe, 771 s): làm nét trước khi phóng 1,5× cho người ghép nét hơn rõ (vành mũ, áo); nhưng
   áo vàng nhạt của bạn thứ hai bị tô loang ở hai bên thân (ô mẫu giữa ngực vẫn đạt) và vẽ lại quần
