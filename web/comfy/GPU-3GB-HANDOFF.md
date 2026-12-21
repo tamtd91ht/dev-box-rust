@@ -208,7 +208,9 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   trùng màu da cũng vẽ lại (trừ cẳng tay + bàn tay; đo 1 lần ép chạy: vàng nhạt → vàng tươi, SD
   có thể thêm chi tiết như logo). Mỗi món vẽ lại thêm vài phút trên GTX 1050. Vẽ lại
   ở 1,0 / 0,8 đổi kiểu áo (polo → áo bà ba), có lượt ra chân trần (đã chặn: da tăng > 10% → bỏ);
-  0,65 giữ dáng nhưng không đổi đủ màu → bị bỏ. Chưa có mức vừa đúng màu vừa giữ dáng (2026-12-21). Màu chỉ nhận bảng tên cơ bản
+  0,65 giữ dáng nhưng không đổi đủ màu → bị bỏ. Chưa có mức vừa đúng màu vừa giữ dáng (2026-12-21).
+  ĐÃ GIẢI (2026-12-21): SAM tìm áo / quần theo tên trên người vẽ rồi tô trong vùng đó — be / vàng
+  nhạt tô đúng, giữ dáng (đo 1 lượt). Vẽ lại chỉ còn là đường lùi khi SAM không tìm được. Màu chỉ nhận bảng tên cơ bản
   (`CLOTH_RGB`); hoạ tiết bị tô phẳng. Đã thử và bỏ: vẽ theo VÙNG (ConditioningSetArea).
 - 262–300 s mỗi người: ControlNet 688 MB + UNet 1,6 GB không vừa 3 GB.
 - Mặt "nhạt" khi đội mũ hoá ra là mặt bị phóng quá cỡ (SAM ôm vành mũ) — đã sửa: khung SAM

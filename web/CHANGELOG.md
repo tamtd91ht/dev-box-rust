@@ -164,6 +164,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: quần áo trùng màu da (be, vàng nhạt, kaki) giờ tô đúng màu, giữ dáng.** Tách
+  da / vải theo màu không làm được khi vải gần màu da; vẽ lại thì đổi kiểu áo hoặc mất quần. Giờ
+  SAM tìm món đồ theo TÊN trên người vừa vẽ ("shirt" / "polo shirt" / "shorts" / "pants"… lấy từ mô
+  tả), rồi tô màu mô tả trong đúng vùng đó (∩ người ∩ khung món đồ), giữ nếp sáng tối. Không tìm
+  được thì về cách cũ. Đo 2026-12-21 (bạn ngồi phía trong ghế xe → đứng, 397 s): vùng áo / quần SAM
+  tìm sạch; polo vàng nhạt → vàng tươi giữ dáng polo, quần be → trắng, không loang.
 - **Ảnh › Đổi tư thế: vẽ lại món đồ không bao giờ làm mất quần áo.** Đo 2026-12-21 trên engine
   (bạn ngồi phía trong ghế xe → đứng): phép so màu bỏ đúng bản vẽ lại quần sai (669 s); nhưng ở mức
   vẽ lại 1,0 rồi 0,8, áo polo thành áo bà ba rộng, và một lượt vẽ lại quần trắng ra CHÂN TRẦN mà

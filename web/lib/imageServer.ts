@@ -1338,7 +1338,7 @@ function clothRgb(text?: string): [number, number, number] | null {
  *  vải (giữa thân áo; ngay dưới hông) — điểm gần mẫu nào thì thuộc mẫu đó. Một khoảng màu da
  *  chung không dùng được: vải be / kaki / vàng nhạt trùng sắc độ da (đo 2026-12-21: áo be bị coi
  *  là da; tô riêng giữa thân thì ra một mảng chữ nhật). Hai mẫu quá giống nhau → không tô món đó. */
-function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: string, bottom?: string, matte?: Buffer, unsure?: string[]): string[] {
+function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: string, bottom?: string, matte?: Buffer, unsure?: string[], garment?: { 'áo'?: Buffer | null; 'quần'?: Buffer | null }): string[] {
   const k = poseRatios(child), done: string[] = [];
   const L = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b;
   const dist = (i: number, c: number[]) => Math.abs(rgb[i] - c[0]) + Math.abs(rgb[i + 1] - c[1]) + Math.abs(rgb[i + 2] - c[2]);
@@ -1391,6 +1391,30 @@ function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: st
     const med = median(ch), medC = chromaOf(med[0], med[1], med[2]);
     // Đã gần đúng màu (vd áo navy SD vẽ đúng): để nguyên, khỏi làm phẳng màu vải.
     if (Math.abs(med[0] - j.rgbT[0]) + Math.abs(med[1] - j.rgbT[1]) + Math.abs(med[2] - j.rgbT[2]) < 90) continue;
+    // Có vùng món đồ do SAM tìm theo TÊN ("shirt", "shorts"…): tô thẳng trong vùng đó (∩ khung món
+    // đồ, ∩ người) — không cần tách da / vải theo màu, nên vải be / kaki / vàng nhạt cũng tô được.
+    const gm = garment?.[j.name as 'áo' | 'quần'];
+    if (gm && gm.length === w * h) {
+      const X0 = Math.max(0, Math.round(j.box[0] * w)), X1 = Math.min(w, Math.round(j.box[2] * w));
+      const Y0 = Math.max(0, Math.round(j.box[1] * h)), Y1 = Math.min(h, Math.round(j.box[3] * h));
+      const lMed = L(med[0], med[1], med[2]);
+      const px: number[] = []; let sum = 0;
+      for (let y = Y0; y < Y1; y++) for (let x = X0; x < X1; x++) {
+        if (gm[y * w + x] < 128) continue;
+        const i = (y * w + x) * 3; if (isBg(i, x, y)) continue;
+        if (L(rgb[i], rgb[i + 1], rgb[i + 2]) < lMed * 0.35) continue;
+        px.push(i); sum += L(rgb[i], rgb[i + 1], rgb[i + 2]);
+      }
+      if (px.length >= (X1 - X0) * (Y1 - Y0) * 0.08) {
+        const mean = sum / px.length, lt = L(...j.rgbT);
+        for (const i of px) {
+          const f = Math.min(1.35, Math.max(0.45, L(rgb[i], rgb[i + 1], rgb[i + 2]) / Math.max(1, mean)));
+          for (let c = 0; c < 3; c++) rgb[i + c] = Math.min(255, Math.max(0, Math.round(j.rgbT[c] * (lt > 200 ? 0.6 + 0.4 * f : f))));
+        }
+        done.push(j.name);
+        continue;
+      }
+    }
     // Vải trùng sắc độ da (be, kaki…): không tách được da / vải theo màu → không tô (tô sẽ loang).
     if (skinC && Math.abs(medC[0] - skinC[0]) + Math.abs(medC[1] - skinC[1]) + Math.abs(medC[2] - skinC[2]) < 0.06) { unsure?.push(j.name); continue; }
     const X0 = Math.max(0, Math.round(j.box[0] * w)), X1 = Math.min(w, Math.round(j.box[2] * w));
@@ -1776,7 +1800,21 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     const { data, info } = await sharp(body).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     if (dbg && bm) await gray(bm, info.width, info.height).png().toFile(path.join(dbg, `${tag}-body-matte.png`)).catch(() => {});
     const unsure: string[] = [];
-    const fixed = bm && bm.length === info.width * info.height ? recolorWear(data, info.width, info.height, child, step.wearTop, step.wearBottom, bm, unsure) : [];
+    // Vùng áo / quần theo TÊN (SAM), để tô cả vải trùng màu da. Chỉ món cần đổi màu (có màu trong
+    // mô tả); mỗi món một lượt chọn.
+    const garment: { 'áo'?: Buffer | null; 'quần'?: Buffer | null } = {};
+    if (bm && toolState('select').ready) {
+      const nounTop = (step.wearTop ?? '').match(/\b(t-shirt|polo shirt|shirt|blouse|dress|jacket|sweater|hoodie|top)\b/i)?.[1] ?? 'shirt';
+      const nounBot = (step.wearBottom ?? '').match(/\b(shorts|jeans|trousers|pants|skirt|leggings)\b/i)?.[1] ?? 'pants';
+      for (const [name, desc, noun] of [['áo', step.wearTop, nounTop], ['quần', step.wearBottom, nounBot]] as const) {
+        if (!desc || !clothRgb(desc)) continue;
+        job.stage = `Tìm ${name} trên người vừa vẽ`;
+        const r = await runTask(job, await getBase(), { tool: 'select', doc: gdoc.id, v: 0, mask: null, prompt: '', options: { text: noun, maxDetections: 1, threshold: 0.3 }, tag: `${tag}g${name === 'áo' ? 't' : 'b'}` }).catch(() => null);
+        garment[name] = r?.mask && r.mask.length === info.width * info.height ? r.mask : null;
+        if (dbg && garment[name]) await gray(garment[name]!, info.width, info.height).png().toFile(path.join(dbg, `${tag}-mask-${name === 'áo' ? 'top' : 'bottom'}.png`)).catch(() => {});
+      }
+    }
+    const fixed = bm && bm.length === info.width * info.height ? recolorWear(data, info.width, info.height, child, step.wearTop, step.wearBottom, bm, unsure, garment) : [];
     if (fixed.length) {
       body = await rawPng(data, info.width, info.height, 3);
       gdoc = await createDoc(await sharp(body).png().toBuffer(), 'dang-dung.png', '');
