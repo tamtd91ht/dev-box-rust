@@ -164,6 +164,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Ghép / Đổi tư thế: làm nét chủ thể (Real-ESRGAN) trước khi phóng to.** Người ghép bị
+  phóng > 1,3× (ảnh kèm nhỏ; người vẽ lại 576 px ghép vào ảnh lớn — đo 2026-12-21: 1,33–2,5×) thì
+  nhoè hẳn so với cảnh. Giờ phần chủ thể (≤ 1,5 MP) qua Real-ESRGAN ×4 rồi mới thu về cỡ ghép; mảnh
+  mặt thật bị phóng > 1,25× khi dán cũng vậy. Bước phụ trả ảnh thẳng (`resultOnly`), không thêm
+  phiên bản. CHƯA đo trên engine (đang chạy).
 - **Ảnh › Đổi tư thế: đo trên engine bản dán mặt mới; bỏ phần canh cỡ / chỗ theo vùng da.** Đo
   2026-12-21: chỉ-dán-lên-da-mặt-người-vẽ chạy đúng (mặt thật không còn phủ vành mũ, 370 s); canh
   theo vùng da (mục ngay dưới) làm mặt TO hơn và vẫn chạm vành mũ → bỏ, giữ canh theo khung / hai

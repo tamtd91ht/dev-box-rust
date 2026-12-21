@@ -1887,7 +1887,16 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
   const ex = { left: Math.max(0, face.x0 - pad), top: Math.max(0, face.y0 - pad) };
   const ew = Math.min(rv.w, face.x1 + 1 + pad) - ex.left, eh = Math.min(rv.h, face.y1 + 1 + pad) - ex.top;
   let pw = Math.max(8, Math.round(ew * sc)), ph = Math.max(8, Math.round(eh * sc));
-  let fRgb = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract({ left: ex.left, top: ex.top, width: ew, height: eh }).resize(pw, ph).raw().toBuffer();
+  // Mặt ảnh kèm nhỏ bị phóng > 1,25× khi dán → nhoè (đo 2026-12-21: mặt 60–250 px phóng 1,5–3×).
+  // Làm nét mảnh mặt bằng Real-ESRGAN ×4 (đã có trong gói Cơ bản, vài giây) rồi mới thu về cỡ dán.
+  let faceSrc: Buffer = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract({ left: ex.left, top: ex.top, width: ew, height: eh }).png().toBuffer();
+  if (sc > 1.25 && !job.cloud && toolState('upscale').ready) {
+    job.stage = 'Làm nét khuôn mặt thật';
+    const fdoc = await createDoc(faceSrc, 'mat-that.png', '');
+    const up = await runTask(job, await getBase(), { tool: 'upscale', doc: fdoc.id, v: 0, mask: null, prompt: '', options: { scale: 4, quality: 'best' }, tag: `${tag}u`, resultOnly: true }).catch(() => null);
+    if (up?.image) { faceSrc = up.image; notes.push(`Đổi tư thế: làm nét mặt thật trước khi phóng ${sc.toFixed(1)}×`); }
+  }
+  let fRgb = await sharp(faceSrc).removeAlpha().resize(pw, ph, { kernel: 'lanczos3' }).raw().toBuffer();
   const fMaskFull = Buffer.alloc(rv.w * rv.h);
   face.mask.copy(fMaskFull);
   const r0 = Math.max(1, Math.round(Math.min(fW, fH) * 0.05));
@@ -2019,7 +2028,21 @@ async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number,
   if (cut.right && !cut.left && bx1 === 1) left = ver.w - nw;
   const top = Math.min(ver.h - nh, Math.max(0, Math.round(by1 * ver.h - nh)));
   const region = { left: sx0, top: sy0, width: sw, height: sh };
-  let rgbS = sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract(region).resize(nw, nh, { fit: 'fill', kernel: 'lanczos3' });
+  // Chủ thể bị PHÓNG > 1,3× (ảnh kèm nhỏ, người vẽ lại 576 px ghép vào ảnh lớn — đo 2026-12-21:
+  // 1,33–2,5×) → nhoè hẳn so với cảnh. Làm nét phần chủ thể bằng Real-ESRGAN ×4 trước khi thu về
+  // cỡ ghép. Phần cắt lớn (> 1,5 MP) thì bỏ qua (chậm, và đã đủ điểm ảnh).
+  let src: Buffer | string = rfile, srcRegion = region;
+  if (scale > 1.3 && sw * sh <= 1_500_000 && toolState('upscale').ready) {
+    job.stage = 'Làm nét chủ thể trước khi phóng to';
+    const cdoc = await createDoc(await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract(region).png().toBuffer(), 'chu-the.png', '');
+    const up = await runTask(job, await getBase(), { tool: 'upscale', doc: cdoc.id, v: 0, mask: null, prompt: '', options: { scale: 4, quality: 'best' }, tag: `${tag}u`, resultOnly: true }).catch(() => null);
+    if (up?.image) {
+      const m = await sharp(up.image).metadata();
+      src = up.image; srcRegion = { left: 0, top: 0, width: m.width!, height: m.height! };
+      notesOut?.push(`Ghép: làm nét chủ thể trước khi phóng ${scale.toFixed(1)}×`);
+    }
+  }
+  let rgbS = sharp(src, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract(srcRegion).resize(nw, nh, { fit: 'fill', kernel: 'lanczos3' });
   let aS = gray(matte, rv.w, rv.h).extract(region).resize(nw, nh, { fit: 'fill' });
   if (step.flip) { rgbS = rgbS.flop(); aS = aS.flop(); }
   const rgb = await rgbS.raw().toBuffer();
