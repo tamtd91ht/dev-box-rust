@@ -93,6 +93,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Xoá người: chừa người bên cạnh.** Mask xoá được nới quanh người cần xoá nên hay lấn
+  sang tay / chân / váy người đang chạm họ, rồi LaMa + SD vẽ lại chỗ đó thành một vật lạ trên tay
+  người ta. Giờ khi xoá vùng ≥ 1% ảnh, engine tách từng người (ảnh nhãn SAM): người nằm ≥ 50% trong
+  vùng là người bị xoá, người khác lấn vào vùng thì phần lấn (nở 2 px) được trừ ra. Đo trên GTX
+  1050: xoá bé trai ngồi giữa hai bạn ở ảnh lớp học — chừa 2 người bên cạnh, đầu gối / váy bé
+  gái bên trái và bé trai bên phải nguyên vẹn, trợ lý tự kiểm chấm đạt, 176 s (thêm ~20 s tìm
+  người).
 - **Ảnh › Đổi tư thế: tô lại màu áo / quần sau khi SD vẽ.** SD 1.5 không giữ được hai màu khác
   nhau cho áo và quần (màu áo lan xuống quần). Giờ vẽ xong thì server tô lại từng món theo màu
   trong `wearTop` / `wearBottom` (vd "white shorts" → trắng): vùng lấy từ khung xương, chỉ đổi

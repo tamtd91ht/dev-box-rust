@@ -1003,6 +1003,30 @@ async function autoRegion(job: Job, getBase: () => Promise<string>, step: AutoSt
   throw new Error(`Không xác định được vùng "${step.target ?? step.label ?? step.tool}" trong ảnh — hãy tự tô vùng đó rồi chạy công cụ ${TOOLS.find((t) => t.id === step.tool)?.label ?? step.tool}.`);
 }
 
+/** Chừa NGƯỜI BÊN CẠNH khỏi vùng xoá (0/255, cỡ ảnh, sửa tại chỗ): mask đã nới quanh vật cần xoá
+ *  thường lấn sang tay / vai người đang chạm nó, rồi LaMa + SD vẽ lại phần đó thành một vật lạ
+ *  trên tay người ta. Từ ảnh nhãn SAM (người thứ i mức xám (i+1)*10): người nằm ≥ 50% trong vùng
+ *  là người bị xoá; người khác mà lấn vào vùng thì phần lấn (nở 2 px) bị trừ khỏi vùng xoá. */
+function spareNeighbours(mask: Uint8Array | Buffer, lab: Buffer, w: number, h: number): { spared: number; px: number } {
+  const size = new Int32Array(26), inside = new Int32Array(26);
+  for (let p = 0; p < lab.length; p++) {
+    const k = Math.round(lab[p] / 10); if (k < 1 || k > 25) continue;
+    size[k]++; if (mask[p] > 127) inside[k]++;
+  }
+  const keep = new Uint8Array(26); let spared = 0;
+  for (let k = 1; k <= 25; k++) {
+    if (size[k] < w * h * 0.001 || inside[k] === 0) continue;
+    if (inside[k] / size[k] < 0.5) { keep[k] = 1; spared++; }
+  }
+  if (!spared) return { spared: 0, px: 0 };
+  const nb = Buffer.alloc(w * h);
+  for (let p = 0; p < lab.length; p++) { const k = Math.round(lab[p] / 10); if (k >= 1 && k <= 25 && keep[k]) nb[p] = 255; }
+  const grown = dilate(nb, w, h, 2);
+  let px = 0;
+  for (let p = 0; p < mask.length; p++) if (grown[p] && mask[p] > 127) { mask[p] = 0; px++; }
+  return { spared, px };
+}
+
 // ── Ghép chủ thể từ ảnh kèm / thay nền ───────────────────────────────────────
 
 type GetBase = () => Promise<string>;
@@ -2039,10 +2063,23 @@ async function executeAuto(job: Job): Promise<void> {
       } else {
         const region = await autoRegion(job, getBase, step, v, tag);
         {
-          const mk = await sharp(region.mask).toColourspace('b-w').raw().toBuffer();
+          const { data: mk, info } = await sharp(region.mask).toColourspace('b-w').raw().toBuffer({ resolveWithObject: true });
           let on = 0;
           for (let k = 0; k < mk.length; k++) if (mk[k] > 127) on++;
           notes.push(`${def?.label ?? step.tool}: ${region.how} (vùng phủ ${(on / mk.length * 100).toFixed(1)}% ảnh)`);
+          // Xoá vùng lớn: chừa người bên cạnh (tay / vai họ lấn vào vùng nới).
+          if (step.tool === 'remove' && on / mk.length >= 0.01 && toolState('select').ready) {
+            job.stage = 'Tìm người bên cạnh để chừa ra';
+            const lab = (await runTask(job, await getBase(), { tool: 'select', v, mask: null, prompt: '', options: { text: 'person', threshold: 0.3, maxDetections: 20, labels: true }, tag: `${tag}n` })).mask;
+            if (lab && lab.length === mk.length) {
+              const r = spareNeighbours(mk, lab, info.width, info.height);
+              if (r.spared && r.px < on * 0.6) {
+                region.mask = await gray(mk, info.width, info.height).png({ compressionLevel: 1 }).toBuffer();
+                notes.push(`${def?.label ?? step.tool}: chừa ${r.spared} người bên cạnh (${(r.px / mk.length * 100).toFixed(1)}% ảnh)`);
+              }
+              if (process.env.DEVBOX_IMAGE_DEBUG_DIR) await gray(mk, info.width, info.height).png().toFile(path.join(process.env.DEVBOX_IMAGE_DEBUG_DIR, `${tag}-remove-mask.png`)).catch(() => {});
+            }
+          }
         }
         if (protect) {
           const { data, info } = await sharp(region.mask).toColourspace('b-w').resize(protect.w, protect.h, { fit: 'fill' }).raw().toBuffer({ resolveWithObject: true });

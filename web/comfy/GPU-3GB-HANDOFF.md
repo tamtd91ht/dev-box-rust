@@ -216,7 +216,8 @@ chưa gặp ca người hàng sau có sẵn chạm vai hàng trước.
 đồ chơi" (4/4 con, 190 s).
 
 **Ghép / xoá người:**
-- Xoá người đang chạm người bên cạnh: tay người bên cạnh có thể thành cầm một vật lạ.
+- Xoá người đang chạm người bên cạnh: đã chừa người bên cạnh (`spareNeighbours`, đo 2026-12-21
+  1 ảnh). Phần nền SAU chỗ chạm vẫn do SD đoán (ghế dựng lại hơi mờ, nhạt hơn ghế thật).
 - Ảnh kèm chụp khác góc (từ trên xuống) không khớp được; ảnh kèm cắt ngang chân thì người ghép
   luôn dính mép dưới ảnh.
 - Nhiều ảnh kèm (tối đa 3, `refNo`) đã chạy qua script; giao diện chọn nhiều ảnh chưa bấm thử.
