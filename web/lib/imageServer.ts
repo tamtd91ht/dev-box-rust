@@ -1368,13 +1368,15 @@ function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: st
   const skinC = sk[0].length >= 20 ? (() => { const m = median(sk); return chromaOf(m[0], m[1], m[2]); })() : null;
   const shortish = /\b(shorts|skirt|dress)\b/i.test(bottom ?? '');
   // Vùng món đồ (x0, y0, x1, y1) + các ô CHẮC CHẮN là vải để lấy mẫu màu vải (x0, y0, x1, y1).
-  const jobs: { rgbT: [number, number, number] | null; box: [number, number, number, number]; seeds: [number, number, number, number][]; name: string }[] = [
+  const jobs: { rgbT: [number, number, number] | null; box: [number, number, number, number]; seeds: [number, number, number, number][]; name: string; core: [number, number, number, number] }[] = [
     // Áo từ sát cổ (vai áo SD vẽ cao hơn điểm vai khung xương; bắt đầu ở vai thì còn một dải vàng
     // nhạt ngang vai, đo 2026-12-21).
     { rgbT: clothRgb(top), box: [0.5 - k.shw - 0.09, k.neck - 0.015, 0.5 + k.shw + 0.09, k.hip + 0.02],
-      seeds: [[0.5 - k.shw * 0.6, k.sh + 0.05, 0.5 + k.shw * 0.6, k.hip - 0.03]], name: 'áo' },
+      seeds: [[0.5 - k.shw * 0.6, k.sh + 0.05, 0.5 + k.shw * 0.6, k.hip - 0.03]], name: 'áo',
+      core: [0.5 - k.shw * 0.95, k.sh + 0.02, 0.5 + k.shw * 0.95, k.hip - 0.02] },
     { rgbT: clothRgb(bottom), box: [0.5 - k.hw - 0.11, k.hip + 0.01, 0.5 + k.hw + 0.11, shortish ? k.kn : k.an - 0.03],
-      seeds: [[0.5 - k.hw - 0.025, k.hip + 0.015, 0.5 - k.hw + 0.025, k.hip + 0.06], [0.5 + k.hw - 0.025, k.hip + 0.015, 0.5 + k.hw + 0.025, k.hip + 0.06]], name: 'quần' },
+      seeds: [[0.5 - k.hw - 0.025, k.hip + 0.015, 0.5 - k.hw + 0.025, k.hip + 0.06], [0.5 + k.hw - 0.025, k.hip + 0.015, 0.5 + k.hw + 0.025, k.hip + 0.06]], name: 'quần',
+      core: [0.5 - k.hw - 0.04, k.hip + 0.015, 0.5 + k.hw + 0.04, shortish ? k.hip + 0.07 : k.kn] },
   ];
   for (const j of jobs) {
     if (!j.rgbT) continue;
@@ -1400,7 +1402,9 @@ function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: st
     // tô sẽ loang lổ (đo 2026-12-21: quần cát gần màu da tô thành mảng trắng / cát xen kẽ).
     {
       let tot = 0, bad = 0;
-      for (const [sx0, sy0, sx1, sy1] of j.seeds) for (let y = Math.round(sy0 * h); y < Math.round(sy1 * h); y++) for (let x = Math.round(sx0 * w); x < Math.round(sx1 * w); x++) {
+      // Xét cả THÂN món đồ (core), không chỉ ô mẫu: đo 2026-12-21 áo vàng nhạt loang ở HAI BÊN thân
+      // trong khi ô mẫu giữa ngực vẫn đạt.
+      for (const [sx0, sy0, sx1, sy1] of [...j.seeds, j.core]) for (let y = Math.round(sy0 * h); y < Math.round(sy1 * h); y++) for (let x = Math.round(sx0 * w); x < Math.round(sx1 * w); x++) {
         const i = (y * w + x) * 3; if (isBg(i, x, y)) continue;
         tot++; if (isSkinPx(i)) bad++;
       }
@@ -1799,10 +1803,30 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
       job.stage = `Vẽ lại vùng ${item} cho đúng màu`;
       const r = await runTask(job, await getBase(), {
         tool: 'inpaint', doc: gdoc.id, v: 0, mask: await gray(grownM, W, H).png().toBuffer(),
-        prompt: `${desc.replace(/[()]/g, ' ')}, ${child ? 'small child, ' : ''}full body photo, plain studio backdrop, soft even light, realistic photo`,
+        // Chỉ tả MÓN ĐÓ (bỏ giày dép / mũ: đo 2026-12-21 "white shorts, pink sandals" → SD kéo dài
+        // áo xuống thay vì vẽ quần).
+        prompt: `(${desc.replace(/[()]/g, ' ').split(/\s*,\s*/).filter((x) => !/\b(sandals?|shoes?|sneakers?|boots?|barefoot|socks?|hat|cap)\b/i.test(x)).join(', ')}:1.3), ${child ? 'small child, ' : ''}full body photo, plain studio backdrop, soft even light, realistic photo`,
         options: { avoid: 'skin colored clothes, nude, beige, khaki, tan' }, tag: `${tag}w${item === 'quần' ? 'b' : 't'}`, resultOnly: true,
       }).catch(() => null);
       if (!r?.image) continue;
+      // Kiểm: lõi vùng món đồ phải GẦN màu mô tả hơn trước, không thì bỏ bản vẽ lại.
+      {
+        const want = clothRgb(desc)!;
+        const [cx0, cy0, cx1, cy1] = item === 'quần'
+          ? [0.5 - kr.hw - 0.03, kr.hip + 0.015, 0.5 + kr.hw + 0.03, shortish ? kr.hip + 0.07 : kr.kn]
+          : [0.5 - kr.shw * 0.8, kr.sh + 0.03, 0.5 + kr.shw * 0.8, kr.hip - 0.03];
+        const meanD = async (buf: Buffer) => {
+          const d = await sharp(buf).removeAlpha().raw().toBuffer();
+          let sd = 0, n = 0;
+          for (let y = Math.round(cy0 * H); y < Math.round(cy1 * H); y += 2) for (let x = Math.round(cx0 * W); x < Math.round(cx1 * W); x += 2) {
+            if (bm[y * W + x] < 128) continue;
+            const i = (y * W + x) * 3; sd += Math.abs(d[i] - want[0]) + Math.abs(d[i + 1] - want[1]) + Math.abs(d[i + 2] - want[2]); n++;
+          }
+          return n ? sd / n : 999;
+        };
+        const before = await meanD(body), after = await meanD(r.image);
+        if (after >= before - 15) { notes.push(`Đổi tư thế: vẽ lại ${item} không ra đúng màu — giữ bản trước`); continue; }
+      }
       body = await sharp(r.image).removeAlpha().png().toBuffer();
       gdoc = await createDoc(body, 'dang-dung.png', '');
       notes.push(`Đổi tư thế: vẽ lại vùng ${item} cho đúng màu mô tả`);

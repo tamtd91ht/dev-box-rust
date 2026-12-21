@@ -164,6 +164,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: hết áo tô loang; vẽ lại món đồ chỉ giữ khi ra đúng màu.** Đo 2026-12-21 (2
+  bạn ghế xe, 771 s): làm nét trước khi phóng 1,5× cho người ghép nét hơn rõ (vành mũ, áo); nhưng
+  áo vàng nhạt của bạn thứ hai bị tô loang ở hai bên thân (ô mẫu giữa ngực vẫn đạt) và vẽ lại quần
+  ra áo dài xuống thay quần. Giờ: phép thử "ô mẫu bị nhận là da > 15%" xét cả THÂN món đồ; câu vẽ
+  lại chỉ tả món đó (bỏ giày dép / mũ), có trọng số; sau khi vẽ lại, lõi vùng món đồ phải gần màu
+  mô tả hơn trước, không thì giữ bản trước. Thử trên ảnh 5 người vẽ: áo loang → chuyển sang vẽ lại,
+  4 người còn lại như cũ. Bước vẽ lại mới CHƯA đo trên engine (đang chạy).
 - **Ảnh › Ghép / Đổi tư thế: làm nét chủ thể (Real-ESRGAN) trước khi phóng to.** Người ghép bị
   phóng > 1,3× (ảnh kèm nhỏ; người vẽ lại 576 px ghép vào ảnh lớn — đo 2026-12-21: 1,33–2,5×) thì
   nhoè hẳn so với cảnh. Giờ phần chủ thể (≤ 1,5 MP) qua Real-ESRGAN ×4 rồi mới thu về cỡ ghép; mảnh
