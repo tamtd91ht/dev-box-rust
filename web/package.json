@@ -57,6 +57,7 @@
     "check:pdf-fallback": "tsx scripts/check-pdf-fallback.ts",
     "check:pptx-text": "tsx scripts/check-pptx-text.ts",
     "check:xlsx-repair": "tsx scripts/check-xlsx-repair.ts",
+    "check:xlsx-chart-keep": "tsx scripts/check-xlsx-chart-keep.ts",
     "check:speech-tabs": "tsx scripts/check-speech-tabs.ts",
     "check:speech-tts": "tsx scripts/check-speech-tts.ts",
     "check:api": "tsx scripts/check-api-vars.ts",

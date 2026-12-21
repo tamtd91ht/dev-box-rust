@@ -12,12 +12,50 @@
 // riêng version do CHÍNH LẦN LƯU của ta tạo ra thì bỏ qua (state đang đúng rồi).
 
 import dynamic from 'next/dynamic';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { openUniverSheet, saveUniverSheet, fmtBytes, type UniverOpened } from '@/lib/sheet';
 import type { DiffResult } from '@/lib/sheetUniverDiff';
 import type { UniverHandle } from './UniverSheet';
 import ExcelRibbon from './ExcelRibbon';
 import SheetCharts from './SheetCharts';
+import { shiftRef, type GridShift } from '@/lib/chartRef';
+import type { SheetChart } from '@/lib/xlsxCharts';
+
+/** Mutation chèn/xoá dòng-cột của Univer → kiểu dời tham chiếu biểu đồ. */
+const SHIFT_MUTATIONS: Record<string, Pick<GridShift, 'axis' | 'op'>> = {
+  'sheet.mutation.insert-row': { axis: 'row', op: 'insert' },
+  'sheet.mutation.remove-rows': { axis: 'row', op: 'remove' },
+  'sheet.mutation.insert-col': { axis: 'col', op: 'insert' },
+  'sheet.mutation.remove-col': { axis: 'col', op: 'remove' },
+};
+const MOVE_MUTATIONS = new Set(['sheet.mutation.move-rows', 'sheet.mutation.move-cols']);
+
+/**
+ * Áp các lần chèn/xoá dòng-cột lên tham chiếu của biểu đồ (như Excel tự dời). Trả biểu đồ đã dời (để vẽ đúng vùng)
+ * và bảng công thức cũ → mới cho từng chart (gửi lên khi lưu để ghi vào file).
+ */
+function shiftCharts(charts: SheetChart[], shifts: GridShift[]) {
+  const edits: Record<string, Record<string, string | null>> = {};
+  if (!shifts.length) return { charts, edits };
+  const out = charts.map((c) => ({
+    ...c,
+    series: c.series.map((s) => {
+      if (!s.refs) return s;
+      const refs: NonNullable<typeof s.refs> = {};
+      let gone = false;
+      for (const k of ['name', 'cat', 'val'] as const) {
+        const f0 = s.refs[k];
+        if (!f0) continue;
+        let f: string | null = f0;
+        for (const sh of shifts) { if (f == null) break; f = shiftRef(f, c.sheet, sh); }
+        if (f !== f0) (edits[c.id] ??= {})[f0] = f;
+        if (f) refs[k] = f; else if (k === 'val') gone = true;
+      }
+      return { ...s, refs, ...(gone ? { values: [] } : {}) };
+    }),
+  }));
+  return { charts: out, edits };
+}
 import { confirmDialog } from '@/lib/dialog';
 
 // Univer chạm DOM/canvas ngay lúc import → chỉ nạp ở client, và chỉ khi thật sự cần
@@ -69,6 +107,10 @@ export default function UniverPane({
   const [api, setApi] = useState<UniverHandle['api'] | null>(null);
   /** Tên sheet đang mở — ngăn biểu đồ chỉ hiện biểu đồ của sheet này. */
   const [activeSheet, setActiveSheet] = useState<string | null>(null);
+  /** Chèn/xoá dòng-cột từ lúc nạp / lần lưu gần nhất — để dời tham chiếu biểu đồ. */
+  const [shifts, setShifts] = useState<GridShift[]>([]);
+  /** Có kéo-di chuyển dòng/cột (tham chiếu biểu đồ không dời theo được). */
+  const moved = useRef(false);
   /** mtime mà file đang có theo hiểu biết của pane (đổi sau mỗi lần lưu). */
   const mtime = useRef(0);
   /** mtime do chính lần lưu của ta tạo ra — để effect tải bỏ qua. */
@@ -98,7 +140,7 @@ export default function UniverPane({
     setApi(null);
     setDiff(EMPTY); onDirty(0); setErr(null);
     openUniverSheet(path)
-      .then((doc) => { if (alive) { mtime.current = doc.mtimeMs; setState({ kind: 'ready', doc }); } })
+      .then((doc) => { if (alive) { mtime.current = doc.mtimeMs; setShifts([]); moved.current = false; setState({ kind: 'ready', doc }); } })
       .catch((e) => { if (alive) setState({ kind: 'error', message: (e as Error).message }); });
     return () => { alive = false; };
   }, [path, version, onDirty]);
@@ -129,13 +171,20 @@ export default function UniverPane({
       `Ghi đè file ${csv ? 'CSV' : 'Excel'} này với ${d.changed.toLocaleString('vi')} ô${d.otherChanges ? ` + ${d.otherChanges} thay đổi khác (gộp ô/kích thước/freeze)` : ''}?`,
       'Không tạo bản sao lưu — bản gốc bị ghi đè.',
       ...(csv ? ['CSV không có định dạng/công thức: công thức được lưu thành giá trị đang hiển thị.'] : []),
-      ...(state.doc.charts?.length ? [`⚠ File có ${state.doc.charts.length} biểu đồ — lưu từ app sẽ LÀM MẤT biểu đồ (thư viện ghi file không hỗ trợ). Cần giữ biểu đồ thì sửa bằng Excel.`] : []),
+      ...(state.doc.charts?.length && moved.current ? ['⚠ Đã kéo di chuyển dòng/cột: vùng số liệu của biểu đồ không dời theo — mở bằng Excel để kiểm lại biểu đồ sau khi lưu.'] : []),
       ...d.warnings,
     ];
     if (!(await confirmDialog(lines.join('\n\n'), { danger: true }))) return;
     setSaving(true); setErr(null); setNote(null);
     try {
-      const r = await saveUniverSheet(path, mtime.current, csv ? { grid: h.grid() } : { patch: d.patch });
+      const chartRefs = Object.keys(shifted.edits).length ? shifted.edits : undefined;
+      const r = await saveUniverSheet(path, mtime.current, csv ? { grid: h.grid() } : { patch: d.patch, chartRefs });
+      // File mới: biểu đồ có id (part) mới và tham chiếu đã dời sẵn → nhận bản server đọc lại, xoá lịch sử dời.
+      if (r.charts) {
+        const charts = r.charts;
+        setState((s) => (s.kind === 'ready' ? { kind: 'ready', doc: { ...s.doc, charts } } : s));
+        setShifts([]); moved.current = false;
+      }
       mtime.current = r.mtimeMs;
       ownMtime.current = r.mtimeMs;
       h.rebase();
@@ -150,6 +199,23 @@ export default function UniverPane({
   };
 
   const doc = state.kind === 'ready' ? state.doc : null;
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  /** Mọi lệnh sửa: lên lịch so sánh; chèn/xoá dòng-cột thì ghi lại để dời tham chiếu biểu đồ. */
+  const onEdited = useCallback((cmd: { id: string; params?: unknown }) => {
+    scheduleRefresh();
+    const kind = SHIFT_MUTATIONS[cmd.id];
+    if (!kind && !MOVE_MUTATIONS.has(cmd.id)) return;
+    const d = docRef.current;
+    if (!d?.charts?.length) return;
+    if (!kind) { moved.current = true; return; }
+    const p = cmd.params as { subUnitId?: string; range?: { startRow: number; endRow: number; startColumn: number; endColumn: number } };
+    const sheet = p?.subUnitId ? d.workbook.sheets[p.subUnitId]?.name : undefined;
+    if (!sheet || !p.range) return;
+    const [start, end] = kind.axis === 'row' ? [p.range.startRow, p.range.endRow] : [p.range.startColumn, p.range.endColumn];
+    setShifts((xs) => [...xs, { sheet, ...kind, start, end }]);
+  }, [scheduleRefresh]);
+  const shifted = useMemo(() => shiftCharts(doc?.charts ?? [], shifts), [doc?.charts, shifts]);
   const blocked = diff.blockers.length > 0;
   const fileName = path.split(/[\\/]/).pop() ?? path;
   return (
@@ -197,9 +263,9 @@ export default function UniverPane({
       {doc && (
         <div className="univer-body">
           <div className="univer-grid">
-            <UniverSheet workbook={doc.workbook} onReady={(h) => { handle.current = h; setApi(() => h.api); }} onEdited={scheduleRefresh} />
+            <UniverSheet workbook={doc.workbook} onReady={(h) => { handle.current = h; setApi(() => h.api); }} onEdited={onEdited} />
           </div>
-          {doc.charts && doc.charts.length > 0 && <SheetCharts charts={doc.charts} sheet={activeSheet} api={api} />}
+          {shifted.charts.length > 0 && <SheetCharts charts={shifted.charts} sheet={activeSheet} api={api} />}
         </div>
       )}
     </div>

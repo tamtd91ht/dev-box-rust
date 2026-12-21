@@ -12,7 +12,9 @@
 
 import { promises as fs } from 'fs';
 import ExcelJS from 'exceljs';
-import { readXlsxFile } from './xlsxLoad';
+import { loadXlsx } from './xlsxLoad';
+import { excelJsReader, readXlsxCharts, type SheetChart } from './xlsxCharts';
+import { keepCharts, type ChartRefEdits } from './xlsxChartKeep';
 import { pxToColWidth, pxToRowHeight, MAX_COL_PX, MAX_ROW_PX, MIN_COL_PX, MIN_ROW_PX } from './sheet';
 import { OFFICE_ALLOW_WRITE } from './officeFlags';
 import { assertNotStale, atomicWrite } from './officeFiles';
@@ -148,9 +150,33 @@ export interface SaveUniverInput {
   patch?: unknown;
   /** csv: toàn bộ lưới giá trị (CSV không có định dạng nên thay hẳn). */
   grid?: unknown;
+  /** xlsx có biểu đồ: công thức tham chiếu ô đã dời do chèn/xoá dòng-cột (lib/xlsxChartKeep). */
+  chartRefs?: unknown;
 }
 
-export interface SaveUniverResult { sizeBytes: number; mtimeMs: number; cells: number }
+export interface SaveUniverResult {
+  sizeBytes: number;
+  mtimeMs: number;
+  cells: number;
+  /** Biểu đồ đọc lại từ file vừa ghi (id đổi theo part mới) — có mặt khi file có biểu đồ. */
+  charts?: SheetChart[];
+}
+
+/** Chỉ nhận { [chartPart]: { [công thức cũ]: công thức mới | null } }, chuỗi ngắn. */
+function sanitizeChartRefs(raw: unknown): ChartRefEdits {
+  const out: ChartRefEdits = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [id, m] of Object.entries(raw as Record<string, unknown>).slice(0, 500)) {
+    if (!/^xl\/charts\/[^/]+\.xml$/.test(id) || !m || typeof m !== 'object') continue;
+    const e: Record<string, string | null> = {};
+    for (const [from, to] of Object.entries(m as Record<string, unknown>).slice(0, 2000)) {
+      if (from.length > 500) continue;
+      if (to === null || (typeof to === 'string' && to.length <= 500)) e[from] = to;
+    }
+    out[id] = e;
+  }
+  return out;
+}
 
 const addr = (r: number, c: number) => `${colName(c)}${r + 1}`;
 function colName(i: number): string {
@@ -262,6 +288,7 @@ export async function saveUniverFile(input: SaveUniverInput): Promise<SaveUniver
   let outBuf: Buffer;
   let cells = 0;
   let detail = '';
+  let charts: SheetChart[] | undefined;
 
   if (t.kind === 'csv') {
     const g = input.grid;
@@ -275,7 +302,8 @@ export async function saveUniverFile(input: SaveUniverInput): Promise<SaveUniver
     const patch = sanitizePatch(input.patch);
     if (patch.sheets.length === 0) throw new Error('Không có thay đổi nào để lưu.');
     const wb = new ExcelJS.Workbook();
-    await readXlsxFile(wb, t.abs);
+    const origBytes = await fs.readFile(t.abs);
+    await loadXlsx(wb, origBytes);
     let formulas = 0;
     for (const sp of patch.sheets) {
       const ws = wb.worksheets[sp.index];
@@ -288,12 +316,19 @@ export async function saveUniverFile(input: SaveUniverInput): Promise<SaveUniver
     // Công thức mới ghi vào có thể thiếu giá trị cache → bắt Excel tính lại khi mở.
     if (formulas > 0) wb.calcProperties.fullCalcOnLoad = true;
     outBuf = Buffer.from(await wb.xlsx.writeBuffer());
-    detail = `sheets=${patch.sheets.length},formulas=${formulas}`;
+    // ExcelJS không ghi biểu đồ → chép biểu đồ của file gốc sang (dời tham chiếu, làm mới số liệu cache).
+    const read = excelJsReader(wb);
+    const kept = await keepCharts(origBytes, outBuf, read, sanitizeChartRefs(input.chartRefs));
+    if (kept !== outBuf) {
+      outBuf = Buffer.from(kept);
+      charts = await readXlsxCharts(outBuf, read);
+    }
+    detail = `sheets=${patch.sheets.length},formulas=${formulas}${charts ? `,charts=${charts.length}` : ''}`;
   }
 
   await atomicWrite(t.abs, outBuf);
   // eslint-disable-next-line no-console
   console.log(`SHEET_AUDIT operation=SAVE_UNIVER path=${t.abs} cells=${cells} ${detail} ts=${new Date().toISOString()}`);
   const st = await fs.stat(t.abs);
-  return { sizeBytes: st.size, mtimeMs: st.mtimeMs, cells };
+  return { sizeBytes: st.size, mtimeMs: st.mtimeMs, cells, ...(charts ? { charts } : {}) };
 }

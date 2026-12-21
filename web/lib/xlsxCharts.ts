@@ -29,6 +29,8 @@ export interface ChartSeries {
 }
 
 export interface SheetChart {
+  /** Đường dẫn part trong zip (xl/charts/chart1.xml) — định danh biểu đồ khi lưu (lib/xlsxChartKeep). */
+  id: string;
   sheet: string;
   title: string;
   kind: ChartKind;
@@ -89,7 +91,7 @@ async function readXml(zip: JSZip, name: string): Promise<El | null> {
 }
 
 /** rels của một part → Map Id → tên entry trong zip. */
-async function readRels(zip: JSZip, part: string): Promise<Map<string, string>> {
+export async function readRels(zip: JSZip, part: string): Promise<Map<string, string>> {
   const dir = part.slice(0, part.lastIndexOf('/'));
   const base = part.slice(part.lastIndexOf('/') + 1);
   const root = await readXml(zip, `${dir}/_rels/${base}.rels`);
@@ -174,7 +176,7 @@ const KIND: Record<string, ChartKind> = {
   radarChart: 'radar',
 };
 
-function parseChart(root: El, sheet: string, read: CellReader): Omit<SheetChart, 'anchor' | 'width' | 'height'> | null {
+function parseChart(root: El, sheet: string, read: CellReader): Omit<SheetChart, 'id' | 'anchor' | 'width' | 'height'> | null {
   const chart = kid(root, 'chart');
   const plot = kid(chart, 'plotArea');
   if (!plot) return null;
@@ -272,6 +274,26 @@ export function excelJsReader(wb: ExcelJS.Workbook): CellReader {
   };
 }
 
+/** Các sheet theo thứ tự trong workbook: tên + part (xl/worksheets/sheet1.xml). */
+export async function sheetParts(zip: JSZip): Promise<{ name: string; part: string }[]> {
+  const wbRoot = await readXml(zip, 'xl/workbook.xml');
+  const wbRels = await readRels(zip, 'xl/workbook.xml');
+  const out: { name: string; part: string }[] = [];
+  for (const s of kids(kid(wbRoot, 'sheets'), 'sheet')) {
+    const part = wbRels.get(rid(s) ?? '');
+    if (part) out.push({ name: s.getAttribute('name') ?? '', part });
+  }
+  return out;
+}
+
+/** Các part chart mà drawing này trỏ tới (rỗng = drawing chỉ có ảnh / hình). */
+export async function drawingChartParts(zip: JSZip, drawingPart: string): Promise<string[]> {
+  const drawing = await readXml(zip, drawingPart);
+  if (!drawing) return [];
+  const rels = await readRels(zip, drawingPart);
+  return descendants(drawing, 'chart').map((c) => rels.get(rid(c) ?? '')).filter((p): p is string => !!p && !!zip.file(p));
+}
+
 /** Mọi biểu đồ trong file, theo thứ tự sheet. Lỗi gì cũng trả mảng (có thể rỗng). */
 export async function readXlsxCharts(bytes: Uint8Array | ArrayBuffer, read: CellReader): Promise<SheetChart[]> {
   const out: SheetChart[] = [];
@@ -279,13 +301,8 @@ export async function readXlsxCharts(bytes: Uint8Array | ArrayBuffer, read: Cell
   try { zip = await JSZip.loadAsync(bytes); } catch { return out; }
   if (!Object.keys(zip.files).some((n) => /^xl\/charts\/[^/]+\.xml$/.test(n))) return out;
 
-  const wbRoot = await readXml(zip, 'xl/workbook.xml');
-  const wbRels = await readRels(zip, 'xl/workbook.xml');
-  for (const s of kids(kid(wbRoot, 'sheets'), 'sheet')) {
+  for (const { name, part: sheetPart } of await sheetParts(zip)) {
     try {
-      const name = s.getAttribute('name') ?? '';
-      const sheetPart = wbRels.get(rid(s) ?? '');
-      if (!sheetPart) continue;
       const sheetRoot = await readXml(zip, sheetPart);
       const sheetRels = await readRels(zip, sheetPart);
       for (const d of kids(sheetRoot, 'drawing')) {
@@ -300,7 +317,7 @@ export async function readXlsxCharts(bytes: Uint8Array | ArrayBuffer, read: Cell
             if (!chartPart) continue;
             const chartRoot = await readXml(zip, chartPart);
             const parsed = chartRoot && parseChart(chartRoot, name, read);
-            if (parsed) out.push({ ...parsed, ...anchorInfo(a) });
+            if (parsed) out.push({ id: chartPart, ...parsed, ...anchorInfo(a) });
           }
         }
       }

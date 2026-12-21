@@ -253,8 +253,8 @@ export function openUniverSheet(path: string): Promise<UniverOpened> {
 export function saveUniverSheet(
   path: string,
   mtimeMs: number,
-  body: { patch: unknown } | { grid: string[][] },
-): Promise<SheetSaveResult & { cells: number }> {
+  body: { patch: unknown; chartRefs?: Record<string, Record<string, string | null>> } | { grid: string[][] },
+): Promise<SheetSaveResult & { cells: number; charts?: import('./xlsxCharts').SheetChart[] }> {
   return sheetAction('saveUniver', { path, mtimeMs, ...body });
 }
 

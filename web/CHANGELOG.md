@@ -17,9 +17,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   thanh, đường, vùng (gộp / chồng / chồng 100%), tròn, vành khuyên, phân tán; loại khác vẽ tạm dạng cột. Sửa ô
   thì biểu đồ vẽ lại ngay (gom 250 ms): mỗi chuỗi giữ công thức tham chiếu ô (`lib/chartRef.ts`) và trình xem đọc
   lại các vùng đó từ Univer mỗi khi có sự kiện `SheetValueChanged`, kể cả ô công thức được tính lại. Không sửa được
-  bản thân biểu đồ, và LƯU từ app vẫn làm mất biểu đồ trong file (ExcelJS không ghi biểu đồ — hộp xác nhận lưu có
-  cảnh báo). Đã kiểm: `check:xlsx-repair` (thêm ca biểu đồ openpyxl),
-  `check:univer`, build; chưa bấm thử giao diện trong app và chưa thử file biểu đồ do Excel thật lưu.
+  bản thân biểu đồ. Đã kiểm: `check:xlsx-repair` (thêm ca biểu đồ openpyxl), `check:univer`, build; chưa bấm thử
+  giao diện trong app và chưa thử file biểu đồ do Excel thật lưu.
+- **Excel › Lưu từ app vẫn GIỮ biểu đồ.** ExcelJS ghi lại file không có biểu đồ; `lib/xlsxChartKeep.ts` chép nguyên
+  phần biểu đồ của file gốc sang file vừa ghi (drawing — gồm cả ảnh nằm chung — chart, style/màu/dữ liệu nhúng đi
+  theo rels; tên part mới không trùng, Target tương đối, khai `[Content_Types].xml`), thay drawing ExcelJS tự ghi
+  cho sheet đó nên ảnh không bị nhân đôi. Bộ nhớ đệm số liệu trong chart được viết lại theo giá trị ô sau khi lưu
+  (nhãn chữ openpyxl để dưới `numRef` đổi thành `strRef`). Chèn / xoá dòng-cột trong lưới thì vùng tham chiếu của
+  biểu đồ dời theo như Excel (`shiftRef` trong `lib/chartRef.ts`, theo mutation của Univer) — cả trên ngăn biểu đồ
+  lẫn trong file khi lưu; xoá hết vùng thì thành `#REF!`. Kéo di chuyển dòng/cột thì KHÔNG dời theo (hộp xác nhận
+  lưu nhắc). Đã kiểm: `check:xlsx-chart-keep` mới (13 ca: file kiểu openpyxl và kiểu Excel có ảnh chung drawing,
+  lưu 2 lần liền, vùng dời, ExcelJS đọc lại được), `check:univer-save`, `check:xlsx-repair`, build. Chưa mở file
+  đã lưu bằng Excel thật, chưa bấm thử trong app. Ảnh ExcelJS ghi cho sheet có biểu đồ còn sót lại trong
+  `xl/media` (không ai trỏ tới, chỉ làm file nặng thêm chút).
 - **Ảnh › "Làm giúp" nhận tối đa 3 ảnh kèm — ghép nhiều người trong một lượt.** Dưới ô Trợ lý
   đưa lần lượt ảnh riêng của từng người (mỗi ảnh một dòng, ✕ bỏ riêng). Trợ lý nhận
   "anh-kem-1…3" (đều kẻ lưới) và lập mỗi người một bước ghép, ghi ảnh nào bằng `refNo`; vòng

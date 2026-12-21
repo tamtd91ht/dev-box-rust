@@ -26,3 +26,45 @@ export function parseRef(f: string): CellRect | null {
   if ((rect.r2 - rect.r1 + 1) * (rect.c2 - rect.c1 + 1) > MAX_REF_CELLS) return null;
   return rect;
 }
+
+const quoteSheet = (s: string) => (/^[A-Za-z_\u00C0-\uFFFF][\w.\u00C0-\uFFFF]*$/.test(s) && !/^[A-Za-z]{1,3}\d+$/.test(s) ? s : `'${s.replace(/'/g, "''")}'`);
+
+/** Toạ độ → công thức tuyệt đối (`'Doanh thu'!$B$2:$B$5`). */
+export function formatRef(r: CellRect): string {
+  const a = `$${colName(r.c1 - 1)}$${r.r1}`;
+  const b = `$${colName(r.c2 - 1)}$${r.r2}`;
+  return `${r.sheet != null ? `${quoteSheet(r.sheet)}!` : ''}${a}${r.r1 === r.r2 && r.c1 === r.c2 ? '' : `:${b}`}`;
+}
+
+/** Một lần chèn / xoá dòng hoặc cột trong lưới (0-based, cả hai đầu). */
+export interface GridShift {
+  sheet: string;
+  axis: 'row' | 'col';
+  op: 'insert' | 'remove';
+  start: number;
+  end: number;
+}
+
+/**
+ * Dời tham chiếu theo một lần chèn/xoá — như Excel: chèn ở trước vùng thì vùng dời, chèn bên trong thì vùng giãn;
+ * xoá phần trong thì vùng co, xoá hết thì null (#REF!). Tham chiếu ở sheet khác hoặc không hiểu được: giữ nguyên.
+ * `chartSheet`: sheet chứa biểu đồ, cho công thức không ghi tên sheet.
+ */
+export function shiftRef(f: string, chartSheet: string, s: GridShift): string | null {
+  const r = parseRef(f);
+  if (!r || (r.sheet ?? chartSheet) !== s.sheet) return f;
+  const [k1, k2] = s.axis === 'row' ? (['r1', 'r2'] as const) : (['c1', 'c2'] as const);
+  const S = s.start + 1, E = s.end + 1, n = E - S + 1;
+  const out = { ...r };
+  if (s.op === 'insert') {
+    if (out[k1] >= S) out[k1] += n;
+    if (out[k2] >= S) out[k2] += n;
+  } else {
+    const lo = out[k1] > E ? out[k1] - n : out[k1] >= S ? S : out[k1];
+    const hi = out[k2] > E ? out[k2] - n : out[k2] >= S ? S - 1 : out[k2];
+    if (hi < lo) return null;
+    out[k1] = lo; out[k2] = hi;
+  }
+  if (out.r1 === r.r1 && out.r2 === r.r2 && out.c1 === r.c1 && out.c2 === r.c2) return f;
+  return formatRef(out);
+}

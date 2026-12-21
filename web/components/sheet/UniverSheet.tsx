@@ -59,7 +59,7 @@ export default function UniverSheet({ workbook, onReady, onEdited }: {
   workbook: UWorkbook;
   onReady: (h: UniverHandle) => void;
   /** Có lệnh sửa dữ liệu vừa chạy (chưa debounce) — để cha lên lịch tính lại số thay đổi. */
-  onEdited: () => void;
+  onEdited: (cmd: { id: string; params?: unknown }) => void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   // Giữ callback mới nhất trong ref: effect dựng Univer chỉ chạy lại khi đổi workbook.
@@ -117,7 +117,7 @@ export default function UniverSheet({ workbook, onReady, onEdited }: {
       api: univerAPI,
     });
     const sub = wb.onCommandExecuted((cmd) => {
-      if (cmd.id.startsWith('sheet.mutation.')) editedRef.current();
+      if (cmd.id.startsWith('sheet.mutation.')) editedRef.current({ id: cmd.id, params: cmd.params });
     });
 
     return () => {
