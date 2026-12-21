@@ -199,8 +199,8 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
   OpenPose đầy đủ (70 điểm) hoặc chọn người nhìn thẳng trong ảnh kèm.
 - Quần áo SD vẽ theo mô tả, có thể khác đồ thật. SD 1.5 không giữ được hai màu khác nhau cho
   áo và quần → `recolorWear` (lib/imageServer.ts) tô lại từng món theo màu trong `wearTop` /
-  `wearBottom` sau khi vẽ (đo 2026-12-21: quần vàng → trắng đúng). Còn sót: vệt nếp nâu cam lọt
-  khoảng màu da; đồ khác cùng màu sát quần (mũ rơi cạnh chân) có thể bị tô theo; màu chỉ nhận
+  `wearBottom` sau khi vẽ (đo 2026-12-21: quần vàng → trắng đúng). Da nhận theo sắc độ màu da
+  lấy ở cẳng tay (hết vệt nếp nâu cam). Còn sót: đồ khác cùng màu sát quần (mũ rơi cạnh chân) có thể bị tô theo; màu chỉ nhận
   bảng tên màu cơ bản (`CLOTH_RGB`), hoạ tiết (kẻ sọc, hoa) thì bị tô phẳng thành một màu. Đã thử
   và bỏ: vẽ theo VÙNG khung xương (ConditioningSetArea) — áp từ đầu vẽ cả em bé tí hon trong vùng
   chân, áp muộn không đổi được màu.

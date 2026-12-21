@@ -1321,10 +1321,31 @@ function recolorWear(rgb: Buffer, w: number, h: number, child: boolean, top?: st
   const k = poseRatios(child), done: string[] = [];
   const L = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b;
   const dist = (i: number, c: number[]) => Math.abs(rgb[i] - c[0]) + Math.abs(rgb[i + 1] - c[1]) + Math.abs(rgb[i + 2] - c[2]);
-  const isSkin = (i: number) => {
+  const skinRange = (i: number) => {
     const r = rgb[i], g = rgb[i + 1], b = rgb[i + 2];
     const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b, cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
     return cb >= 77 && cb <= 127 && cr >= 137 && cr <= 173 && r > g;
+  };
+  // Màu da THẬT của người vừa vẽ, lấy ở hai cẳng tay (khuỷu → cổ tay theo khung xương): khoảng màu
+  // da chung (YCbCr) nuốt cả nếp vải nâu cam → để lại vệt trên quần tô lại (đo 2026-12-21).
+  const sk: number[][] = [[], [], []];
+  for (const side of [-1, 1]) {
+    const cx = 0.5 + side * (k.shw + 0.035);
+    for (let y = Math.round(k.el * h); y < Math.round(k.wr * h); y += 2) for (let x = Math.round((cx - 0.02) * w); x < Math.round((cx + 0.02) * w); x += 2) {
+      const i = (y * w + x) * 3; if (!skinRange(i)) continue;
+      for (let c = 0; c < 3; c++) sk[c].push(rgb[i + c]);
+    }
+  }
+  const skinRef = sk[0].length >= 20 ? sk.map((a) => a.sort((p, q) => p - q)[a.length >> 1]) : null;
+  // So SẮC ĐỘ (tỉ lệ R:G:B), không so màu tuyệt đối: da trong bóng (mép đùi, kẽ tay) tối hơn
+  // mẫu nhiều nhưng cùng sắc độ; nếp vải vàng sẫm thì khác hẳn sắc độ da.
+  const chroma = (r: number, g: number, b: number) => { const t = Math.max(1, r + g + b); return [r / t, g / t, b / t]; };
+  const skinC = skinRef ? chroma(skinRef[0], skinRef[1], skinRef[2]) : null;
+  const isSkin = (i: number) => {
+    if (!skinRange(i)) return false;
+    if (!skinC) return true;
+    const c = chroma(rgb[i], rgb[i + 1], rgb[i + 2]);
+    return Math.abs(c[0] - skinC[0]) + Math.abs(c[1] - skinC[1]) + Math.abs(c[2] - skinC[2]) < 0.12;
   };
   const shortish = /\b(shorts|skirt|dress)\b/i.test(bottom ?? '');
   // Dải lấy mẫu màu (tâm x, nửa bề rộng): áo ở giữa thân; quần ở TỪNG ỐNG chân — giữa hai chân

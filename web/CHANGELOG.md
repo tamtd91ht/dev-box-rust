@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Excel › Hiện biểu đồ gốc của file Excel + sửa lỗi "Không parse được file Excel: Cannot read properties of
+  undefined (reading 'anchors')" khi file có biểu đồ.** File do openpyxl (và công cụ ghi drawing không tiền tố
+  `xdr:`) xuất ra làm ExcelJS vỡ ngay lúc nạp; `lib/xlsxRepair.ts` giờ nhận ra drawing đó và gỡ khỏi bản nạp trong
+  bộ nhớ (file trên đĩa giữ nguyên). Biểu đồ được đọc thẳng từ zip (`lib/xlsxCharts.ts`, khớp theo localName nên
+  chịu cả file Excel lẫn openpyxl; số liệu lấy từ giá trị ô hiện tại, thiếu thì từ cache trong chart) và vẽ lại
+  bằng SVG trong ngăn "📊 Biểu đồ" bên phải lưới (`components/sheet/SheetCharts.tsx`), theo sheet đang mở: cột,
+  thanh, đường, vùng (gộp / chồng / chồng 100%), tròn, vành khuyên, phân tán; loại khác vẽ tạm dạng cột. Chỉ để
+  xem: sửa ô thì biểu đồ chưa đổi theo (lưu rồi mở lại), và LƯU từ app vẫn làm mất biểu đồ trong file (ExcelJS
+  không ghi biểu đồ — hộp xác nhận lưu có cảnh báo). Đã kiểm: `check:xlsx-repair` (thêm ca biểu đồ openpyxl),
+  `check:univer`, build; chưa bấm thử giao diện trong app và chưa thử file biểu đồ do Excel thật lưu.
 - **Ảnh › "Làm giúp" nhận tối đa 3 ảnh kèm — ghép nhiều người trong một lượt.** Dưới ô Trợ lý
   đưa lần lượt ảnh riêng của từng người (mỗi ảnh một dòng, ✕ bỏ riêng). Trợ lý nhận
   "anh-kem-1…3" (đều kẻ lưới) và lập mỗi người một bước ghép, ghi ảnh nào bằng `refNo`; vòng
@@ -93,6 +103,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế: tô lại màu quần áo không còn vệt / lem da.** Bỏ da theo màu da THẬT của
+  người vừa vẽ (lấy ở hai cẳng tay theo khung xương) và so theo sắc độ (tỉ lệ R:G:B) thay vì một
+  khoảng màu da chung: nếp vải nâu cam trước bị coi là da nên còn vệt trên quần trắng; da trong
+  bóng (mép đùi, kẽ tay) vẫn nhận đúng là da. Thử lại trên 3 người SD đã vẽ (không cần engine):
+  quần trắng hết vệt, đầu gối / tay không bị tô; ca cố ý tô áo đỏ cho bé áo navy thì áo đỏ sạch,
+  không lem ra tay.
 - **Ảnh › Xoá người: chừa người bên cạnh.** Mask xoá được nới quanh người cần xoá nên hay lấn
   sang tay / chân / váy người đang chạm họ, rồi LaMa + SD vẽ lại chỗ đó thành một vật lạ trên tay
   người ta. Giờ khi xoá vùng ≥ 1% ảnh, engine tách từng người (ảnh nhãn SAM): người nằm ≥ 50% trong
