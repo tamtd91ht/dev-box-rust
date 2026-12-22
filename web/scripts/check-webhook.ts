@@ -6,7 +6,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { emptyConfig, normalizeConfig, type HookConfig, type HookOptions } from '../lib/webhookConfigs';
-import { buildRequest, compileConfig, planRun, refsOf, resultsCsv, rowIdentity, runPlan, RunControl, sendViaProxy, type HookEnv, type HookRequest, type HookResult, type SendReply } from '../lib/webhookRun';
+import { buildRequest, compileConfig, planRun, refsOf, resultsCsv, testKey, rowIdentity, runPlan, RunControl, sendViaProxy, type HookEnv, type HookRequest, type HookResult, type SendReply } from '../lib/webhookRun';
 import { runCellFnJob } from '../lib/cellFnCore';
 import { openTag } from '../components/export/webhook/VarInput';
 import { POST } from '../app/api/http/route';
@@ -120,6 +120,11 @@ async function main(): Promise<void> {
   eq('tách list: cùng _id vẫn khác dòng', rowIdentity({ _id: 1, items: 'a' }, 'items') === rowIdentity({ _id: 1, items: 'b' }, 'items'), false);
   eq('danh tính không phụ thuộc field tải về', rowIdentity({ _id: 1, a: 1 }, ''), rowIdentity({ _id: 1, '~t': [] }, ''));
   const lEnv = simple({});
+  const cf = emptyConfig();
+  const sameTest = (p: Partial<typeof cf>) => testKey('t', { ...cf, ...p }) === testKey('t', cf);
+  eq('nhắc gửi thử: đổi nhịp gửi không tính, đổi nội dung / đích thì phải thử lại',
+    [sameTest({ options: { ...cf.options, batchSize: 99, sleepMs: 5 } }), sameTest({ json: '{"x":1}' }), sameTest({ url: 'http://a' }), sameTest({ options: { ...cf.options, okContains: 'ok' } })],
+    [true, false, false, false]);
   eq('CSV có dòng chưa gửi', resultsCsv(lEnv, await planRun(lEnv), []).split('\r\n').filter((l) => l.includes('chua_gui')).length, 5);
   eq('cấu hình hỏng → mặc định', normalizeConfig({ url: 1, options: { batchSize: 'x', retries: 9 } }).options, { ...emptyConfig().options, retries: 9 });
   eq('gợi ý khi gõ {{', openTag('{"a": {{pho', 11), { from: 8, q: 'pho', filter: false });

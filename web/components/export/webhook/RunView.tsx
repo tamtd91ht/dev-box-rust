@@ -28,7 +28,7 @@ export function RequestView({ req }: { req: HookRequest }) {
   );
 }
 
-export function ConfirmView({ env, plan, capped, counted, fetched, sentBefore, skipSent, onSkipSent }: {
+export function ConfirmView({ env, plan, capped, counted, fetched, sentBefore, skipSent, onSkipSent, tested, onTest, agreed, onAgree }: {
   env: HookEnv;
   plan: HookPlan;
   capped: boolean;
@@ -40,6 +40,13 @@ export function ConfirmView({ env, plan, capped, counted, fetched, sentBefore, s
   sentBefore: number;
   skipSent: boolean;
   onSkipSent: (v: boolean) => void;
+  /** Gửi thử với đúng cấu hình này: true = đã thành công, chuỗi = lỗi của lần thử gần nhất, undefined = chưa thử. */
+  tested: true | string | undefined;
+  /** Quay lại màn cấu hình để gửi thử. */
+  onTest: () => void;
+  /** Ô tick bắt buộc trước khi gửi hàng loạt. */
+  agreed: boolean;
+  onAgree: (v: boolean) => void;
 }) {
   const o = env.c.cfg.options;
   const hosts = Object.entries(plan.hosts).sort((a, b) => b[1] - a[1]);
@@ -61,6 +68,14 @@ export function ConfirmView({ env, plan, capped, counted, fetched, sentBefore, s
         {plan.batches.length > 1 && <tr><td>Thời gian</td><td>ít nhất {duration((plan.batches.length - 1) * o.sleepMs)} (riêng thời gian nghỉ)</td></tr>}
       </tbody></table>
 
+      {tested !== true && plan.requests > 0 && (
+        <div className="wh-note warn wh-untested">
+          <span>⚠ {tested === undefined
+            ? <><b>Cấu hình này chưa gửi thử lần nào.</b> Nên gửi thử 1 dòng xem bên nhận có nhận đúng không, rồi hãy gửi {nf(plan.requests)} request.</>
+            : <><b>Lần gửi thử gần nhất bị lỗi</b> ({tested}). Gửi tiếp thì nhiều khả năng các dòng khác cũng lỗi như vậy.</>}</span>
+          <button className="ghost sm" onClick={onTest}>← Quay lại gửi thử</button>
+        </div>
+      )}
       {sentBefore > 0 && (
         <label className="xchk wh-note warn">
           <input type="checkbox" checked={skipSent} onChange={(e) => onSkipSent(e.target.checked)} />
@@ -81,6 +96,12 @@ export function ConfirmView({ env, plan, capped, counted, fetched, sentBefore, s
           ))}
           {reasons.size > 20 && <div className="xhint">… và {nf(reasons.size - 20)} lý do khác (đủ trong nhật ký CSV)</div>}
         </details>
+      )}
+      {plan.rows > 1 && (
+        <label className={`xchk wh-note wh-agree${agreed ? ' ok' : ''}`}>
+          <input type="checkbox" checked={agreed} onChange={(e) => onAgree(e.target.checked)} />
+          <span>Tôi đã kiểm tra và xác nhận gửi <b>{nf(plan.rows)} dòng</b> ({nf(plan.requests)} request) tới <b>{hosts.length === 1 ? hosts[0][0] : `${nf(hosts.length)} đích ở trên`}</b>. Đã gửi thì không thu hồi được.</span>
+        </label>
       )}
     </div>
   );

@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Gửi webhook (MongoDB · Elasticsearch · PostgreSQL): bắt buộc xác nhận khi gửi hàng loạt, và nhắc gửi thử.** Từ 2 dòng trở
+  lên phải tick ô "đã kiểm tra và xác nhận gửi N dòng tới …" thì nút Gửi mới bật; số dòng / cách bỏ qua đổi là phải tick lại.
+  "Gửi lại dòng lỗi" trước đây gửi thẳng, giờ cũng qua màn xác nhận. Cấu hình chưa gửi thử lần nào, hoặc lần thử gần nhất
+  lỗi, thì màn xác nhận nhắc kèm nút quay lại gửi thử (nhớ tới khi tải lại app; đổi nội dung / đích là phải thử lại, đổi
+  batch / nghỉ / timeout thì không).
 - **PostgreSQL: nút 📡 Gửi webhook** ở ô SQL (kết quả câu vừa chạy) và Tìm nhanh — cùng hộp thoại, map biến, nối bảng, batch
   như MongoDB / Elasticsearch.
   - Lấy toàn bộ kết quả (tới 100.000 dòng, không dính trần 500 dòng của ô SQL) bằng một lần chạy qua cursor READ ONLY, không

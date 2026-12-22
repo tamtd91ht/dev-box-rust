@@ -447,6 +447,15 @@ export function rowIdentity(row: Record<string, unknown>, explode: string): stri
   return JSON.stringify(top ? [own._id, own[top]] : [own._id]);
 }
 
+/**
+ * Khoá "cấu hình này đã gửi thử chưa": mọi thứ quyết định nội dung request và thế nào là thành công. Nhịp gửi (batch,
+ * nghỉ, timeout…) không tính — chỉnh chúng không làm request sai đi.
+ */
+export function testKey(target: string, cfg: HookConfig): string {
+  const { options, ...content } = cfg;
+  return JSON.stringify([target, content, options.okContains, options.onMissing]);
+}
+
 /** Mã dòng để người đọc nhận ra: `_id` (Mongo / ES), không có thì cột `id` (PostgreSQL). */
 export function idText(row: Record<string, unknown> | undefined): string {
   const id = row?._id ?? row?.id;

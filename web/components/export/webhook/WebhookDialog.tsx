@@ -19,7 +19,7 @@ import { looksLikeCurl, parseCurl } from '@/lib/curlParse';
 import { downloadBlob } from '@/lib/saveFile';
 import { asText, plainJson, SPECIALS } from '@/lib/webhookTemplate';
 import {
-  bodyless, buildRequest, canGroup, compileConfig, destinationOf, planRun, refsOf, resultsCsv, rowIdentity, runPlan, sendOne, sendViaProxy, topFields, RunControl,
+  bodyless, buildRequest, canGroup, compileConfig, destinationOf, planRun, testKey, refsOf, resultsCsv, rowIdentity, runPlan, sendOne, sendViaProxy, topFields, RunControl,
   type BuiltRequest, type Compiled, type HookEnv, type HookPlan, type HookResult,
 } from '@/lib/webhookRun';
 import {
@@ -45,6 +45,8 @@ const SAMPLE = 10;
 
 /** Dòng đã gửi thành công từ lúc mở app, theo đích (sống qua lần đóng / mở hộp) — để không gửi trùng. */
 const sentOk = new Map<string, Set<string>>();
+/** Kết quả gửi thử theo cấu hình (testKey), từ lúc mở app: true = đã có request thành công, chuỗi = lỗi lần thử gần nhất. */
+const testedCfg = new Map<string, true | string>();
 
 /** Đường dẫn field của một bản ghi mẫu, tới 4 tầng; đi xuyên list object như collectByPath. */
 function fieldPaths(v: unknown, prefix = '', depth = 0, out = new Set<string>()): Set<string> {
@@ -227,6 +229,7 @@ export default function WebhookDialog(props: ExportDialogProps) {
   const sentKey = (c: Compiled) => `${target}|${c.cfg.method} ${c.url.source}`;
   const markSent = (env: HookEnv, r: HookResult) => {
     if (!r.ok) return;
+    testedCfg.set(testKey(target, env.c.cfg), true);
     const k = sentKey(env.c);
     const set = sentOk.get(k) ?? new Set<string>();
     sentOk.set(k, set);
@@ -247,6 +250,7 @@ export default function WebhookDialog(props: ExportDialogProps) {
       if (req.missingInUrl) throw new Error('URL thiếu dữ liệu ở dòng này');
       const r = await sendOne(req, { ...compiled.c.cfg.options, retries: 0 }, sendViaProxy, async () => true);
       const result: HookResult = { ...r, no: 1, rows: [idx], batch: 1 };
+      if (!result.ok) testedCfg.set(testKey(target, env.c.cfg), result.error ?? `HTTP ${result.status}`);
       markSent(env, result);
       setTest(result);
     } catch (e) { setPreview((p) => ({ ...p, error: (e as Error).message })); }
@@ -257,7 +261,10 @@ export default function WebhookDialog(props: ExportDialogProps) {
   const [view, setView] = useState<'edit' | 'confirm' | 'run'>('edit');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [ready, setReady] = useState<{ env: HookEnv; plan: HookPlan; capped: boolean; counted: number | null; fetched: number; sentBefore: number } | null>(null);
+  const [ready, setReady] = useState<{ env: HookEnv; plan: HookPlan; capped: boolean; counted: number | null; fetched: number; sentBefore: number; resend?: boolean } | null>(null);
+  /** Tick xác nhận gửi hàng loạt — gắn với đúng kế hoạch đang xem: kế hoạch đổi (dựng lại, bật / tắt bỏ qua) là phải tick lại. */
+  const [agreedPlan, setAgreedPlan] = useState<HookPlan | null>(null);
+  const mayStart = !!ready && ready.plan.requests > 0 && (ready.plan.rows <= 1 || agreedPlan === ready.plan);
   const [skipSent, setSkipSent] = useState(true);
 
   const makePlan = (env: HookEnv, skip: boolean, only?: number[]) => {
@@ -341,7 +348,9 @@ export default function WebhookDialog(props: ExportDialogProps) {
   const failedRows = run ? run.results.filter((r) => !r.ok).flatMap((r) => r.rows) : [];
   const resendFailed = async () => {
     if (!run) return;
-    await start(run.env, await planRun(run.env, { only: failedRows }));
+    // Cũng là gửi hàng loạt → qua lại màn xác nhận, không gửi thẳng.
+    setReady({ env: run.env, plan: await planRun(run.env, { only: failedRows }), capped: false, counted: null, fetched: run.env.rows.length, sentBefore: 0, resend: true });
+    setView('confirm');
   };
   const downloadLog = () => {
     if (!run) return;
@@ -614,7 +623,9 @@ export default function WebhookDialog(props: ExportDialogProps) {
                 <button className="ghost sm" onClick={onClose} disabled={running || !!busy} title={running ? 'Dừng gửi trước rồi mới đóng' : 'Đóng'}>✕</button>
               </div>
               {view === 'edit' && editView}
-              {view === 'confirm' && ready && <ConfirmView {...ready} skipSent={skipSent} onSkipSent={(v) => void toggleSkip(v)} />}
+              {view === 'confirm' && ready && <ConfirmView {...ready} skipSent={skipSent} onSkipSent={(v) => void toggleSkip(v)}
+                tested={testedCfg.get(testKey(target, ready.env.c.cfg))} onTest={() => setView('edit')}
+                agreed={agreedPlan === ready.plan} onAgree={(v) => setAgreedPlan(v ? ready.plan : null)} />}
               {view === 'run' && run && (
                 <ProgressView env={run.env} plan={run.plan} results={run.results} running={running} paused={control.current?.paused ?? null}
                   stopping={!!control.current?.stopped} startedAt={run.startedAt} endedAt={run.endedAt} />
@@ -637,8 +648,8 @@ export default function WebhookDialog(props: ExportDialogProps) {
                 )}
                 {view === 'confirm' && ready && (
                   <>
-                    <button className="ghost sm" disabled={!!busy} onClick={() => setView('edit')}>← Sửa cấu hình</button>
-                    <button className="sm" disabled={!!busy || !ready.plan.requests} onClick={() => void start(ready.env, ready.plan)}>📡 Gửi {nf(ready.plan.requests)} request</button>
+                    <button className="ghost sm" disabled={!!busy} onClick={() => setView(ready.resend ? 'run' : 'edit')}>{ready.resend ? '← Kết quả' : '← Sửa cấu hình'}</button>
+                    <button className="sm" disabled={!!busy || !mayStart} title={mayStart || !ready.plan.requests ? undefined : 'Tick ô xác nhận ở trên trước đã'} onClick={() => void start(ready.env, ready.plan)}>📡 Gửi {nf(ready.plan.requests)} request</button>
                   </>
                 )}
                 {view === 'run' && run && (running ? (
