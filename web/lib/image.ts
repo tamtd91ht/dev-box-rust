@@ -304,6 +304,8 @@ export interface AutoStep {
   faceDown?: boolean;
   /** insert + repose: dáng tay khi đứng — buông (mặc định), vẫy một tay, giơ hai tay. */
   pose?: 'stand' | 'wave' | 'arms-up';
+  /** Chỉ đường OpenAI: tư thế tự do bằng tiếng Anh (ngồi xếp bằng, chạy, ôm nhau…) — khung xương trên máy không có. */
+  poseText?: string;
   /** insert: vẽ bóng tiếp đất dưới chân (chủ thể đứng trên mặt đất, thấy chân). */
   shadow?: boolean;
   /** reshape: dải chiều cao [y0, y1] (0..1 trên ảnh đang sửa) của phần người cần chỉnh — cả người, eo, chân, mặt… */

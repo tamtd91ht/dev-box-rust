@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › Đổi tư thế qua OpenAI: tư thế tự do (`poseText`).** Bản trên máy chỉ có khung xương đứng /
+  vẫy / giơ hai tay; OpenAI vẽ theo chữ nên giờ trợ lý ghi được tư thế bất kỳ bằng tiếng Anh (ngồi xếp
+  bằng, ngồi ghế, chạy…) khi người dùng tick ô OpenAI. Kiểm (chỉ lập kế hoạch, không gửi ảnh): "bạn váy
+  tím ngồi xếp bằng trên sàn" → `poseText` "sitting cross-legged on the floor, facing the camera, hands
+  resting on knees". CHƯA chạy phần vẽ (cần gửi ảnh ra OpenAI — chờ người dùng đồng ý).
 - **Ảnh › Đổi tư thế: khung xương cúi đầu theo mặt cúi (`faceDown`).** Chữ "head bowed" trong câu vẽ
   không có tác dụng (đo 2026-12-22). Giờ khi mặt người đó trong ảnh gốc cúi, khung xương OpenPose hạ
   mũi + hai mắt về phía cổ, tai giữ nguyên nên cao hơn mắt (dạng đầu cúi nhìn từ trước); chỉ dời theo

@@ -888,6 +888,7 @@ function parseSteps(raw: unknown): AutoStep[] {
       if (o.faceTurn === 'left' || o.faceTurn === 'right') step.faceTurn = o.faceTurn;
       if (o.faceDown === true) step.faceDown = true;
       if (o.pose === 'wave' || o.pose === 'arms-up') step.pose = o.pose;
+      if (typeof o.poseText === 'string' && o.poseText.trim()) step.poseText = o.poseText.trim().slice(0, 160);
     }
     if (step.tool === 'insert' && typeof o.relightPrompt === 'string') step.relightPrompt = o.relightPrompt.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 200) || undefined;
     if (typeof o.prompt === 'string') step.prompt = o.prompt.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 1500);
@@ -1835,7 +1836,7 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
       ? await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract({ left: cx0, top: cy0, width: cx1 - cx0, height: cy1 - cy0 }).png().toBuffer()
       : await sharp((await versionOf(ref.doc, ref.v)).file, { limitInputPixels: MAX_PIXELS }).removeAlpha().png().toBuffer();
     body = await imageEdit('', crop,
-      `Full-body photo of this exact same person standing upright on both feet, facing the camera, ${step.pose === 'wave' ? 'waving one hand' : step.pose === 'arms-up' ? 'both arms raised up happily' : 'arms relaxed at the sides'}, whole body visible from head to feet, on a plain light grey studio background, soft even light. Keep the same face, hair, age, body type and the same clothes and colours. ${step.look ?? ''}${step.wearTop ? `. Top: ${step.wearTop}` : ''}${step.wearBottom ? `. Bottom: ${step.wearBottom}` : ''}`.trim());
+      `Full-body photo of this exact same person ${step.poseText ? `in this pose: ${step.poseText}, face towards the camera` : `standing upright on both feet, facing the camera, ${step.pose === 'wave' ? 'waving one hand' : step.pose === 'arms-up' ? 'both arms raised up happily' : 'arms relaxed at the sides'}`}, whole body visible from head to feet, on a plain light grey studio background, soft even light. Keep the same face, hair, age, body type and the same clothes and colours. ${step.look ?? ''}${step.wearTop ? `. Top: ${step.wearTop}` : ''}${step.wearBottom ? `. Bottom: ${step.wearBottom}` : ''}`.trim());
     notes.push('Đổi tư thế: dáng đứng do OpenAI vẽ (đã gửi phần ảnh kèm quanh người đó ra ngoài)');
   } else {
     const { device, gpu } = hardware();
