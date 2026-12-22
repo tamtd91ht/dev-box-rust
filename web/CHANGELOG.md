@@ -314,6 +314,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › OpenAI: dùng model ảnh mới nhất; vẽ lại vùng cắt ngang mặt không còn "hai mũi".** App gắn
+  cứng ưu tiên `gpt-image-2` nên khoá có `gpt-image-2.6-*` vẫn dùng bản cũ → giờ chọn bản số cao nhất
+  (bỏ "mini", ưu tiên tên không kèm ngày): 2.6 nhanh hơn (~80–100 s so với ~170–300 s mỗi lượt bỏ mũ).
+  Bỏ mũ bằng OpenAI ra mũi mới chồng mũi cũ ("hai miệng") vì OpenAI vẽ lại cả mặt mà app chỉ dán phần
+  trong vùng mũ → giờ tìm mặt (SAM "face") chạm vùng và gộp PHẦN TRÊN mặt (trán → hết mũi) vào vùng vẽ,
+  giữ miệng / cằm thật. Đã thử và bỏ: gộp cả mặt (mặt liền nhưng thành bé khác, 4–5/10);
+  `input_fidelity: high` (gpt-image-2 / 2.6 không nhận — app tự gửi lại không kèm). Đo bằng bước kiểm
+  mới: hết lỗi mặt chắp vá, nhưng vẫn 5/10 vì mắt / trán bị mũ che trong ảnh gốc nên phải đoán.
 - **Ảnh › "Vẽ bằng OpenAI": báo thiếu khoá ngay từ đầu, không đòi gói model trên máy cho bước xoá / vẽ lại.**
   Trước chỉ kiểm khoá OpenAI khi có bước đổi tư thế → bước xoá / vẽ lại vùng / hoà mép thiếu khoá thì
   hỏng giữa chừng. Bước xoá / vẽ lại vùng do OpenAI vẽ cũng không còn bị chặn vì máy chưa tải gói

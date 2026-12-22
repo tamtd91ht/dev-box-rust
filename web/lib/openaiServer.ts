@@ -62,39 +62,65 @@ async function apiError(r: Response, key: string): Promise<Error> {
 /** Model ảnh có trong tài khoản của khoá (OpenAI đổi / thêm tên theo thời gian — gắn cứng
  *  'gpt-image-1' thì gặp 2026-12-22: "The model 'gpt-image-1' does not exist"). Ưu tiên bản mới,
  *  rồi tới bất kỳ gpt-image-*; không có thì báo rõ thay vì lỗi 400 khó hiểu. */
-const imageModelCache = new Map<string, { at: number; id: string | null }>();
-export async function imageModelOf(profileId: unknown): Promise<string | null> {
+const imageModelCache = new Map<string, { at: number; ids: string[] }>();
+/** Mọi model gpt-image-* khoá này dùng được (mới trước), cache 10 phút. */
+async function imageModels(profileId: unknown): Promise<string[]> {
   const c = pick(await readStore(), profileId);
   const key = `${c.baseUrl}|${c.apiKey.slice(-6)}`;
   const hit = imageModelCache.get(key);
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.id;
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.ids;
   const r = await fetch(`${(c.baseUrl || OPENAI_DEFAULT_BASE).replace(/\/+$/, '')}/models`, { headers: headers(c), signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
   if (!r.ok) throw await apiError(r, c.apiKey);
-  const ids = (((await r.json().catch(() => ({}))) as { data?: { id?: unknown }[] }).data ?? []).map((m) => (typeof m.id === 'string' ? m.id : '')).filter(Boolean);
-  const img = ids.filter((m) => /^gpt-image/.test(m)).sort().reverse();
-  const id = ['gpt-image-2', 'gpt-image-1.5', 'gpt-image-1'].find((m) => img.includes(m)) ?? img.find((m) => !/mini/.test(m)) ?? img[0] ?? null;
-  imageModelCache.set(key, { at: Date.now(), id });
-  return id;
+  const all = (((await r.json().catch(() => ({}))) as { data?: { id?: unknown }[] }).data ?? []).map((m) => (typeof m.id === 'string' ? m.id : '')).filter(Boolean);
+  const ids = all.filter((m) => /^gpt-image/.test(m)).sort().reverse();
+  imageModelCache.set(key, { at: Date.now(), ids });
+  return ids;
+}
+/** Model ảnh tốt nhất: số phiên bản CAO NHẤT (gpt-image-2.6-… > 2.5 > 2 > 1.5 > 1), bỏ bản "mini", ưu tiên
+ *  tên không kèm ngày. Bản cũ gắn cứng danh sách → khoá có gpt-image-2.6 vẫn dùng gpt-image-2 (2026-12-22). */
+export async function imageModelOf(profileId: unknown): Promise<string | null> {
+  const img = (await imageModels(profileId)).filter((m) => !/mini/.test(m));
+  const ver = (m: string) => Number(/^gpt-image-(\d+(?:\.\d+)?)/.exec(m)?.[1] ?? 0);
+  const dated = (m: string) => /-\d{4}-\d{2}-\d{2}$/.test(m);
+  return [...img].sort((a, b) => ver(b) - ver(a) || Number(dated(a)) - Number(dated(b)) || b.localeCompare(a))[0] ?? null;
 }
 
-/** `mask`: PNG RGBA cùng cỡ `png` — điểm TRONG SUỐT là chỗ được vẽ lại (theo API OpenAI). */
-export async function imageEdit(profileId: unknown, png: Buffer, prompt: string, size: '1024x1536' | '1024x1024' | '1536x1024' = '1024x1536', mask?: Buffer): Promise<Buffer> {
+/** Model ảnh đã báo không nhận `input_fidelity` (không gửi nữa trong phiên). */
+const noFidelity = new Set<string>();
+
+/** `mask`: PNG RGBA cùng cỡ `png` — điểm TRONG SUỐT là chỗ được vẽ lại (theo API OpenAI).
+ *  `keepFaces`: vùng vẽ có mặt người thật cần GIỮ NGUYÊN NHẬN DẠNG → ưu tiên model nhận
+ *  `input_fidelity` (gpt-image-1.5 / 1; gpt-image-2 không nhận — đo 2026-12-22: vẽ thành bé khác). */
+export async function imageEdit(profileId: unknown, png: Buffer, prompt: string, size: '1024x1536' | '1024x1024' | '1536x1024' = '1024x1536', mask?: Buffer, keepFaces = false): Promise<Buffer> {
   const c = pick(await readStore(), profileId);
-  const model = await imageModelOf(profileId);
+  const img = keepFaces ? await imageModels(profileId) : [];
+  const model = (keepFaces ? ['gpt-image-1.5', 'gpt-image-1'].find((m) => img.includes(m) && !noFidelity.has(m)) : undefined) ?? await imageModelOf(profileId);
+  if (keepFaces) console.info(`[openai] giữ mặt: dùng ${model ?? '—'} (có: ${img.join(', ') || 'không rõ'})`);
   if (!model) throw new Error('Khoá OpenAI này không có model tạo ảnh (gpt-image-*) — bật quyền tạo ảnh cho tài khoản (xác minh tổ chức trên platform.openai.com) hoặc dùng khoá khác.');
   const h = headers(c);
   delete h['Content-Type'];   // FormData tự đặt boundary
-  const form = new FormData();
-  form.append('model', model);
-  form.append('prompt', prompt.slice(0, 4000));
-  form.append('size', size);
-  form.append('n', '1');
-  form.append('image', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'person.png');
-  if (mask) form.append('mask', new Blob([new Uint8Array(mask)], { type: 'image/png' }), 'mask.png');
-  form.append('quality', 'high');
-  const r = await fetch(`${(c.baseUrl || OPENAI_DEFAULT_BASE).replace(/\/+$/, '')}/images/edits`, {
-    method: 'POST', headers: h, body: form, signal: AbortSignal.timeout(RUN_TIMEOUT_MS),
-  });
+  const send = (fidelity: boolean) => {
+    const form = new FormData();
+    form.append('model', model);
+    form.append('prompt', prompt.slice(0, 4000));
+    form.append('size', size);
+    form.append('n', '1');
+    form.append('image', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'person.png');
+    if (mask) form.append('mask', new Blob([new Uint8Array(mask)], { type: 'image/png' }), 'mask.png');
+    form.append('quality', 'high');
+    // Giữ sát mặt / chi tiết ảnh đầu vào (đo 2026-12-22: không có thì OpenAI vẽ lại thành một bé khác).
+    if (fidelity) form.append('input_fidelity', 'high');
+    return fetch(`${(c.baseUrl || OPENAI_DEFAULT_BASE).replace(/\/+$/, '')}/images/edits`, {
+      method: 'POST', headers: h, body: form, signal: AbortSignal.timeout(RUN_TIMEOUT_MS),
+    });
+  };
+  const tryFid = !noFidelity.has(model);
+  let r = await send(tryFid);
+  if (!r.ok && tryFid && r.status === 400) {
+    const t = await r.clone().text().catch(() => '');
+    // Model không nhận tham số này → gửi lại không kèm, nhớ để lần sau khỏi thử.
+    if (/input_fidelity/i.test(t)) { noFidelity.add(model); console.info(`[openai] ${model} không nhận input_fidelity — gửi lại không kèm`); r = await send(false); }
+  }
   if (!r.ok) throw await apiError(r, c.apiKey);
   const j = await r.json() as { data?: { b64_json?: string }[] };
   const b64 = j.data?.[0]?.b64_json;

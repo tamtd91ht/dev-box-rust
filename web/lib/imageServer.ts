@@ -1159,6 +1159,42 @@ async function blendEdge(job: Job, getBase: GetBase, v: number, bin: Buffer, w: 
   return (await runTask(job, await getBase(), { tool: 'harmonize', v, mask, prompt, options: { strength: 0.3 }, tag })).version;
 }
 
+/** Gộp vào `maskPng` mọi khuôn mặt (SAM "face") CHẠM vùng đó, nới 4% cạnh mặt để phủ cả viền hàm. */
+async function withTouchedFaces(job: Job, getBase: GetBase, v: number, maskPng: Buffer, tag: string, notes: string[]): Promise<Buffer> {
+  const { ver } = await versionOf(job.doc, v);
+  const W = ver.w, H = ver.h;
+  const mk = await sharp(maskPng).toColourspace('b-w').resize(W, H, { fit: 'fill' }).raw().toBuffer();
+  job.stage = 'Tìm khuôn mặt chạm vùng cần vẽ';
+  const fm = (await runTask(job, await getBase(), { tool: 'select', v, mask: null, prompt: '', options: { text: 'face', threshold: 0.3, maxDetections: 10 }, tag })).mask;
+  if (!fm || fm.length !== W * H) return maskPng;
+  const near = dilate(mk, W, H, Math.max(2, Math.round(Math.min(W, H) * 0.01)));
+  const seen = new Uint8Array(W * H), out = Buffer.from(mk);
+  let added = 0;
+  for (let s0 = 0; s0 < fm.length; s0++) {
+    if (!fm[s0] || seen[s0]) continue;
+    const comp: number[] = [s0]; seen[s0] = 1;
+    let touch = false;
+    for (let k = 0; k < comp.length; k++) {
+      const p = comp[k], x = p % W, y = (p - x) / W;
+      if (near[p]) touch = true;
+      for (const q of [x > 0 ? p - 1 : -1, x < W - 1 ? p + 1 : -1, y > 0 ? p - W : -1, y < H - 1 ? p + W : -1]) if (q >= 0 && fm[q] && !seen[q]) { seen[q] = 1; comp.push(q); }
+    }
+    if (!touch) continue;
+    let x0 = W, x1 = 0, fy0 = H, fy1 = 0;
+    for (const p of comp) { const x = p % W, y = (p - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < fy0) fy0 = y; if (y > fy1) fy1 = y; }
+    // Chỉ PHẦN TRÊN mặt (trán → hết mũi, ~62% chiều cao): miệng, cằm, má dưới thật giữ nguyên — giữ nhận
+    // dạng. Gộp cả mặt thì OpenAI vẽ thành bé khác (đo 2026-12-22, 4–5/10 dù gpt-image-2.6).
+    const cutY = fy0 + Math.round((fy1 - fy0) * 0.62);
+    const face = Buffer.alloc(W * H); for (const p of comp) if ((p - (p % W)) / W <= cutY) face[p] = 255;
+    const g = dilate(face, W, H, Math.max(2, Math.round((x1 - x0 + 1) * 0.04)));
+    for (let k = 0; k < g.length; k++) if (g[k] && (k - (k % W)) / W <= cutY) out[k] = 255;
+    added++;
+  }
+  if (!added) return maskPng;
+  notes.push(`Vẽ lại vùng: gộp phần trên ${added} khuôn mặt chạm vùng vào vùng vẽ (giữ miệng, cằm thật)`);
+  return gray(out, W, H).png({ compressionLevel: 1 }).toBuffer();
+}
+
 /** Hoà người vừa ghép bằng OpenAI: chỉ vẽ lại DẢI VIỀN quanh người + dải sàn dưới chân (bóng tiếp
  *  đất); lõi người (mặt, quần áo) bị khoá bằng `keep` nên không đổi một điểm ảnh nào. */
 async function cloudBlend(job: Job, v: number, bin: Buffer, w: number, h: number, scene: string, notes: string[]): Promise<VersionView | null> {
@@ -1901,7 +1937,7 @@ async function cloudRegionEdit(job: Job, step: AutoStep, v: number, maskPng: Buf
   // Đo 2026-12-22 (trợ lý kiểm có ảnh cận cảnh): bỏ mũ bằng OpenAI biến bé gái đeo khuyên tai thành bé trai
   // tóc húi cua, mất khuyên tai, quai mũ còn dưới cằm — câu cũ chỉ dặn "giữ mặt".
   job.stage = 'Gửi vùng ảnh lên OpenAI để vẽ';
-  const out = await imageEdit('', crop, prompt, size, omask);
+  const out = await imageEdit('', crop, prompt, size, omask, step.tool === 'inpaint');
   // Dán lại chỉ trong vùng, mép mềm.
   const back = await sharp(out).removeAlpha().resize(cw, ch, { fit: 'fill' }).raw().toBuffer();
   const feather = Math.max(2, Math.round(Math.min(cw, ch) * (step.tool === 'inpaint' ? 0.03 : 0.01)));
@@ -2862,6 +2898,12 @@ async function executeAuto(job: Job): Promise<void> {
           if (on / rm.length >= 0.1) options.lamaTarget = 512;
         }
         const viaCloud = job.cloud && (step.tool === 'remove' || step.tool === 'inpaint');
+        // Vẽ lại vùng cắt ngang một khuôn mặt (bỏ mũ / kính…): OpenAI vẽ lại CẢ mặt ở chỗ hơi khác, dán
+        // phần trong vùng thì ra mặt chắp vá — mũi mới chồng mũi cũ, "hai miệng" (đo 2026-12-22). Gộp cả
+        // mặt chạm vùng vào vùng vẽ để mặt liền một khối.
+        if (viaCloud && step.tool === 'inpaint' && toolState('select').ready) {
+          region.mask = await withTouchedFaces(job, getBase, v, region.mask, `${tag}f`, notes).catch(() => region.mask);
+        }
         version = viaCloud
           ? await cloudRegionEdit(job, step, v, region.mask, `${def?.label ?? step.tool} (OpenAI)`, notes)
           : (await runTask(job, await getBase(), { tool: step.tool, v, mask: region.mask, prompt: step.prompt ?? '', options, tag })).version;

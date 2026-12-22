@@ -195,7 +195,10 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
 chọn OpenAI cho MỌI bước vẽ (xoá, vẽ lại vùng, đổi tư thế; `cloudRegionEdit` trong lib/imageServer.ts).
 Đo 2 ảnh: bé giã cối → đứng đạt. Bỏ mũ: tưởng đạt khi nhìn cả khung, nhưng trợ lý kiểm có ảnh cận
 cảnh (2026-12-22) chỉ ra bé gái đeo khuyên tai thành bé trai tóc húi cua, mất khuyên tai, còn quai
-mũ (5/10) → đã dặn thêm trong câu lệnh OpenAI, CHƯA đo lại. Bài học: luôn soi ảnh cận cảnh. Xoá vùng rất lớn (2 bé ngồi, 28% + 16% ảnh) bằng
+mũ (5/10) → dặn thêm trong câu lệnh OpenAI + gộp phần trên mặt chạm vùng (`withTouchedFaces`) + model
+ảnh số cao nhất (gpt-image-2.6). Đo lại: hết "hai mũi", vẫn 5/10 — mắt / trán bị mũ che phải đoán, ra
+bé hơi khác. Hướng tiếp: cho OpenAI ảnh kèm chân dung cùng người (gửi 2 ảnh vào /images/edits) để
+lấy mặt thật. Bài học: luôn soi ảnh cận cảnh. Xoá vùng rất lớn (2 bé ngồi, 28% + 16% ảnh) bằng
 OpenAI đo 2026-12-22: sạch, kệ + sàn đúng, không người / đồ lạ; cả lượt tách 2 bé → 2 ảnh đứng 585 s
 (trên máy: 1555 s). Bé 1 đứng che người bên cạnh (khung trợ lý chọn) → ĐÃ SỬA: người ghép đè > 8% người có sẵn thì
 trượt ngang (đo: 26% → 3%). Hoà mép người ghép khi tick OpenAI: `cloudBlend` (dải viền + sàn dưới chân,
