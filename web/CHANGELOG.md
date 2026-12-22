@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › Đổi tư thế: đầu vẽ cúi theo mặt thật (`faceDown`).** Mặt cúi trong ảnh gốc dán lên đầu vẽ
+  nhìn thẳng thì nhoè, lộ ghép (ca "2 bé ngồi chơi", 2026-12-21/22). Khi mặt người đó cúi / nhìn xuống,
+  trợ lý đặt `faceDown` và câu vẽ thêm "head slightly bowed, looking down" (như `faceTurn` — cách thêm
+  vào câu vẽ đã có tác dụng với quay đầu). Kiểm: trợ lý tự đặt `faceDown` cho cả hai bé trên ảnh đó.
+  CHƯA đo kết quả vẽ (đang chạy).
 - **Công việc › Team: 🤖 Giao việc bằng câu chữ, việc ⏰ chỉ có hạn, 🎯 đồng bộ Trọng tâm.**
   - Nút "＋ Thử nhận việc" đổi thành **＋ Thêm công việc** (hộp nhập: "Thêm công việc" / "Sửa công việc").
   - **🤖 Giao việc**: gõ / dán nội dung giao việc bằng câu chữ, trợ lý AI của Dev Box (`/api/ai`) tách

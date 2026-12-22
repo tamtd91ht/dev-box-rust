@@ -300,6 +300,8 @@ export interface AutoStep {
   faceRefNo?: number;
   /** Mặt người đó trong ảnh kèm quay về phía nào (theo người xem); khung xương xoay đầu theo. */
   faceTurn?: 'left' | 'right';
+  /** Mặt người đó trong ảnh kèm CÚI xuống (nhìn xuống): đầu vẽ cũng hơi cúi để mặt thật dán khớp. */
+  faceDown?: boolean;
   /** insert + repose: dáng tay khi đứng — buông (mặc định), vẫy một tay, giơ hai tay. */
   pose?: 'stand' | 'wave' | 'arms-up';
   /** insert: vẽ bóng tiếp đất dưới chân (chủ thể đứng trên mặt đất, thấy chân). */
