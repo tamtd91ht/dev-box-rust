@@ -62,7 +62,7 @@ import {
   type QuickFindSort,
   type QuickSortDir,
 } from '@/lib/mongoQuickFinds';
-import ExportModal from './ExportModal';
+import ExportModal, { type ExportMode } from './ExportModal';
 import TargetPicker from '../TargetPicker';
 import ResultBox, { ExpandButton, FilterBar, FindButton, Hl, useResultExpand, useResultFilter } from '../ResultBox';
 
@@ -134,7 +134,7 @@ export default function QuickFindView({ connections }: QuickFindViewProps) {
    *  nên không đọc run.sort hiện thời (preset có thể vừa được sửa mà chưa chạy). */
   const [lastSort, setLastSort] = useState('');
   const [lastSortText, setLastSortText] = useState('');
-  const [exportOpen, setExportOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState<ExportMode | false>(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Presets live in localStorage — hydrate on mount (client-only).
@@ -510,8 +510,14 @@ export default function QuickFindView({ connections }: QuickFindViewProps) {
                   className="chip-btn"
                   disabled={busy || result.docs.length === 0 || !lastFilter}
                   title="Xuất toàn bộ kết quả khớp query ra file Excel có định dạng"
-                  onClick={() => setExportOpen(true)}
+                  onClick={() => setExportOpen('excel')}
                 >📄 Xuất báo cáo</button>
+                <button
+                  className="chip-btn"
+                  disabled={busy || result.docs.length === 0 || !lastFilter}
+                  title="Gửi (lại) webhook cho toàn bộ kết quả khớp query: map biến vào URL / params / header / body, chia batch"
+                  onClick={() => setExportOpen('webhook')}
+                >📡 Gửi webhook</button>
                 <ExpandButton expanded={rx.expanded} onToggle={rx.toggle} />
                 <FindButton flt={flt} />
               </>
@@ -550,6 +556,7 @@ export default function QuickFindView({ connections }: QuickFindViewProps) {
 
       {exportOpen && run && result && (
         <ExportModal
+          mode={exportOpen}
           connectionId={run.connectionId}
           db={runDb}
           coll={runColl}

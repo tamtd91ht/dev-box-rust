@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **MongoDB · Elasticsearch: nút 📡 Gửi webhook — gửi (lại) webhook từ kết quả truy vấn.** Ca chính: hệ thống khách bị
+  miss webhook, lọc ra các dòng thiếu rồi gửi lại. Nút nằm cạnh nút Xuất ở Truy vấn, Aggregate, Tìm nhanh, Console; dùng
+  chung cách tải dữ liệu và nối bảng / index / biến / tab với hộp xuất Excel.
+  - **Map biến ở mọi chỗ** (URL, params, headers, body): `{{phone_number}}`, bảng khác `{{~tenant.name}}`, định dạng
+    `{{created_at | date "dd/MM/yyyy"}}`, biểu thức `{{= phone.replace("09", "849") }}`, biến hệ thống `{{$uuid}}`,
+    `{{$row}}`, ký body `{{$body | hmac "secret"}}`. Trong JSON: không nháy = giữ kiểu gốc, có nháy = luôn là chuỗi.
+    Gõ `{{` có gợi ý, bấm biến ở bảng bên phải để chèn, xem trước bằng dữ liệu thật, dán cả lệnh curl vào ô URL.
+  - **Gửi**: mỗi dòng một request hoặc gộp batch thành list (dòng khác URL / header tự tách request riêng); batch size,
+    nghỉ giữa batch, gửi cùng lúc, timeout, thử lại (lỗi kết nối / 429 / 5xx), tự tạm dừng khi lỗi liên tiếp, khoá chống
+    trùng, response phải chứa chuỗi. Không đi theo redirect: 3xx tính là lỗi.
+  - **An toàn**: gửi thử một dòng; màn xác nhận dựng thử MỌI dòng nên số liệu chính xác và báo dòng bị bỏ kèm lý do; mặc
+    định bỏ qua dòng đã gửi thành công (nhớ tới khi tắt / tải lại app); tạm dừng / dừng / gửi lại dòng lỗi; nhật ký CSV.
+  - Cấu hình lưu theo tên ở localStorage của máy, kể cả token trong header.
+  - Kiểm: `npm run check:webhook` + bấm thử trên trình duyệt với dữ liệu giả và server nhận tại chỗ. CHƯA thử với cụm
+    Mongo / ES thật và webhook thật của khách.
 - **Ảnh › Trợ lý thành khung chat có lịch sử.** Trước chỉ có một ô nhập, kết quả lượt trước bị thay
   bằng lượt sau, khó theo dõi. Giờ mỗi yêu cầu, kế hoạch, kết quả chạy, nhận xét và lỗi là một tin nhắn
   (bạn bên phải, trợ lý bên trái), ô nhập ở dưới: Enter gửi ("Làm giúp"), Shift+Enter xuống dòng; "Chỉ

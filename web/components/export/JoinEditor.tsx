@@ -67,7 +67,9 @@ function varSource(v: QueryVar): string {
 
 export type LookupMode = 'replace' | 'beside' | 'combine';
 
-function JoinRow({ j: saved, all, vars, patch: rawPatch, remove, srcSuggestions, onTargetFields, onAddColumn, columnPaths, disabled, check, focus, onFocused, onApplyLookup, usedByFn, statOps }: {
+function JoinRow({ hook, j: saved, all, vars, patch: rawPatch, remove, srcSuggestions, onTargetFields, onAddColumn, columnPaths, disabled, check, focus, onFocused, onApplyLookup, usedByFn, statOps }: {
+  /** Dùng trong hộp Gửi webhook (không có "cột" / "file", chỉ có biến {{~alias.field}}). */
+  hook?: boolean;
   j: JoinDraft;
   all: JoinDraft[];
   vars: QueryVar[];
@@ -253,7 +255,7 @@ function JoinRow({ j: saved, all, vars, patch: rawPatch, remove, srcSuggestions,
       </div>}
       <div className="xrow">
         <div className="mongo-field" style={{ flex: '1 1 200px' }}>
-          <span>{stats ? 'Khoá ở dòng của file' : isVar ? 'Field của dữ liệu đang xuất' : 'Khoá ở dữ liệu đang xuất (X)'}</span>
+          <span>{stats ? 'Khoá ở dòng của file' : hook ? 'Khoá ở dữ liệu đang gửi (X)' : isVar ? 'Field của dữ liệu đang xuất' : 'Khoá ở dữ liệu đang xuất (X)'}</span>
           <SuggestInput className="input mono" value={j.sourceField} options={srcSuggestions} showWhenEmpty disabled={disabled}
             placeholder="vd. tenant_id · hoặc ~b.companyId để nối tiếp từ phép nối b"
             title={'Field của dữ liệu đang xuất chứa khoá.\nNối tiếp từ phép nối khác (A → B → C): chọn field của phép nối đó, vd. ~b.companyId.'}
@@ -360,16 +362,20 @@ function JoinRow({ j: saved, all, vars, patch: rawPatch, remove, srcSuggestions,
       {!lookup && !stats && <>
       <div className="xrow">
         <div className="mongo-field" style={{ flex: '1 1 260px' }}>
-          <span>{isVar ? `Cột lấy từ biến ${saved.varName}` : 'Cột lấy từ bên nối'} đưa vào file (chọn field → thêm vào bảng cột ở trên)</span>
+          <span>{hook
+            ? <>Chọn field → chèn biến <code>{`{{~${j.alias}.field}}`}</code> vào ô đang sửa gần nhất</>
+            : <>{isVar ? `Cột lấy từ biến ${saved.varName}` : 'Cột lấy từ bên nối'} đưa vào file (chọn field → thêm vào bảng cột ở trên)</>}</span>
           <SuggestInput className="input mono" value={pick} options={targetFields} showWhenEmpty disabled={disabled || !!problem}
-            placeholder={problem ? 'khai xong phần trên rồi chọn field' : isVar ? 'vd. apiKey — Tab/Enter để thêm cột' : 'vd. name — Tab/Enter để thêm cột'}
+            placeholder={problem ? 'khai xong phần trên rồi chọn field' : hook ? 'vd. name — Tab/Enter để chèn' : isVar ? 'vd. apiKey — Tab/Enter để thêm cột' : 'vd. name — Tab/Enter để thêm cột'}
             onChange={setPick} onPick={add} onEnter={() => add(pick)} />
         </div>
-        <button className="ghost sm" style={{ alignSelf: 'flex-end' }} disabled={disabled || !!problem || !pick.trim()} onClick={() => add(pick)}>+ Thêm cột</button>
+        <button className="ghost sm" style={{ alignSelf: 'flex-end' }} disabled={disabled || !!problem || !pick.trim()} onClick={() => add(pick)}>{hook ? '+ Chèn biến' : '+ Thêm cột'}</button>
       </div>
       <span className={problem ? 'xerr' : 'xhint'}>
         {problem
           ? `⚠ ${problem}`
+          : hook
+            ? <>{added.length > 0 && <>Đang dùng: {added.map((f) => <code key={f} style={{ marginRight: 6 }}>{f}</code>)} · </>}Viết <code>{`{{~${j.alias}.tên_field}}`}</code> ở URL, params, header hay body. Khớp nhiều bản ghi → ra list; thêm <code>| first</code> để lấy cái đầu.</>
           : added.length
             ? <>Đã đưa vào file: {added.map((f) => <code key={f} style={{ marginRight: 6 }}>{f}</code>)} — chỉnh tên cột, định dạng, ký tự <b>phân cách</b> ở bảng cột. Một dòng khớp nhiều dòng {isVar ? 'của biến' : 'bên nối'} → các giá trị nằm chung một ô, cách nhau bằng ký tự phân cách của cột đó.</>
             : usedByFn
@@ -401,7 +407,7 @@ function JoinCheckLine({ check, sourceField, other, stats }: { check: JoinCheck;
 }
 
 /** Dòng tóm tắt của một phép nối (thanh thu gọn): nguồn · khoá · số điều kiện · số cột đã đưa vào file + trạng thái. */
-function joinSummary(j: JoinDraft, all: JoinDraft[], columnPaths: string[], check?: JoinCheck): { text: string; state: string; tone: 'ok' | 'warn' | 'err' | '' } {
+function joinSummary(j: JoinDraft, all: JoinDraft[], columnPaths: string[], check?: JoinCheck, hook?: boolean): { text: string; state: string; tone: 'ok' | 'warn' | 'err' | '' } {
   if (isStatsJoin(j)) {
     const src = j.varName ? `${j.varName.startsWith('@') ? 'tab' : 'biến'} ${j.varName}` : j.object.trim() ? [j.db.trim(), j.object.trim()].filter(Boolean).join('.') : 'chưa chọn nguồn';
     const key = j.sourceField.trim() && j.targetField.trim() ? `${j.sourceField.trim()} = ${j.targetField.trim()}` : '';
@@ -418,14 +424,14 @@ function joinSummary(j: JoinDraft, all: JoinDraft[], columnPaths: string[], chec
   const nf = (j.filters ?? []).length;
   const cols = columnPaths.filter((p) => p.startsWith(`~${j.alias}.`)).length;
   const via = joinParent(j);
-  const text = [src, via !== null ? `nối tiếp từ ~${via}` : '', key, nf ? `${nf} điều kiện lọc` : '', cols ? `${cols} cột` : 'chưa có cột'].filter(Boolean).join(' · ');
+  const text = [src, via !== null ? `nối tiếp từ ~${via}` : '', key, nf ? `${nf} điều kiện lọc` : '', cols ? `${cols} ${hook ? 'biến đang dùng' : 'cột'}` : hook ? 'chưa dùng' : 'chưa có cột'].filter(Boolean).join(' · ');
   const problem = joinProblem(j, all);
   if (problem) return { text, state: `⚠ ${problem}`, tone: 'err' };
   if (!check || check.loading || !check.total) return { text, state: '', tone: '' };
   return { text, state: `${check.matched}/${check.total} dòng mẫu khớp`, tone: check.matched === check.total ? 'ok' : 'warn' };
 }
 
-export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFields, onAddColumn, columnPaths, disabled, vars, queryText, checks, focusId, onFocused, onApplyLookup, fnUsedAliases, joinInfo, statOps, onAddStats }: {
+export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFields, onAddColumn, columnPaths, disabled, vars, queryText, checks, focusId, onFocused, onApplyLookup, fnUsedAliases, joinInfo, statOps, onAddStats, hook }: {
   joins: JoinDraft[];
   setJoins: React.Dispatch<React.SetStateAction<JoinDraft[]>>;
   srcSuggestions: Array<string | SuggestOption>;
@@ -449,6 +455,8 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
   statOps?: StatColumnOps;
   /** Thêm cột "Σ Thống kê từ nguồn khác" (tạo phép nối thống kê + cột đầu tiên). */
   onAddStats?: () => void;
+  /** Dùng trong hộp Gửi webhook. */
+  hook?: boolean;
 }) {
   // Biến mà query đang xuất dùng tới — đề nghị sẵn, kèm cặp field hai bên đoán được.
   const used = useMemo(() => (queryText ? varUsages(queryText, vars) : []), [queryText, vars]);
@@ -472,15 +480,16 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
   const allCollapsed = joins.length > 0 && joins.every((j) => collapsed.has(j.id));
   return (
     <div className="mongo-field">
-      <span className="export-join-title">Lấy thêm cột từ nơi khác (giá trị của dòng khớp, hoặc <b>Σ</b> số đếm / tổng hợp) — từ <b>biến</b> đã khai (𝑥 Biến), từ <b>tab query đang mở</b> (<code>@tên_tab</code>) hoặc từ bảng / index bất kỳ (ES · Mongo · PG)
-        {' '}<RefSyntaxHelp joins={joinInfo} /></span>
+      {hook ? <span>Nối dữ liệu sang bảng / index / biến / tab khác (ES · Mongo · PG) để dùng làm biến <code>{'{{~tên_ngắn.field}}'}</code></span>
+      : <span className="export-join-title">Lấy thêm cột từ nơi khác (giá trị của dòng khớp, hoặc <b>Σ</b> số đếm / tổng hợp) — từ <b>biến</b> đã khai (𝑥 Biến), từ <b>tab query đang mở</b> (<code>@tên_tab</code>) hoặc từ bảng / index bất kỳ (ES · Mongo · PG)
+        {' '}<RefSyntaxHelp joins={joinInfo} /></span>}
       {offers.map((u) => {
         const v = vars.find((x) => x.name === u.name)!;
         return (
           <div className="xrow" key={u.name} style={{ alignItems: 'center' }}>
             <span className="xhint" style={{ flex: 1, minWidth: 0 }}>
               💡 Query này đang lọc theo {u.name.startsWith('@') ? 'tab' : 'biến'} <code>{u.name}</code> ({varSource(v)}
-              {u.key && u.path && !isAggPath(u.path) ? <> — <code>{u.key}</code> = <code>{u.name}.{u.path}</code></> : null}). Muốn đưa thêm thông tin của biến vào file?
+              {u.key && u.path && !isAggPath(u.path) ? <> — <code>{u.key}</code> = <code>{u.name}.{u.path}</code></> : null}). Muốn {hook ? 'dùng' : 'đưa'} thêm thông tin của biến {hook ? 'trong webhook' : 'vào file'}?
             </span>
             <button className="sm" disabled={disabled} onClick={() => addVar(u.name)}>+ Lấy cột từ {u.name.startsWith('@') ? 'tab' : 'biến'} {u.name}</button>
           </div>
@@ -494,7 +503,7 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
       )}
       {joins.map((j) => {
         const shut = collapsed.has(j.id);
-        const sum = joinSummary(j, joins, columnPaths, checks?.[j.id]);
+        const sum = joinSummary(j, joins, columnPaths, checks?.[j.id], hook);
         return (
         <div key={j.id} className={`export-join-wrap${shut ? ' shut' : ''}`}>
           <button type="button" className="export-join-bar" aria-expanded={!shut} onClick={() => toggle(j.id)}
@@ -507,6 +516,7 @@ export default function JoinEditor({ joins, setJoins, srcSuggestions, onTargetFi
           </button>
           <div hidden={shut}>
         <JoinRow
+          hook={hook}
           j={j}
           all={joins}
           vars={vars}

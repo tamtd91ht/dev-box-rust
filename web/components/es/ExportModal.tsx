@@ -22,11 +22,16 @@ import { buildSortMatches } from '@/lib/esSortSuggest';
 import JsonSuggest, { type JsonSuggestPick } from '../JsonSuggest';
 import { runExport, parseRows } from '../export/exportRun';
 import ExportDialog from '../export/ExportDialog';
+import WebhookDialog from '../export/webhook/WebhookDialog';
 import type { SuggestOption } from '../SuggestInput';
 
 const PAGE = 200;
 
+/** Kết quả đi đâu: file Excel hay gửi webhook — cùng nguồn dữ liệu, chỉ khác hộp thoại. */
+export type ExportMode = 'excel' | 'webhook';
+
 export interface ExportModalProps {
+  mode?: ExportMode;
   connectionId: string;
   index: string;
   /** Chỉ phần `query` (tab Tìm nhanh ráp sẵn). Bỏ trống khi dùng `body`. */
@@ -129,8 +134,9 @@ export default function ExportModal(props: ExportModalProps) {
     </label>
   );
 
+  const Dialog = props.mode === 'webhook' ? WebhookDialog : ExportDialog;
   return (
-    <ExportDialog
+    <Dialog
       target={index}
       querySummary={props.querySummary}
       sortSummary={sortText.trim() || 'theo thứ tự index'}
@@ -146,9 +152,9 @@ export default function ExportModal(props: ExportModalProps) {
       extra={sortBox}
       blocked={!!sortError}
       countRows={async () => (await countEs(connectionId, index, query ?? '', body)).count}
-      fetchRows={async ({ paths, max, onProgress }) => {
+      fetchRows={async ({ paths, all, max, onProgress }) => {
         const tops = paths.filter((t) => t !== '_id');
-        const source = tops.length ? JSON.stringify(tops) : '';
+        const source = tops.length && !all ? JSON.stringify(tops) : '';
         // Con trỏ của vòng lặp là scroll_id. Giữ riêng một biến ngoài để còn ĐÓNG được scroll ở finally — kể cả khi
         // lỗi giữa chừng hay người dùng bỏ dở.
         let scrollId: string | null = null;

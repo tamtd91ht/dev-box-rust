@@ -48,7 +48,7 @@ import {
   type AggregateResult,
 } from '@/lib/mongo';
 import UpdateModal from './UpdateModal';
-import ExportModal, { AggregateExportModal } from './ExportModal';
+import ExportModal, { AggregateExportModal, type ExportMode } from './ExportModal';
 import IndexBuildPanel from './IndexBuildPanel';
 import JsonView, { countHits } from './JsonView';
 import QuerySuggest from './QuerySuggest';
@@ -292,9 +292,9 @@ function BrowserViewInner({
 
   // ── Kết quả ────────────────────────────────────────────────────────────────
   /** Hộp thoại xuất Excel cho kết quả Find. */
-  const [exportOpen, setExportOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState<ExportMode | false>(false);
   /** Hộp thoại xuất Excel cho kết quả Aggregate. */
-  const [aggExportOpen, setAggExportOpen] = useState(false);
+  const [aggExportOpen, setAggExportOpen] = useState<ExportMode | false>(false);
   /** Tăng lên mỗi lần ghi một phiên — buộc SessionHistory đọc lại danh sách. */
   const [sessBump, setSessBump] = useState(0);
   const [updateOpen, setUpdateOpen] = useState(false);
@@ -984,8 +984,14 @@ function BrowserViewInner({
                           title={result && result.docs.length > 0
                             ? 'Xuất toàn bộ kết quả khớp filter hiện tại ra .xlsx'
                             : 'Chạy Find có kết quả trước đã'}
-                          onClick={() => (sentFilter === null ? needFind() : setExportOpen(true))}
+                          onClick={() => (sentFilter === null ? needFind() : setExportOpen('excel'))}
                         >⬇ Xuất Excel</button>
+                        <button
+                          className="ghost sm"
+                          disabled={busy || !result || result.docs.length === 0}
+                          title="Gửi (lại) webhook cho toàn bộ kết quả khớp query: map biến vào URL / params / header / body, chia batch"
+                          onClick={() => (sentFilter === null ? needFind() : setExportOpen('webhook'))}
+                        >📡 Gửi webhook</button>
                         <button
                           className="ghost sm"
                           disabled={busy || !writeArmed}
@@ -1070,8 +1076,16 @@ function BrowserViewInner({
                             : 'Chạy Aggregate có kết quả trước đã'}
                           onClick={() => (sentPipeline === null
                             ? flash('Pipeline có biến {{…}} và đã đổi từ lần chạy trước — bấm ▶ Aggregate lại rồi thử lại.')
-                            : setAggExportOpen(true))}
+                            : setAggExportOpen('excel'))}
                         >⬇ Xuất Excel</button>
+                        <button
+                          className="ghost sm"
+                          disabled={busy || !aggResult || aggResult.docs.length === 0}
+                          title="Gửi (lại) webhook cho toàn bộ kết quả của pipeline: map biến vào URL / params / header / body, chia batch"
+                          onClick={() => (sentPipeline === null
+                            ? flash('Pipeline có biến {{…}} và đã đổi từ lần chạy trước — bấm ▶ Aggregate lại rồi thử lại.')
+                            : setAggExportOpen('webhook'))}
+                        >📡 Gửi webhook</button>
                       </div>
                       {(varNote || (resolved && resolved.from === pipeline)) && (
                         <div className="status-line" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -1235,6 +1249,7 @@ function BrowserViewInner({
 
       {exportOpen && selected && result && sentFilter !== null && (
         <ExportModal
+          mode={exportOpen}
           connectionId={connectionId}
           selfVar={selfTab}
           // Mỗi tab query nhớ cột xuất riêng (theo collection) tới khi đóng tab.
@@ -1262,6 +1277,7 @@ function BrowserViewInner({
 
       {aggExportOpen && selected && aggResult && sentPipeline !== null && (
         <AggregateExportModal
+          mode={aggExportOpen}
           connectionId={connectionId}
           selfVar={selfTab}
           draftKey={exportDraftSubKey(exportDraftKey('mongo', connectionId, activeId), 'agg')}

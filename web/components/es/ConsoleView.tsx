@@ -340,7 +340,7 @@ export default function ConsoleView({ connection }: ConsoleViewProps) {
   /** Body của lệnh SINH RA `result` — ô soạn có thể đã sửa sau đó, xuất phải theo đúng lệnh đã chạy. */
   const [ranBody, setRanBody] = useState('');
   const [exportMenu, setExportMenu] = useState(false);
-  const [exporting, setExporting] = useState<'docs' | 'aggs' | null>(null);
+  const [exporting, setExporting] = useState<'docs' | 'aggs' | 'webhook' | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
   const [history, setHistory] = useState<EsConsoleHistoryEntry[]>([]);
   // Mặc định ĐÓNG: cột lịch sử trống chiếm chỗ của editor/kết quả, mở khi cần.
@@ -667,6 +667,11 @@ export default function ConsoleView({ connection }: ConsoleViewProps) {
                   )}
                 </div>
               )}
+              {canDocs && (
+                <button className="chip-btn" disabled={busy}
+                  title="Gửi (lại) webhook cho toàn bộ kết quả khớp query: map biến vào URL / params / header / body, chia batch"
+                  onClick={() => setExporting('webhook')}>📡 Gửi webhook</button>
+              )}
             </>
           )}
           {exportNote && <span className="badge" style={{ color: 'var(--ok)' }}>{exportNote}</span>}
@@ -742,8 +747,9 @@ export default function ConsoleView({ connection }: ConsoleViewProps) {
       {split.mid && <ConsoleGripBar {...split.mid} step={4} />}
       {split.hist && <ConsoleGripBar {...split.hist} step={16} />}
 
-      {exporting === 'docs' && exp && (
+      {(exporting === 'docs' || exporting === 'webhook') && exp && (
         <ExportModal
+          mode={exporting === 'webhook' ? 'webhook' : 'excel'}
           connectionId={connection.id}
           index={exp.index}
           // Body NGUYÊN của lệnh đã chạy: server tự bỏ aggs, đè _source/size/sort khi mở scroll.

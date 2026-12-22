@@ -37,7 +37,7 @@ import {
 } from '@/lib/es';
 import { flattenEsMapping, type EsField } from '@/lib/esDsl';
 import { normalizeTarget, resolveTarget, sameData, splitTarget, type ResolvedTarget } from '@/lib/esTarget';
-import ExportModal from './ExportModal';
+import ExportModal, { type ExportMode } from './ExportModal';
 import { dropExportDrafts, exportDraftKey, pruneExportDrafts } from '@/lib/exportDrafts';
 import QueryEditor from './QueryEditor';
 import AggsResult from './AggsResult';
@@ -439,7 +439,7 @@ function BrowserSession({
   const [fields, setFields] = useState<EsField[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState<ExportMode | false>(false);
   // Cách xem aggregations: bảng đọc nhanh (mặc định, như cũ) hay nguyên JSON response của ES (+ nút copy).
   // Nhớ chung mọi tab / lần mở app — đây là thói quen đọc của người dùng, không phải trạng thái của một query.
   const [aggsView, setAggsViewState] = useState<AggsView>(() => (readLocal(AGGS_VIEW_KEY) === 'json' ? 'json' : 'table'));
@@ -829,7 +829,7 @@ function BrowserSession({
                                 {exportMenu && (
                                   <div className="es-menu-pop" role="menu" style={{ minWidth: 270 }}>
                                     <button className="es-menu-item" role="menuitem" disabled={stale} title={stale ? staleMsg : undefined}
-                                      onClick={() => { setExportMenu(false); setExportOpen(true); }}>
+                                      onClick={() => { setExportMenu(false); setExportOpen('excel'); }}>
                                       📄 Kết quả query
                                       <small>{stale ? 'biến đã sửa — Search lại trước' : `${fmtCount(result.total)}${result.totalRelation === 'gte' ? '+' : ''} document khớp · chọn cột`}</small>
                                     </button>
@@ -855,9 +855,16 @@ function BrowserSession({
                               title={!canDocs
                                 ? 'Không có document nào để xuất'
                                 : stale ? staleMsg : 'Xuất TOÀN BỘ kết quả khớp query ra .xlsx (chọn cột trong hộp thoại)'}
-                              onClick={() => setExportOpen(true)}>⬇ Export</button>
+                              onClick={() => setExportOpen('excel')}>⬇ Export</button>
                           );
                         })()}
+                        {result.docs.length > 0 && (
+                          <button className="chip-btn" disabled={busy || (hasRefs(body) && resolved?.from !== body)}
+                            title={hasRefs(body) && resolved?.from !== body
+                              ? 'Body có biến đã sửa sau lần chạy trước — bấm Search lại rồi gửi'
+                              : 'Gửi (lại) webhook cho toàn bộ kết quả khớp query: map biến vào URL / params / header / body, chia batch'}
+                            onClick={() => setExportOpen('webhook')}>📡 Gửi webhook</button>
+                        )}
                         <button className="chip-btn" disabled={busy || result.size === 0 || result.from === 0}
                           onClick={() => void runSearch({ from: Math.max(0, result.from - result.size) })}>← Prev</button>
                         <button className="chip-btn" disabled={busy || result.size === 0 || result.from + result.docs.length >= Math.min(result.total, 10000 - result.size)}
@@ -979,6 +986,7 @@ function BrowserSession({
       )}
       {exportOpen && selected && result && (
         <ExportModal
+          mode={exportOpen}
           connectionId={connectionId}
           selfVar={selfTab}
           // Mỗi tab query nhớ cột xuất riêng (theo index) tới khi đóng tab.

@@ -83,9 +83,9 @@ export interface ExportDialogProps {
   countRows: () => Promise<number | null>;
   /**
    * Tải toàn bộ tập kết quả, tối đa `max` dòng. `paths` là các field cấp 1 cột đang dùng (để backend chỉ lấy phần cần).
-   * `capped` = còn dữ liệu bị bỏ lại do chạm trần.
+   * `capped` = còn dữ liệu bị bỏ lại do chạm trần. `all` = cần nguyên bản ghi (Gửi webhook dùng), bỏ qua `paths`.
    */
-  fetchRows: (ctx: { paths: string[]; max: number; onProgress: (loaded: number) => void }) => Promise<{ rows: Record<string, unknown>[]; capped: boolean }>;
+  fetchRows: (ctx: { paths: string[]; all?: boolean; max: number; onProgress: (loaded: number) => void }) => Promise<{ rows: Record<string, unknown>[]; capped: boolean }>;
   placeholder?: string;
   /** Hiện tuỳ chọn "tách field list thành nhiều dòng" (ES, Mongo bật). */
   allowExplode?: boolean;

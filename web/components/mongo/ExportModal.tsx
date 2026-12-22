@@ -10,11 +10,16 @@
 import { findMongo, countMongo, withIdCursor, aggregateExportMongo, aggregateCountMongo } from '@/lib/mongo';
 import { runExport, parseRows } from '../export/exportRun';
 import ExportDialog from '../export/ExportDialog';
+import WebhookDialog from '../export/webhook/WebhookDialog';
 import type { SuggestOption } from '../SuggestInput';
 
 const PAGE = 200;
 
+/** Kết quả đi đâu: file Excel hay gửi webhook — cùng nguồn dữ liệu, chỉ khác hộp thoại. */
+export type ExportMode = 'excel' | 'webhook';
+
 export interface ExportModalProps {
+  mode?: ExportMode;
   connectionId: string;
   db: string;
   coll: string;
@@ -41,8 +46,9 @@ export interface ExportModalProps {
 
 export default function ExportModal(props: ExportModalProps) {
   const { connectionId, db, coll, filter, sort } = props;
+  const Dialog = props.mode === 'webhook' ? WebhookDialog : ExportDialog;
   return (
-    <ExportDialog
+    <Dialog
       target={`${db}.${coll}`}
       querySummary={props.querySummary}
       sortSummary={props.sortSummary}
@@ -56,13 +62,13 @@ export default function ExportModal(props: ExportModalProps) {
       draftKey={props.draftKey}
       joinDefaults={{ connectionId, kind: 'mongo', db }}
       countRows={async () => (await countMongo(connectionId, db, coll, filter)).count}
-      fetchRows={async ({ paths, max, onProgress }) => {
+      fetchRows={async ({ paths, all, max, onProgress }) => {
         // Projection: chỉ field cấp 1 được nhắc tới mới đi qua đường truyền.
         const proj: Record<string, 0 | 1> = {};
-        for (const t of paths) if (t !== '_id') proj[t] = 1;
+        if (!all) for (const t of paths) if (t !== '_id') proj[t] = 1;
         const userSort = sort?.trim() ?? '';
         // _id phải có mặt khi đi bằng cursor — nó là khoá lật trang.
-        if (!paths.includes('_id') && userSort) proj._id = 0;
+        if (!all && !paths.includes('_id') && userSort) proj._id = 0;
         const projection = JSON.stringify(proj);
         const effSort = userSort || JSON.stringify({ _id: 1 });
         return runExport<{ skip: number; lastId: unknown }>({
@@ -89,6 +95,7 @@ export default function ExportModal(props: ExportModalProps) {
 }
 
 export interface AggregateExportModalProps {
+  mode?: ExportMode;
   connectionId: string;
   db: string;
   coll: string;
@@ -115,8 +122,9 @@ export interface AggregateExportModalProps {
  */
 export function AggregateExportModal(props: AggregateExportModalProps) {
   const { connectionId, db, coll, pipeline, knownCount } = props;
+  const Dialog = props.mode === 'webhook' ? WebhookDialog : ExportDialog;
   return (
-    <ExportDialog
+    <Dialog
       target={`${db}.${coll}`}
       querySummary={props.querySummary}
       sortSummary="theo thứ tự đầu ra của pipeline"
