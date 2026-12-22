@@ -19,6 +19,7 @@
 //   POST { action:'run', doc, v, tool, mask?, prompt?, options? } → { ok, result: { id } }
 //   POST { action:'auto', doc, v, steps, ref? } → { ok, result: { id } }   (ref = { doc, v } ảnh kèm)   ("Làm giúp": chuỗi bước
 //        trợ lý lập — server tự tìm vùng rồi chạy lần lượt; poll như job thường)
+//   POST { action:'regions', doc, before, after } → { ok, result: [x0,y0,x1,y1][] }  (vùng đổi nhiều nhất, cho trợ lý kiểm)
 //   POST { action:'run.poll', id }          → { ok, result: JobView }
 //   POST { action:'run.cancel', id }        → { ok }
 //
@@ -30,7 +31,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { engineView, ensureRunning, installStart, packCancel, packDownload, stopEngine } from '@/lib/imageEngine';
 import {
-  basicApply, docGet, docOpen, docSave, docUpload, runAutoStart, runCancel, runMask, runPoll, runPreview, runStart, versionImage,
+  basicApply, changedRegions, docGet, docOpen, docSave, docUpload, runAutoStart, runCancel, runMask, runPoll, runPreview, runStart, versionImage,
 } from '@/lib/imageServer';
 
 export const runtime = 'nodejs';
@@ -50,7 +51,7 @@ export async function GET(req: NextRequest) {
     }
     const max = q.get('max');
     const op = q.get('op');
-    const img = await versionImage(q.get('doc'), q.get('v'), { max: max ? Number(max) : undefined, op, grid: q.get('grid') === '1' });
+    const img = await versionImage(q.get('doc'), q.get('v'), { max: max ? Number(max) : undefined, op, grid: q.get('grid') === '1', crop: q.get('crop') });
     // Phiên bản không bao giờ bị ghi đè (mỗi thao tác một số v mới) → cache mạnh.
     return image(img.data, img.type, 'private, max-age=31536000, immutable');
   } catch (e) {
@@ -104,6 +105,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, result: await runStart(body ?? {}) });
       case 'auto':
         return NextResponse.json({ ok: true, result: await runAutoStart(body ?? {}) });
+      case 'regions':
+        return NextResponse.json({ ok: true, result: await changedRegions(body?.doc, body?.before, body?.after) });
       case 'run.poll':
         return NextResponse.json({ ok: true, result: runPoll(body?.id) });
       case 'run.cancel':

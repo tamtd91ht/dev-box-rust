@@ -24,7 +24,7 @@ import { ask, poll } from '../lib/aiChatServer';
 import type { AutoStep } from '../lib/image';
 import { autoPlanQuestion, autoReviewQuestion, parseAutoPlan, parseAutoVerdict, type AutoPlan } from '../lib/imageAssist';
 import { engineBusy, engineView, foreignEnginePid, isInstalled, stopEngine } from '../lib/imageEngine';
-import { _readVersion, docOpen, runAutoStart, runPoll, versionImage } from '../lib/imageServer';
+import { _readVersion, changedRegions, docOpen, runAutoStart, runPoll, versionImage } from '../lib/imageServer';
 
 const arg = (k: string): string | undefined => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const flag = (k: string): boolean => process.argv.includes(`--${k}`);
@@ -54,8 +54,8 @@ async function makeScene(file: string): Promise<void> {
 type Att = { kind: 'image'; name: string; mediaType: string; data: string };
 
 /** Ảnh đính kèm cho trợ lý — cùng cỡ (1024) và cùng đường (`versionImage`) với app. */
-async function att(doc: string, v: number, name: string, grid = false): Promise<Att> {
-  const img = await versionImage(doc, v, { max: 1024, grid });
+async function att(doc: string, v: number, name: string, grid = false, crop?: number[]): Promise<Att> {
+  const img = await versionImage(doc, v, { max: 1024, grid, crop: crop?.join(',') });
   return { kind: 'image', name, mediaType: img.type, data: img.data.toString('base64') };
 }
 
@@ -173,10 +173,14 @@ async function main(): Promise<void> {
   if (final === null) failed = true;
   else if (!given && !flag('no-review')) {
     const t0 = Date.now();
-    const answer = await askAssistant(autoReviewQuestion(wish, plan.steps, refs.length, lastNote),
-      [await att(doc.id, 0, 'truoc.jpg'), await att(doc.id, final, 'sau.jpg'), await att(doc.id, final, 'sau-luoi.jpg', true), ...refAtt]);
+    // Như app: thêm ảnh cận cảnh trước / sau của vùng đổi nhiều nhất (độ phân giải gốc).
+    const regs = (await changedRegions(doc.id, 0, final)).slice(0, 2);
+    const close: Att[] = [];
+    for (const [i, c] of regs.entries()) close.push(await att(doc.id, 0, `truoc-can-${i + 1}.jpg`, false, c), await att(doc.id, final, `sau-can-${i + 1}.jpg`, false, c));
+    const answer = await askAssistant(autoReviewQuestion(wish, plan.steps, refs.length, lastNote, regs.length),
+      [await att(doc.id, 0, 'truoc.jpg'), await att(doc.id, final, 'sau.jpg'), await att(doc.id, final, 'sau-luoi.jpg', true), ...close, ...refAtt]);
     const verdict = parseAutoVerdict(answer);
-    console.log(`\nTrợ lý kiểm sau ${((Date.now() - t0) / 1000).toFixed(1)}s: ${verdict.ok ? 'ĐẠT' : 'CHƯA ĐẠT'} — ${verdict.review}`);
+    console.log(`\nTrợ lý kiểm sau ${((Date.now() - t0) / 1000).toFixed(1)}s: ${verdict.ok ? 'ĐẠT' : 'CHƯA ĐẠT'}${verdict.score !== null ? ` (${verdict.score}/10)` : ''} — ${verdict.review}`);
     if (!verdict.ok && verdict.steps.length) {
       console.log(`Chạy lại với kế hoạch đã sửa:\n${JSON.stringify(verdict.steps)}\n`);
       const again = await runPlan(verdict.steps, 2);

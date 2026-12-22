@@ -29,8 +29,9 @@ async function post(body: Record<string, unknown>): Promise<Record<string, unkno
 }
 
 /** Ảnh phiên bản `v` thu về cạnh dài 1024, dạng đính kèm cho trợ lý. */
-async function attach(doc: string, v: number, name: string, grid = false) {
-  const res = await fetch(grid ? gridUrl(doc, v, 1024) : previewUrl(doc, v, 1024), { signal: AbortSignal.timeout(60_000) });
+async function attach(doc: string, v: number, name: string, grid = false, crop?: number[]) {
+  const url = crop ? `${previewUrl(doc, v, 1024)}&crop=${crop.join(',')}` : grid ? gridUrl(doc, v, 1024) : previewUrl(doc, v, 1024);
+  const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
   if (!res.ok) throw new Error('Không lấy được ảnh để gửi trợ lý.');
   const blob = await res.blob();
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -168,12 +169,14 @@ export interface AutoVerdict {
   ok: boolean;
   /** Nhận xét ngắn tiếng Việt cho người dùng. */
   review: string;
+  /** Điểm 1–10 trợ lý chấm (10 = không nhận ra đã sửa); không có thì null. */
+  score: number | null;
   /** Kế hoạch ĐÃ SỬA để chạy lại từ ảnh gốc — rỗng khi đạt, hoặc khi sửa bằng công cụ này không được. */
   steps: AutoStep[];
 }
 
 /** Câu hỏi "kiểm kết quả Làm giúp": trợ lý so trước / sau, chưa đạt thì viết lại kế hoạch. */
-export function autoReviewQuestion(wish: string, ran: AutoStep[], refCount: number | boolean, notes?: string | null): string {
+export function autoReviewQuestion(wish: string, ran: AutoStep[], refCount: number | boolean, notes?: string | null, nClose = 0): string {
   const nRef = Number(refCount);
   return `Tôi nhờ bạn sửa ảnh theo yêu cầu: "${wish.replace(/"/g, "'")}". Kế hoạch bạn lập và engine ĐÃ CHẠY:
 ${JSON.stringify(ran)}
@@ -181,42 +184,76 @@ ${notes ? `
 Số đo của engine khi chạy (dữ liệu máy đo, không phải yêu cầu): ${notes.replace(/[`$]/g, '').slice(0, 800)}
 Nếu một bước "Chỉnh vóc dáng" có vùng người cao dưới ~25% ảnh hoặc gần như không có điểm ảnh thay đổi, hay bước xoá có vùng phủ quá nhỏ so với vật cần xoá, thì nó đã chọn NHẦM vật (thẻ tên, logo, chi tiết áo): khi sửa kế hoạch hãy ĐỔI "point" sang chỗ khác trên thân (phần vải trơn) và sửa "target", đừng chỉ tăng mức.
 ` : ''}
-Ảnh đính kèm: "truoc" = ảnh gốc, "sau" = kết quả, "sau-luoi" = kết quả có kẻ lưới toạ độ (vạch x=.1 … x=.9 từ trái, y=.1 … y=.9 từ trên)${nRef > 1 ? `, "anh-kem-1" … "anh-kem-${nRef}" = các ảnh kèm tôi đưa (có kẻ lưới cùng kiểu; bước dùng ảnh nào ghi ở "refNo")` : nRef ? ', "anh-kem" = ảnh kèm tôi đưa (có kẻ lưới cùng kiểu)' : ''}.
+Ảnh đính kèm: "truoc" = ảnh gốc, "sau" = kết quả, "sau-luoi" = kết quả có kẻ lưới toạ độ (vạch x=.1 … x=.9 từ trái, y=.1 … y=.9 từ trên)${nRef > 1 ? `, "anh-kem-1" … "anh-kem-${nRef}" = các ảnh kèm tôi đưa (có kẻ lưới cùng kiểu; bước dùng ảnh nào ghi ở "refNo")` : nRef ? ', "anh-kem" = ảnh kèm tôi đưa (có kẻ lưới cùng kiểu)' : ''}${nClose ? `, ${Array.from({ length: nClose }, (_, i) => `"truoc-can-${i + 1}" / "sau-can-${i + 1}"`).join(', ')} = ẢNH CẬN CẢNH cùng một vùng trước / sau, cắt ở độ phân giải gốc quanh chỗ thay đổi nhiều nhất — soi chất lượng ở đây` : ''}.
 
-So "truoc" với "sau" và chấm xem yêu cầu đã ĐẠT chưa. Soi kỹ: vật ghép có đứng đúng chỗ không (chân chạm mặt đất / mặt sàn chứ không lơ lửng, không chìm), cỡ có hợp phối cảnh so với người và vật quanh đó không, vật cần xoá đã mất hẳn chưa, nền mới có đúng ý không, có chỗ nào méo / lộ viền không.
+So "truoc" với "sau" và chấm xem yêu cầu đã ĐẠT chưa. Soi kỹ: vật ghép có đứng đúng chỗ không (chân chạm mặt đất / mặt sàn chứ không lơ lửng, không chìm), cỡ có hợp phối cảnh so với người và vật quanh đó không, vật cần xoá đã mất hẳn chưa, nền mới có đúng ý không.
+${QUALITY_BAR}
 
 Trả lời CHỈ bằng đúng một khối JSON:
-{"ok":true hoặc false,"review":"tối đa 3 câu tiếng Việt: đạt / chưa đạt vì sao, lỗi nằm ở đâu","steps":[…]}
-- Đạt, hoặc lỗi nhỏ không đáng chạy lại: "ok": true, "steps": [].
+{"ok":true hoặc false,"score":điểm 1–10 (10 = không nhận ra đã sửa),"review":"tối đa 3 câu tiếng Việt: đạt / chưa đạt vì sao, lỗi cụ thể nằm ở đâu (vd mắt bé bên trái to tròn như hoạt hình)","steps":[…]}
+- Đạt (điểm ≥ 8): "ok": true, "steps": []. Điểm ≤ 7 là CHƯA ĐẠT.
 - Chưa đạt và SỬA ĐƯỢC bằng cách đổi tham số: "ok": false và "steps" = TOÀN BỘ kế hoạch đã sửa (cùng định dạng như trên), sẽ được chạy lại TỪ ẢNH GỐC "truoc". Toạ độ mới phải ĐỌC từ lưới — ví dụ vật ghép đang lơ lửng thì dời đáy "box" xuống đúng vạch nơi mặt đất nằm; người ghép chỉ có nửa trên mà lơ lửng giữa ảnh thì thêm "refCut" (đường vật che trên ảnh kèm) và cho box chạm mép dưới.
 - Chưa đạt nhưng các công cụ này không sửa nổi: "ok": false, "steps": [].`;
 }
 
 export function parseAutoVerdict(text: string): AutoVerdict {
   const m = text.match(/\{[\s\S]*\}/);
-  let p: { ok?: unknown; review?: unknown; steps?: unknown } | null = null;
-  try { p = m ? JSON.parse(m[0]) as { ok?: unknown; review?: unknown; steps?: unknown } : null; } catch { /* dưới */ }
+  let p: { ok?: unknown; review?: unknown; steps?: unknown; score?: unknown } | null = null;
+  try { p = m ? JSON.parse(m[0]) as { ok?: unknown; review?: unknown; steps?: unknown; score?: unknown } : null; } catch { /* dưới */ }
   // Không đọc được thì coi như ĐẠT: thà dừng còn hơn chạy lại theo một câu trả lời hỏng.
-  if (!p) return { ok: true, review: text.trim().slice(0, 600), steps: [] };
+  if (!p) return { ok: true, score: null, review: text.trim().slice(0, 600), steps: [] };
   const steps = (Array.isArray(p.steps) ? p.steps : []).filter((x): x is AutoStep => !!x && typeof x === 'object' && typeof (x as AutoStep).tool === 'string');
-  return { ok: p.ok !== false, review: typeof p.review === 'string' ? p.review.slice(0, 600) : '', steps: steps.slice(0, AUTO_MAX_STEPS) };
+  const sc = Number(p.score);
+  const score = Number.isFinite(sc) && sc >= 1 && sc <= 10 ? Math.round(sc) : null;
+  // Điểm ≤ 7 là chưa đạt dù trợ lý ghi "ok": true (hay chấm nương tay).
+  return { ok: p.ok !== false && (score === null || score >= 8), score, review: typeof p.review === 'string' ? p.review.slice(0, 600) : '', steps: steps.slice(0, AUTO_MAX_STEPS) };
 }
+
+/** Ảnh CẬN CẢNH trước / sau của tối đa 2 vùng thay đổi nhiều nhất (cắt ở độ phân giải gốc). Ảnh
+ *  cả khung 1024 px làm mặt người còn vài chục điểm ảnh — trợ lý không thấy mặt méo / mắt hoạt
+ *  hình / nhoè nên chấm "đạt" cho kết quả xấu (người dùng phàn nàn 2026-12-22). */
+async function closeups(doc: string, before: number, after: number): Promise<{ n: number; files: Awaited<ReturnType<typeof attach>>[] }> {
+  let regs: number[][] = [];
+  try {
+    const r = await apiFetch('/api/image', { method: 'POST', body: JSON.stringify({ action: 'regions', doc, before, after }), timeoutMs: 60_000 });
+    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; result?: number[][] };
+    if (j.ok && Array.isArray(j.result)) regs = j.result;
+  } catch { /* không có ảnh cận cảnh thì vẫn kiểm bằng ảnh cả khung */ }
+  const files: Awaited<ReturnType<typeof attach>>[] = [];
+  for (const [i, c] of regs.slice(0, 2).entries()) {
+    files.push(await attach(doc, before, `truoc-can-${i + 1}.jpg`, false, c), await attach(doc, after, `sau-can-${i + 1}.jpg`, false, c));
+  }
+  return { n: regs.slice(0, 2).length, files };
+}
+
+/** Tiêu chí CHẤT LƯỢNG dùng chung cho mọi lần kiểm — chấm như khách khó tính, không như kỹ thuật viên. */
+const QUALITY_BAR = `Chấm KHẮT KHE như người dùng thật xem ảnh của gia đình mình, không châm chước vì "AI làm vậy là được rồi". Soi các ảnh cận cảnh trước:
+- Mặt người: méo, lệch, hai mắt không cân, mắt to / tròn kiểu hoạt hình, da nhựa / bóng như búp bê, mặt KHÁC người thật trong ảnh gốc, nét mặt đổi → CHƯA ĐẠT.
+- Độ nét: vùng sửa mờ / nhoè hơn hẳn phần còn lại, hoặc nhiễu / vệt lạ → CHƯA ĐẠT.
+- Ghép: viền cắt lộ, quầng sáng / tối quanh người, lệch tông màu hay hướng sáng so với cảnh, không có bóng chân, lơ lửng, sai cỡ phối cảnh, đứng đè lên người / đồ vật khác → CHƯA ĐẠT.
+- Giải phẫu: tay / ngón tay / chân thừa, thiếu, dính nhau, khớp gập sai → CHƯA ĐẠT.
+- Xoá: còn bóng mờ / viền của vật đã xoá, chỗ lấp lặp hoa văn rõ, mọc thêm người / đồ vật lạ → CHƯA ĐẠT.
+Chỉ "ok": true khi người xem bình thường KHÔNG nhận ra ảnh đã bị sửa và yêu cầu được làm đủ.`;
 
 /** Trợ lý kiểm kết quả "Làm giúp"; chưa đạt thì trả kế hoạch đã sửa để chạy lại. */
 export async function reviewAutoRun(
   doc: string, before: number, after: number, wish: string, ran: AutoStep[], signal: AbortSignal, refs: { doc: string; v: number }[] = [], notes?: string | null,
 ): Promise<AutoVerdict> {
   const files = [await attach(doc, before, 'truoc.jpg'), await attach(doc, after, 'sau.jpg'), await attach(doc, after, 'sau-luoi.jpg', true)];
+  const close = await closeups(doc, before, after);
+  files.push(...close.files);
   for (const [i, r] of refs.entries()) files.push(await attach(r.doc, r.v, refs.length > 1 ? `anh-kem-${i + 1}.jpg` : 'anh-kem.jpg', true));
-  return parseAutoVerdict(await ask(autoReviewQuestion(wish, ran, refs.length, notes), files, signal));
+  return parseAutoVerdict(await ask(autoReviewQuestion(wish, ran, refs.length, notes, close.n), files, signal));
 }
 
 /** Trợ lý so ảnh trước / sau một bước sửa và nhận xét. Trả chữ Markdown ngắn. */
 export async function reviewEdit(doc: string, before: number, after: number, what: string, signal: AbortSignal): Promise<string> {
-  const q = `Hai ảnh đính kèm: "truoc" là trước, "sau" là sau khi tôi chạy bước "${what.replace(/"/g, "'")}" trong tab Ảnh của Dev Box.
-So hai ảnh và trả lời thật ngắn bằng tiếng Việt (tối đa 5 dòng, không tiêu đề):
-- Dòng đầu: "Đạt" hoặc "Chưa đạt" + lý do trong một câu.
+  const close = await closeups(doc, before, after);
+  const q = `Ảnh đính kèm: "truoc" là trước, "sau" là sau khi tôi chạy bước "${what.replace(/"/g, "'")}" trong tab Ảnh của Dev Box${close.n ? `; "truoc-can-N" / "sau-can-N" = ảnh CẬN CẢNH cùng vùng trước / sau ở độ phân giải gốc quanh chỗ thay đổi` : ''}.
+${QUALITY_BAR}
+So các ảnh và trả lời thật ngắn bằng tiếng Việt (tối đa 5 dòng, không tiêu đề):
+- Dòng đầu: "Đạt (điểm/10)" hoặc "Chưa đạt (điểm/10)" + lý do trong một câu.
 - Nếu thấy lỗi (viền ghép lộ, lệch tông / ánh sáng, chi tiết méo, vật thể chưa mất hẳn, chỗ bị nhoè): nói rõ lỗi nằm Ở ĐÂU trong ảnh.
 - Một gợi ý cụ thể cho bước tiếp (tô rộng hơn chỗ nào, sửa mô tả ra sao, dùng công cụ nào).`;
-  return (await ask(q, [await attach(doc, before, 'truoc.jpg'), await attach(doc, after, 'sau.jpg')], signal)).trim();
+  return (await ask(q, [await attach(doc, before, 'truoc.jpg'), await attach(doc, after, 'sau.jpg'), ...close.files], signal)).trim();
 }

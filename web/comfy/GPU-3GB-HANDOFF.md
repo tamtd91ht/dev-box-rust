@@ -193,7 +193,9 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
 
 **HƯỚNG CHÍNH từ 2026-12-22 — "Vẽ bằng OpenAI":** người dùng không hài lòng với mọi bước vẽ trên máy và
 chọn OpenAI cho MỌI bước vẽ (xoá, vẽ lại vùng, đổi tư thế; `cloudRegionEdit` trong lib/imageServer.ts).
-Đo 2 ảnh: bỏ mũ và bé giã cối → đứng đều đạt. Xoá vùng rất lớn (2 bé ngồi, 28% + 16% ảnh) bằng
+Đo 2 ảnh: bé giã cối → đứng đạt. Bỏ mũ: tưởng đạt khi nhìn cả khung, nhưng trợ lý kiểm có ảnh cận
+cảnh (2026-12-22) chỉ ra bé gái đeo khuyên tai thành bé trai tóc húi cua, mất khuyên tai, còn quai
+mũ (5/10) → đã dặn thêm trong câu lệnh OpenAI, CHƯA đo lại. Bài học: luôn soi ảnh cận cảnh. Xoá vùng rất lớn (2 bé ngồi, 28% + 16% ảnh) bằng
 OpenAI đo 2026-12-22: sạch, kệ + sàn đúng, không người / đồ lạ; cả lượt tách 2 bé → 2 ảnh đứng 585 s
 (trên máy: 1555 s). Bé 1 đứng che người bên cạnh (khung trợ lý chọn) → ĐÃ SỬA: người ghép đè > 8% người có sẵn thì
 trượt ngang (đo: 26% → 3%). Hoà mép người ghép khi tick OpenAI: `cloudBlend` (dải viền + sàn dưới chân,

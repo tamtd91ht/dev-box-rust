@@ -206,11 +206,21 @@ export async function basicApply(id: unknown, v: unknown, opIn: unknown): Promis
 }
 
 /** Ảnh để hiển thị: phiên bản nguyên bản, hoặc bản xem trước (thu nhỏ + áp `op`). */
-export async function versionImage(id: unknown, v: unknown, opts: { max?: number; op?: string | null; grid?: boolean }): Promise<{ data: Buffer; type: string }> {
+export async function versionImage(id: unknown, v: unknown, opts: { max?: number; op?: string | null; grid?: boolean; crop?: string | null }): Promise<{ data: Buffer; type: string }> {
   const { ver, file } = await versionOf(id, v);
-  if (!opts.max && !opts.op && !opts.grid) return { data: await fs.readFile(file), type: 'image/png' };
+  if (!opts.max && !opts.op && !opts.grid && !opts.crop) return { data: await fs.readFile(file), type: 'image/png' };
   let img = sharp(file, { limitInputPixels: MAX_PIXELS });
   let w = ver.w, h = ver.h;
+  // crop = "x0,y0,x1,y1" (0..1): cắt vùng ở ĐỘ PHÂN GIẢI GỐC trước khi thu nhỏ — ảnh cận cảnh
+  // cho trợ lý kiểm kết quả (cả khung 1024 px thì mặt người chỉ vài chục điểm ảnh, không thấy méo).
+  if (opts.crop) {
+    const c = opts.crop.split(',').map(Number);
+    if (c.length !== 4 || c.some((x) => !Number.isFinite(x))) throw new Error('crop sai định dạng.');
+    const x0 = Math.max(0, Math.min(w - 1, Math.round(c[0] * w))), y0 = Math.max(0, Math.min(h - 1, Math.round(c[1] * h)));
+    const cw = Math.max(1, Math.min(w - x0, Math.round((c[2] - c[0]) * w))), ch = Math.max(1, Math.min(h - y0, Math.round((c[3] - c[1]) * h)));
+    img = sharp(await img.extract({ left: x0, top: y0, width: cw, height: ch }).png({ compressionLevel: 1 }).toBuffer());
+    w = cw; h = ch;
+  }
   const max = Math.min(4096, Math.max(64, Number(opts.max) || 1600));
   if (Math.max(w, h) > max) {
     const k = max / Math.max(w, h);
@@ -244,6 +254,50 @@ export async function versionImage(id: unknown, v: unknown, opts: { max?: number
   return ver.alpha
     ? { data: await img.png({ compressionLevel: 1 }).toBuffer(), type: 'image/png' }
     : { data: await img.jpeg({ quality: 88 }).toBuffer(), type: 'image/jpeg' };
+}
+
+/** Tối đa 2 vùng THAY ĐỔI NHIỀU NHẤT giữa hai phiên bản cùng cỡ (0..1, đã nới, gần vuông) — để
+ *  gửi trợ lý ảnh cận cảnh khi kiểm kết quả. Khác cỡ (cắt / đổi cỡ) thì không có vùng nào. */
+export async function changedRegions(id: unknown, before: unknown, after: unknown): Promise<[number, number, number, number][]> {
+  const a = await versionOf(id, before), b = await versionOf(id, after);
+  if (a.ver.w !== b.ver.w || a.ver.h !== b.ver.h) return [];
+  const k = 384 / Math.max(a.ver.w, a.ver.h), W = Math.max(8, Math.round(a.ver.w * k)), H = Math.max(8, Math.round(a.ver.h * k));
+  const rd = (f: string) => sharp(f, { limitInputPixels: MAX_PIXELS }).removeAlpha().resize(W, H, { fit: 'fill' }).raw().toBuffer();
+  const [pa, pb] = await Promise.all([rd(a.file), rd(b.file)]);
+  const C = 12, gw = Math.ceil(W / C), gh = Math.ceil(H / C), cnt = new Float32Array(gw * gh);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 3;
+    if (Math.abs(pa[i] - pb[i]) + Math.abs(pa[i + 1] - pb[i + 1]) + Math.abs(pa[i + 2] - pb[i + 2]) > 45) cnt[Math.floor(y / C) * gw + Math.floor(x / C)]++;
+  }
+  const on = Array.from(cnt, (n) => n > C * C * 0.12);
+  const seen = new Uint8Array(gw * gh), groups: { n: number; x0: number; y0: number; x1: number; y1: number }[] = [];
+  for (let s0 = 0; s0 < on.length; s0++) {
+    if (!on[s0] || seen[s0]) continue;
+    const g = { n: 0, x0: gw, y0: gh, x1: -1, y1: -1 }, st = [s0];
+    seen[s0] = 1;
+    while (st.length) {
+      const c = st.pop()!, cx = c % gw, cy = (c - cx) / gw;
+      g.n++; g.x0 = Math.min(g.x0, cx); g.x1 = Math.max(g.x1, cx); g.y0 = Math.min(g.y0, cy); g.y1 = Math.max(g.y1, cy);
+      // Nối cả ô cách 1 ô (vùng sửa hay lốm đốm) — 8 hướng, bán kính 2.
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const nx = cx + dx, ny = cy + dy, q = ny * gw + nx;
+        if (nx >= 0 && ny >= 0 && nx < gw && ny < gh && on[q] && !seen[q]) { seen[q] = 1; st.push(q); }
+      }
+    }
+    if (g.n >= 2) groups.push(g);
+  }
+  groups.sort((p, q) => q.n - p.n);
+  return groups.slice(0, 2).map((g) => {
+    let x0 = g.x0 * C / W, y0 = g.y0 * C / H, x1 = Math.min(1, (g.x1 + 1) * C / W), y1 = Math.min(1, (g.y1 + 1) * C / H);
+    // Nới 12% + tối thiểu 18% cạnh ảnh, rồi kéo gần vuông (theo điểm ảnh thật).
+    const pad = 0.12 * Math.max(x1 - x0, y1 - y0);
+    x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+    const wpx = (x1 - x0) * a.ver.w, hpx = (y1 - y0) * a.ver.h, side = Math.max(wpx, hpx, 0.18 * Math.min(a.ver.w, a.ver.h));
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hw = Math.min(0.5, side / a.ver.w / 2), hh = Math.min(0.5, side / a.ver.h / 2);
+    const nx0 = Math.max(0, Math.min(1 - 2 * hw, cx - hw)), ny0 = Math.max(0, Math.min(1 - 2 * hh, cy - hh));
+    const r = (x: number) => Math.round(x * 1000) / 1000;
+    return [r(nx0), r(ny0), r(nx0 + 2 * hw), r(ny0 + 2 * hh)] as [number, number, number, number];
+  });
 }
 
 // ── Lưu ra file ──────────────────────────────────────────────────────────────
@@ -1843,7 +1897,9 @@ async function cloudRegionEdit(job: Job, step: AutoStep, v: number, maskPng: Buf
   const desc = (step.prompt ?? '').trim();
   const prompt = step.tool === 'remove'
     ? `Remove ${step.target ? `the ${step.target}` : 'the object'} in the masked area completely. Fill that area with exactly what would naturally be behind it${desc ? ` (${desc})` : ''}, continuing the surrounding lines, textures and lighting. Do not add any person, animal or new object. Keep everything outside the masked area exactly the same. Photorealistic.`
-    : `${desc || 'Repaint the masked area naturally'}. Change only the masked area; keep every person's face, eyes, identity, age and expression exactly the same as in the photo, same lighting and camera. Photorealistic, no cartoon or painting style.`;
+    : `${desc || 'Repaint the masked area naturally'}.${step.target && step.tool === 'inpaint' ? ` Remove every part of the ${step.target}, including any strap or string.` : ''} Change only the masked area; keep every person's face, eyes, identity, apparent gender, age and expression exactly the same as in the photo, and keep their earrings, jewelry and other small details. Any hair that becomes visible must suit this same person (length and style plausible for them, not a different haircut that changes how they look). Same lighting and camera. Photorealistic, no cartoon or painting style.`;
+  // Đo 2026-12-22 (trợ lý kiểm có ảnh cận cảnh): bỏ mũ bằng OpenAI biến bé gái đeo khuyên tai thành bé trai
+  // tóc húi cua, mất khuyên tai, quai mũ còn dưới cằm — câu cũ chỉ dặn "giữ mặt".
   job.stage = 'Gửi vùng ảnh lên OpenAI để vẽ';
   const out = await imageEdit('', crop, prompt, size, omask);
   // Dán lại chỉ trong vùng, mép mềm.

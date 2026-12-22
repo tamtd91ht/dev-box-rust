@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › Trợ lý tự kiểm kết quả kỹ hơn: ảnh cận cảnh + chấm khắt khe + điểm /10.** Bước kiểm sau
+  "Làm giúp" chỉ nhận ảnh cả khung 1024 px — mặt người còn vài chục điểm ảnh nên mắt hoạt hình / mặt
+  méo / đổi người đều lọt, chấm "đạt" cho ảnh xấu. Giờ server tìm tối đa 2 vùng đổi nhiều nhất
+  (`regions`, ảnh xem trước nhận `crop`) và gửi thêm cặp ảnh CẬN CẢNH trước / sau ở độ phân giải gốc;
+  tiêu chí chấm như khách khó tính (mặt méo / khác người, nhoè, viền ghép, tay chân, đồ lạ), kèm điểm
+  1–10 — dưới 8 là chưa đạt, tự sửa kế hoạch chạy lại (tối đa 2 lượt). Chưa đạt thì chat có nút
+  "↶ Hoàn tác lượt này" và gợi ý tick OpenAI nếu chưa tick. Chạy công cụ tay theo "Chỉ gợi ý cách
+  làm" xong cũng tự kiểm. Đo: ảnh bỏ mũ mắt hoạt hình → chưa đạt 3–4/10, chỉ đúng lỗi; bản bỏ mũ
+  bằng OpenAI trước đó tưởng đạt → 5/10, và đúng là hỏng (bé gái đeo khuyên tai thành bé trai tóc
+  húi cua, mất khuyên tai, còn quai mũ). Câu lệnh vẽ lại vùng của OpenAI giờ dặn giữ giới tính, tuổi,
+  khuyên tai / trang sức, tóc hợp người đó, bỏ cả quai / dây — chưa đo lại (engine app đang chạy).
 - **MongoDB · Elasticsearch: nút 📡 Gửi webhook — gửi (lại) webhook từ kết quả truy vấn.** Ca chính: hệ thống khách bị
   miss webhook, lọc ra các dòng thiếu rồi gửi lại. Nút nằm cạnh nút Xuất ở Truy vấn, Aggregate, Tìm nhanh, Console; dùng
   chung cách tải dữ liệu và nối bảng / index / biến / tab với hộp xuất Excel.

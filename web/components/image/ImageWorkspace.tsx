@@ -87,7 +87,7 @@ function dragRect(start: Rect, mode: string, a: { x: number; y: number }, p: { x
 /** Một lượt "Làm giúp" đang chạy: ảnh nguồn, yêu cầu, kế hoạch, ảnh kèm, lượt thứ mấy. */
 interface AutoRun { v: number; wish: string; steps: AutoStep[]; refs: { doc: string; v: number }[]; round: number; cloud?: boolean }
 /** Một tin nhắn trong khung chat Trợ lý (tin của người dùng hoặc trả lời của trợ lý / engine). */
-interface ChatMsg { id: number; who: 'me' | 'ai'; text: string; title?: string; lines?: string[]; tone?: 'err' | 'ok'; refs?: string[]; cloud?: boolean }
+interface ChatMsg { id: number; who: 'me' | 'ai'; text: string; title?: string; lines?: string[]; tone?: 'err' | 'ok'; refs?: string[]; cloud?: boolean; undoTo?: number }
 /** Số yêu cầu trước gửi kèm làm ngữ cảnh cho trợ lý (để hiểu "to hơn nữa", "làm lại bên trái"…). */
 const CHAT_CONTEXT = 4;
 /** Lịch sử chat lưu theo từng ảnh (localStorage), giữ tối đa CHAT_KEEP tin gần nhất. */
@@ -151,6 +151,9 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
   const chatSeq = useRef(0);
   const chatEnd = useRef<HTMLDivElement | null>(null);
   const say = useCallback((m: Omit<ChatMsg, 'id'>) => setChat((l) => [...l, { ...m, id: ++chatSeq.current }]), []);
+  /** Bấm "Chỉ gợi ý cách làm" rồi tự chạy công cụ → khi xong trợ lý TỰ kiểm kết quả (không chờ bấm). */
+  const reviewNext = useRef(false);
+  const reviewStepRef = useRef<((before: number, after: number, label: string) => void) | null>(null);
   useEffect(() => { chatEnd.current?.scrollIntoView({ block: 'nearest' }); }, [chat, assist.busy]);
   useEffect(() => {
     if (!doc) return;
@@ -406,6 +409,10 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
             say({ who: 'ai', tone: 'ok', title: `Xong trong ${j.seconds} giây — ${n} bước mới trong lịch sử`, text: j.note ?? '', lines: undefined });
           }
           if (jobKind.current === 'auto' && autoFrom.current) reviewAuto(autoFrom.current, j.version.v, j.note);
+          if (jobKind.current === 'tool' && reviewNext.current && lastRun.current) {
+            reviewNext.current = false;
+            reviewStepRef.current?.(lastRun.current.v, j.version.v, j.version.label);
+          }
         }
         return;
       }
@@ -652,6 +659,7 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
         lines: [plan.mask ? `🖌 ${plan.mask}` : '', plan.tool !== 'none' ? 'Đã mở sẵn công cụ và điền mô tả — xem lại, tô vùng nếu cần rồi bấm chạy.' : ''].filter(Boolean),
       });
       if (plan.tool === 'none' || locked) return;
+      reviewNext.current = true;
       // Điền sẵn, KHÔNG tự chạy: người dùng xem lại, tô vùng nếu cần, rồi bấm.
       setErr(null); setNote(null); setPickMode(false);
       setActive(plan.tool);
@@ -731,11 +739,16 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
     reviewAutoRun(doc.id, run.v, after, run.wish, run.steps, ac.signal, run.refs, notes).then(async (verdict) => {
       const retry = !verdict.ok && verdict.steps.length > 0 && run.round < AUTO_ROUNDS;
       setAssist((a) => ({ ...a, busy: null }));
+      const sc = verdict.score !== null ? ` (${verdict.score}/10)` : '';
       say({
-        who: 'ai', tone: verdict.ok ? 'ok' : undefined,
-        title: verdict.ok ? 'Trợ lý kiểm: đạt' : retry ? 'Trợ lý kiểm: chưa đạt — sửa kế hoạch và chạy lại' : 'Trợ lý kiểm: chưa đạt',
+        who: 'ai', tone: verdict.ok ? 'ok' : 'err',
+        title: verdict.ok ? `Trợ lý kiểm: đạt${sc}` : retry ? `Trợ lý kiểm: chưa đạt${sc} — sửa kế hoạch và chạy lại` : `Trợ lý kiểm: chưa đạt${sc}`,
         text: verdict.review,
-        lines: retry ? verdict.steps.map((st, i) => `${i + 1}. ${st.label || TOOLS.find((t) => t.id === st.tool)?.label || AUTO_LABELS[st.tool] || st.tool}`) : undefined,
+        lines: retry
+          ? verdict.steps.map((st, i) => `${i + 1}. ${st.label || TOOLS.find((t) => t.id === st.tool)?.label || AUTO_LABELS[st.tool] || st.tool}`)
+          : verdict.ok ? undefined
+            : [run.cloud ? 'Có thể nói rõ hơn chỗ sai rồi gửi lại, hoặc hoàn tác.' : 'Gợi ý: tick "Vẽ bằng OpenAI" rồi gửi lại — model trên máy vẽ người / mặt kém.'],
+        undoTo: !verdict.ok && !retry ? run.v : undefined,
       });
       if (retry) await startAuto({ ...run, steps: verdict.steps, round: run.round + 1 });
     }).catch((e: Error) => {
@@ -743,15 +756,25 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
       if (!/Đã dừng|abort/i.test(e.message)) say({ who: 'ai', tone: 'err', text: `Không kiểm được kết quả: ${e.message}` });
     });
   };
-  const askReview = () => {
-    if (!doc || !cur || hist.idx === 0) return;
+  /** Trợ lý so `before` với `after` (ảnh cả khung + cận cảnh vùng đổi) và nhận xét trong chat. */
+  const reviewStep = (before: number, after: number, label: string, asked: boolean) => {
+    if (!doc) return;
     const ac = new AbortController();
     assistAbort.current = ac;
     setAssist((s) => ({ ...s, busy: 'review', review: null, err: null }));
-    say({ who: 'me', text: '', title: `Nhận xét bước "${cur.label}"` });
-    reviewEdit(doc.id, hist.list[hist.idx - 1].v, cur.v, cur.label, ac.signal)
-      .then((review) => { setAssist((s) => ({ ...s, busy: null })); say({ who: 'ai', text: review }); })
+    if (asked) say({ who: 'me', text: '', title: `Nhận xét bước "${label}"` });
+    reviewEdit(doc.id, before, after, label, ac.signal)
+      .then((review) => {
+        setAssist((s) => ({ ...s, busy: null }));
+        const bad = /^\W*Chưa đạt/i.test(review);
+        say({ who: 'ai', tone: bad ? 'err' : /^\W*Đạt/i.test(review) ? 'ok' : undefined, title: asked ? undefined : `Trợ lý kiểm bước "${label}"`, text: review, undoTo: bad ? before : undefined });
+      })
       .catch((e: Error) => { setAssist((s) => ({ ...s, busy: null })); say({ who: 'ai', tone: 'err', text: /Đã dừng|abort/i.test(e.message) ? 'Đã dừng.' : e.message }); });
+  };
+  reviewStepRef.current = (b, a, label) => reviewStep(b, a, label, false);
+  const askReview = () => {
+    if (!doc || !cur || hist.idx === 0) return;
+    reviewStep(hist.list[hist.idx - 1].v, cur.v, cur.label, true);
   };
 
   // ── hiển thị ───────────────────────────────────────────────────────────────
@@ -942,6 +965,9 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
                     {m.title && <b>{m.title}</b>}
                     {m.text && <span>{m.text}</span>}
                     {m.lines?.map((l, k) => <span key={k} className="ie-msg-line">{l}</span>)}
+                    {m.undoTo !== undefined && hist.list.some((x) => x.v === m.undoTo) && cur?.v !== m.undoTo && (
+                      <button className="ie-link" disabled={locked} onClick={() => go(hist.list.findIndex((x) => x.v === m.undoTo))}>↶ Hoàn tác lượt này</button>
+                    )}
                     {(m.refs?.length || m.cloud) && (
                       <small>{[m.refs?.length ? `📎 ${m.refs.join(', ')}` : '', m.cloud ? 'Vẽ bằng OpenAI' : ''].filter(Boolean).join(' · ')}</small>
                     )}
