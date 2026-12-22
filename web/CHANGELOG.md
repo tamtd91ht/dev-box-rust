@@ -191,6 +191,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Xoá vật rất lớn: vẽ lại nền mạnh hơn để có kệ / sàn thật thay vì mảng nhoè.** Đo
+  2026-12-22: xoá bé ngồi gần máy (≥ 10% ảnh) trước kệ đồ chơi, bước vẽ lại nền ở 0,6 giữ mảng sương nâu
+  của LaMa (chi tiết trong vùng ~75–80% viền quanh, không có cấu trúc kệ). Giờ vùng ≥ 10% ảnh vẽ lại ở
+  0,85, câu tránh thêm "blurry, smudge, fog"; người mới do SD vẽ ra vẫn bị bước kiểm chặn (lùi về
+  LaMa). CHƯA đo (đang chạy).
 - **Ảnh › Xoá một người trong nhiều người: xoá đúng cả người; kiểm "người mới" không báo nhầm.** Đo
   2026-12-22 trên ca "tách 2 bạn ra, vẽ lại đứng": (1) xoá theo điểm trợ lý chỉ chỉ bắt 1% ảnh nên bé
   váy tím vẫn ngồi đó — ảnh ra có hai bé váy tím. Giờ khi có cả tên lẫn điểm, tìm MỌI người theo tên

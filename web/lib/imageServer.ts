@@ -2680,7 +2680,10 @@ async function executeAuto(job: Job): Promise<void> {
               prompt: step.prompt || 'empty background, natural continuation of the surroundings, no people',
               // Không cho model "điền" người / đồ vật mới vào chỗ trống (đo 2026-12-18: còn một
               // bóng tối hình đồ chơi trên kệ sau khi xoá bé trai).
-              options: { strength: 0.6, avoid: 'person, people, child, figure, silhouette, toy, object, dark shape, shadow' }, tag: `${tag}f`,
+              // Vùng RẤT lớn (≥ 10% ảnh, vd xoá người ngồi gần máy): ở 0,6 SD giữ mảng nhoè nâu xám của
+              // LaMa, không vẽ lại kệ / sàn phía sau (đo 2026-12-22). Vẽ mạnh hơn để có cấu trúc thật;
+              // người mới do SD vẽ ra bị bước kiểm dưới đây chặn.
+              options: { strength: big >= 0.1 ? 0.85 : 0.6, avoid: 'person, people, child, figure, silhouette, toy, object, dark shape, shadow, blurry, smudge, fog' }, tag: `${tag}f`,
             })).version;
             // SD đôi khi VẼ THÊM người mới vào chỗ vừa xoá dù đã dặn tránh (gặp 2026-12-21: xoá bé
             // ngồi → hiện một em bé tóc vàng lạ). Kiểm bằng SAM "person" trong lõi vùng xoá (co mép
