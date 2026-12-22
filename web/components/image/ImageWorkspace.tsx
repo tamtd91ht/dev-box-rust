@@ -86,6 +86,16 @@ function dragRect(start: Rect, mode: string, a: { x: number; y: number }, p: { x
 
 /** Một lượt "Làm giúp" đang chạy: ảnh nguồn, yêu cầu, kế hoạch, ảnh kèm, lượt thứ mấy. */
 interface AutoRun { v: number; wish: string; steps: AutoStep[]; refs: { doc: string; v: number }[]; round: number; cloud?: boolean }
+/** Một tin nhắn trong khung chat Trợ lý (tin của người dùng hoặc trả lời của trợ lý / engine). */
+interface ChatMsg { id: number; who: 'me' | 'ai'; text: string; title?: string; lines?: string[]; tone?: 'err' | 'ok'; refs?: string[]; cloud?: boolean }
+/** Số yêu cầu trước gửi kèm làm ngữ cảnh cho trợ lý (để hiểu "to hơn nữa", "làm lại bên trái"…). */
+const CHAT_CONTEXT = 4;
+/** Lịch sử chat lưu theo từng ảnh (localStorage), giữ tối đa CHAT_KEEP tin gần nhất. */
+const chatKey = (doc: string) => `devbox.image.chat.${doc}`;
+const CHAT_KEEP = 60;
+const loadChat = (doc: string): ChatMsg[] => {
+  try { const l = JSON.parse(localStorage.getItem(chatKey(doc)) ?? '[]'); return Array.isArray(l) ? l : []; } catch { return []; }
+};
 /** Số ảnh kèm tối đa cho một lượt "Làm giúp" (mỗi ảnh một người / nền). */
 const MAX_REFS = 3;
 /** Số lượt tối đa: 1 lượt chính + 1 lượt trợ lý tự sửa. */
@@ -137,6 +147,18 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
   const [wish, setWish] = useState('');
   const [assist, setAssist] = useState<{ busy: 'plan' | 'auto' | 'review' | null; plan: Plan | null; auto: AutoPlan | null; review: string | null; err: string | null }>({ busy: null, plan: null, auto: null, review: null, err: null });
   const assistAbort = useRef<AbortController | null>(null);
+  const [chat, setChat] = useState<ChatMsg[]>([]);
+  const chatSeq = useRef(0);
+  const chatEnd = useRef<HTMLDivElement | null>(null);
+  const say = useCallback((m: Omit<ChatMsg, 'id'>) => setChat((l) => [...l, { ...m, id: ++chatSeq.current }]), []);
+  useEffect(() => { chatEnd.current?.scrollIntoView({ block: 'nearest' }); }, [chat, assist.busy]);
+  useEffect(() => {
+    if (!doc) return;
+    try {
+      if (chat.length) localStorage.setItem(chatKey(doc.id), JSON.stringify(chat.slice(-CHAT_KEEP)));
+      else localStorage.removeItem(chatKey(doc.id));
+    } catch { /* hết chỗ lưu — chat vẫn còn trong phiên */ }
+  }, [chat, doc]);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -202,6 +224,9 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
 
   const adopt = useCallback((d: DocView) => {
     setDoc(d);
+    const saved = loadChat(d.id);
+    chatSeq.current = saved.reduce((n, m) => Math.max(n, m.id), 0);
+    setChat(saved);
     setHist({ list: d.versions, idx: d.versions.length - 1 });
     setSavedV(d.versions[d.versions.length - 1]?.v ?? null);
     setActive(null); setErr(null); setNote(null); setJob(null); setJobId(null); setSaveAs(null); setConfirmSave(false); setConfirmClose(false);
@@ -222,6 +247,7 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
     setSaveAs(null); setConfirmSave(false); setConfirmClose(false);
     setRefImgs([]);
     setAssist({ busy: null, plan: null, auto: null, review: null, err: null });
+    setChat([]); setWish('');
     lastRun.current = null; autoFrom.current = null;
     try { localStorage.removeItem(LAST_DOC); } catch { /* bỏ qua */ }
   };
@@ -364,7 +390,10 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
       setJob(j);
       if (j.status === 'done' || j.status === 'error' || j.status === 'cancelled') {
         setJobId(null);
-        if (j.status === 'error') setErr(j.error ?? 'Lỗi không rõ.');
+        if (j.status === 'error') {
+          setErr(j.error ?? 'Lỗi không rõ.');
+          if (jobKind.current === 'auto') say({ who: 'ai', tone: 'err', title: 'Chạy lỗi', text: j.error ?? 'Lỗi không rõ.' });
+        } else if (j.status === 'cancelled' && jobKind.current === 'auto') say({ who: 'ai', text: 'Đã dừng lượt chạy.' });
         else if (j.status === 'done' && jobKind.current === 'select') {
           loadMask(jobMaskUrl(j.id)).then(() => setNote('Đã chọn — tô thêm / xoá bớt nếu cần, rồi chạy công cụ.')).catch((e: Error) => setErr(e.message));
         } else if (j.status === 'done' && j.version) {
@@ -372,6 +401,10 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
           for (const ver of j.versions?.length ? j.versions : [j.version]) push(ver);
           clearMask();
           setNote(`Xong trong ${j.seconds} giây.${j.note ? ` ${j.note}` : ''}`);
+          if (jobKind.current === 'auto') {
+            const n = j.versions?.length ?? 1;
+            say({ who: 'ai', tone: 'ok', title: `Xong trong ${j.seconds} giây — ${n} bước mới trong lịch sử`, text: j.note ?? '', lines: undefined });
+          }
           if (jobKind.current === 'auto' && autoFrom.current) reviewAuto(autoFrom.current, j.version.v, j.note);
         }
         return;
@@ -381,7 +414,7 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
     void tick();
     return () => { stop = true; if (t) clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobId, push, clearMask, loadMask]);
+  }, [jobId, push, clearMask, loadMask, say]);
 
   const upQuality: 'fast' | 'best' = quality ?? (engine?.device === 'cuda' ? 'best' : 'fast');
   const runActive = async () => {
@@ -589,14 +622,35 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
   const onUp = () => { draw.current = null; cropDrag.current = null; pan.current = null; };
 
   // ── trợ lý ─────────────────────────────────────────────────────────────────
-  const askPlan = () => {
-    if (!doc || !cur || !wish.trim()) return;
+  /** Câu gửi trợ lý = yêu cầu mới + vài yêu cầu trước (ảnh hiện tại đã là kết quả của chúng). */
+  const withContext = (text: string) => {
+    const prev = chat.filter((m) => m.who === 'me' && m.text).slice(-CHAT_CONTEXT).map((m) => m.text);
+    return prev.length
+      ? `${text}\n\n(Ngữ cảnh — các yêu cầu trước trong cuộc trò chuyện này, ẢNH HIỆN TẠI ĐÃ LÀ KẾT QUẢ của chúng, đừng làm lại: ${prev.map((t, i) => `${i + 1}) ${t}`).join(' · ')})`
+      : text;
+  };
+  /** Gửi tin trong khung chat: `mode` = 'auto' (Làm giúp) hoặc 'plan' (Gợi ý cách làm). */
+  const send = (mode: 'auto' | 'plan') => {
+    const text = wish.trim();
+    if (!doc || !cur || !text || locked || assist.busy) return;
+    say({ who: 'me', text, refs: mode === 'auto' && refImgs.length ? refImgs.map((r) => r.name) : undefined, cloud: mode === 'auto' && cloud });
+    setWish('');
+    if (mode === 'auto') doAuto(text, withContext(text)); else askPlan(withContext(text));
+  };
+  const askPlan = (text: string) => {
+    if (!doc || !cur) return;
     const ac = new AbortController();
     assistAbort.current = ac;
     setAssist({ busy: 'plan', plan: null, auto: null, review: null, err: null });
     const ready = Object.fromEntries((engine?.tools ?? []).map((t) => [t.id, t.ready]));
-    planEdit(doc.id, cur.v, wish.trim(), ready, ac.signal).then((plan) => {
+    planEdit(doc.id, cur.v, text, ready, ac.signal).then((plan) => {
       setAssist({ busy: null, plan, auto: null, review: null, err: null });
+      say({
+        who: 'ai',
+        title: plan.tool === 'none' ? 'Chưa có công cụ phù hợp' : `Gợi ý: ${TOOLS.find((t) => t.id === plan.tool)?.label ?? BASIC.find((t) => t.id === plan.tool)?.label ?? plan.tool}`,
+        text: plan.why ?? '',
+        lines: [plan.mask ? `🖌 ${plan.mask}` : '', plan.tool !== 'none' ? 'Đã mở sẵn công cụ và điền mô tả — xem lại, tô vùng nếu cần rồi bấm chạy.' : ''].filter(Boolean),
+      });
       if (plan.tool === 'none' || locked) return;
       // Điền sẵn, KHÔNG tự chạy: người dùng xem lại, tô vùng nếu cần, rồi bấm.
       setErr(null); setNote(null); setPickMode(false);
@@ -608,7 +662,10 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
       const n = (x: unknown) => clamp(Math.round(Number(x) || 0), -100, 100);
       setAdj(plan.tool === 'adjust' ? { brightness: n(a.brightness), contrast: n(a.contrast), saturation: n(a.saturation), warmth: n(a.warmth), sharpen: n(a.sharpen) } : ADJ0);
       if (plan.prompt) setPrompt(plan.prompt);
-    }).catch((e: Error) => setAssist({ busy: null, plan: null, auto: null, review: null, err: e.message }));
+    }).catch((e: Error) => {
+      setAssist({ busy: null, plan: null, auto: null, review: null, err: null });
+      say({ who: 'ai', tone: 'err', text: /Đã dừng|abort/i.test(e.message) ? 'Đã dừng.' : e.message });
+    });
   };
   /** "Làm giúp": trợ lý lập chuỗi bước rồi engine TỰ CHẠY — tự tìm vùng, không
    *  cần tô. Đây là đường sửa-theo-câu-lệnh cho máy không chạy nổi Qwen. */
@@ -626,7 +683,7 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
     setRefBusy(true);
     setAssist((a) => ({ ...a, err: null }));
     imageApi.upload(f, name).then((d) => setRefImgs((l) => [...l, { doc: d.id, name: d.name }].slice(-MAX_REFS)))
-      .catch((e: Error) => setAssist((a) => ({ ...a, err: `Không nhận được ảnh kèm: ${e.message}` })))
+      .catch((e: Error) => say({ who: 'ai', tone: 'err', text: `Không nhận được ảnh kèm: ${e.message}` }))
       .finally(() => setRefBusy(false));
   };
   /** Gửi một kế hoạch cho engine chạy từ phiên bản `run.v`. */
@@ -640,20 +697,29 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
     setJob(null);
     setJobId(id);
   };
-  const doAuto = () => {
-    if (!doc || !cur || !wish.trim() || locked) return;
+  const doAuto = (text: string, asked: string) => {
+    if (!doc || !cur || locked) return;
     const ac = new AbortController();
     assistAbort.current = ac;
-    const from = { v: cur.v, wish: wish.trim(), refs: refImgs.map((r) => ({ doc: r.doc, v: 0 })), cloud };
+    const from = { v: cur.v, wish: text, refs: refImgs.map((r) => ({ doc: r.doc, v: 0 })), cloud };
     setErr(null); setNote(null);
     setAssist({ busy: 'auto', plan: null, auto: null, review: null, err: null });
     warmEngine();
     const ready: Record<string, boolean> = { ...Object.fromEntries((engine?.tools ?? []).map((t) => [t.id, t.ready])), cloud: from.cloud };
-    planAuto(doc.id, cur.v, cur.w, cur.h, from.wish, ready, ac.signal, from.refs).then(async (auto) => {
+    planAuto(doc.id, cur.v, cur.w, cur.h, asked, ready, ac.signal, from.refs).then(async (auto) => {
       setAssist({ busy: null, plan: null, auto, review: null, err: null });
+      say({
+        who: 'ai',
+        title: auto.steps.length === 0 ? 'Chưa làm tự động được' : `Kế hoạch — ${auto.steps.length} bước${auto.steps.length ? ', đang chạy…' : ''}`,
+        text: auto.why ?? '',
+        lines: auto.steps.map((st, i) => `${i + 1}. ${st.label || TOOLS.find((t) => t.id === st.tool)?.label || AUTO_LABELS[st.tool] || st.tool}${st.target ? ` (${st.target})` : ''}`),
+      });
       if (auto.steps.length === 0) return;
       await startAuto({ ...from, steps: auto.steps, round: 1 });
-    }).catch((e: Error) => setAssist((a) => ({ ...a, busy: null, err: e.message })));
+    }).catch((e: Error) => {
+      setAssist((a) => ({ ...a, busy: null }));
+      say({ who: 'ai', tone: 'err', text: /Đã dừng|abort/i.test(e.message) ? 'Đã dừng.' : e.message });
+    });
   };
   /** Trợ lý kiểm kết quả; chưa đạt mà sửa được thì chạy lại MỘT lần với kế hoạch
    *  đã sửa (từ ảnh gốc của lượt này). Lượt đầu vẫn nằm trong lịch sử. */
@@ -664,22 +730,28 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
     setAssist((a) => ({ ...a, busy: 'review', review: null, err: null }));
     reviewAutoRun(doc.id, run.v, after, run.wish, run.steps, ac.signal, run.refs, notes).then(async (verdict) => {
       const retry = !verdict.ok && verdict.steps.length > 0 && run.round < AUTO_ROUNDS;
-      setAssist((a) => ({
-        ...a, busy: null,
-        auto: retry ? { steps: verdict.steps, why: 'Trợ lý thấy chưa đạt nên đã sửa kế hoạch và chạy lại.' } : a.auto,
-        review: `${verdict.ok ? 'Đạt' : 'Chưa đạt'} — ${verdict.review}`,
-      }));
+      setAssist((a) => ({ ...a, busy: null }));
+      say({
+        who: 'ai', tone: verdict.ok ? 'ok' : undefined,
+        title: verdict.ok ? 'Trợ lý kiểm: đạt' : retry ? 'Trợ lý kiểm: chưa đạt — sửa kế hoạch và chạy lại' : 'Trợ lý kiểm: chưa đạt',
+        text: verdict.review,
+        lines: retry ? verdict.steps.map((st, i) => `${i + 1}. ${st.label || TOOLS.find((t) => t.id === st.tool)?.label || AUTO_LABELS[st.tool] || st.tool}`) : undefined,
+      });
       if (retry) await startAuto({ ...run, steps: verdict.steps, round: run.round + 1 });
-    }).catch((e: Error) => setAssist((a) => ({ ...a, busy: null, err: /Đã dừng/.test(e.message) ? null : e.message })));
+    }).catch((e: Error) => {
+      setAssist((a) => ({ ...a, busy: null }));
+      if (!/Đã dừng|abort/i.test(e.message)) say({ who: 'ai', tone: 'err', text: `Không kiểm được kết quả: ${e.message}` });
+    });
   };
   const askReview = () => {
     if (!doc || !cur || hist.idx === 0) return;
     const ac = new AbortController();
     assistAbort.current = ac;
     setAssist((s) => ({ ...s, busy: 'review', review: null, err: null }));
+    say({ who: 'me', text: '', title: `Nhận xét bước "${cur.label}"` });
     reviewEdit(doc.id, hist.list[hist.idx - 1].v, cur.v, cur.label, ac.signal)
-      .then((review) => setAssist((s) => ({ ...s, busy: null, review })))
-      .catch((e: Error) => setAssist((s) => ({ ...s, busy: null, err: e.message })));
+      .then((review) => { setAssist((s) => ({ ...s, busy: null })); say({ who: 'ai', text: review }); })
+      .catch((e: Error) => { setAssist((s) => ({ ...s, busy: null })); say({ who: 'ai', tone: 'err', text: /Đã dừng|abort/i.test(e.message) ? 'Đã dừng.' : e.message }); });
   };
 
   // ── hiển thị ───────────────────────────────────────────────────────────────
@@ -852,16 +924,36 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
 
           {cur && (
             <section className="ie-panel ie-assist">
-              <h4>✨ Trợ lý</h4>
-              <textarea className="input" rows={3} value={wish}
-                placeholder={'Muốn sửa gì? vd: bỏ cột điện bên trái · đổi nền thành bãi biển · ghép người trong ảnh kèm vào bên phải'}
-                onChange={(e) => setWish(e.target.value)}
-                onPaste={(e) => {
-                  // Dán ảnh vào ô này = đưa ảnh kèm (không thay ảnh đang sửa).
-                  const f = Array.from(e.clipboardData?.files ?? []).find((x) => x.type.startsWith('image/'));
-                  if (f) { e.preventDefault(); attachRef(f, f.name || 'anh-kem.png'); }
-                }}
-                onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) doAuto(); }} />
+              <div className="ie-chat-head">
+                <h4>✨ Trợ lý</h4>
+                {chat.length > 0 && !assist.busy && (
+                  <button className="ie-link" onClick={() => setChat([])} title="Xoá lịch sử trò chuyện (không đổi ảnh)">Cuộc trò chuyện mới</button>
+                )}
+              </div>
+              <div className="ie-chat" aria-live="polite">
+                {chat.length === 0 && (
+                  <p className="ie-chat-empty">
+                    Nói trợ lý muốn sửa gì, vd: <i>bỏ cột điện bên trái</i> · <i>đổi nền thành bãi biển</i> · <i>ghép người trong ảnh kèm vào bên phải</i>.
+                    Sau mỗi lượt có thể nói tiếp: <i>to hơn chút</i>, <i>dời sang trái</i>…
+                  </p>
+                )}
+                {chat.map((m) => (
+                  <div key={m.id} className={`ie-msg ${m.who}${m.tone ? ` ${m.tone}` : ''}`}>
+                    {m.title && <b>{m.title}</b>}
+                    {m.text && <span>{m.text}</span>}
+                    {m.lines?.map((l, k) => <span key={k} className="ie-msg-line">{l}</span>)}
+                    {(m.refs?.length || m.cloud) && (
+                      <small>{[m.refs?.length ? `📎 ${m.refs.join(', ')}` : '', m.cloud ? 'Vẽ bằng OpenAI' : ''].filter(Boolean).join(' · ')}</small>
+                    )}
+                  </div>
+                ))}
+                {(assist.busy || (running && jobKind.current === 'auto')) && (
+                  <div className="ie-msg ai busy">
+                    <span>{assist.busy === 'review' ? 'Đang kiểm kết quả…' : assist.busy === 'auto' ? 'Đang xem ảnh và lập kế hoạch…' : assist.busy === 'plan' ? 'Đang xem ảnh…' : 'Đang chạy — xem tiến độ phía trên…'}</span>
+                  </div>
+                )}
+                <div ref={chatEnd} />
+              </div>
               <input ref={refInput} type="file" accept="image/*" hidden
                 onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) attachRef(f, f.name); }} />
               {refImgs.map((r, i) => (
@@ -876,43 +968,35 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
                   (gặp 2026-12-22: ô này chỉ hiện khi có ảnh kèm → ca đó luôn vẽ trên máy, mặt méo). */}
               <label className="ie-cloud" title="Các bước cần VẼ (xoá người / vật, vẽ lại vùng như bỏ mũ, đổi tư thế) do OpenAI gpt-image vẽ — đẹp hơn nhiều so với model trên máy (card 3 GB). Mỗi bước gửi MỘT KHUNG quanh vùng cần vẽ ra OpenAI (tính phí); phần ảnh còn lại giữ nguyên điểm ảnh gốc. Bỏ tick = mọi thứ chạy trên máy.">
                 <input type="checkbox" checked={cloud} disabled={locked} onChange={(e) => setCloud(e.target.checked)} />
-                Vẽ bằng OpenAI (đẹp hơn nhiều) — <b>gửi khung ảnh quanh chỗ cần vẽ ra ngoài</b> (xoá, vẽ lại vùng, đổi tư thế; tính phí mỗi bước)
+                <span>Vẽ bằng OpenAI (đẹp hơn nhiều) — <b>gửi khung ảnh ra ngoài, tính phí mỗi bước</b></span>
               </label>
-              {refImgs.length < MAX_REFS && (
-                <button className="ie-link" disabled={refBusy || locked} onClick={() => refInput.current?.click()}
-                  title="Đưa thêm ảnh để lấy người / vật / nền từ đó (tối đa 3 — mỗi ảnh một người) — hoặc dán ảnh (Ctrl+V) vào ô trên">
-                  {refBusy ? 'Đang nhận ảnh…' : refImgs.length ? '＋ Thêm ảnh kèm (ghép thêm người)' : '＋ Ảnh kèm (người / nền muốn ghép vào)'}
-                </button>
-              )}
-              <div className="ie-row">
+              <div className="ie-compose">
+                <textarea className="input" rows={2} value={wish}
+                  placeholder={chat.length ? 'Nói tiếp…' : 'Muốn sửa gì?'}
+                  title="Enter để gửi · Shift+Enter xuống dòng · dán ảnh (Ctrl+V) = ảnh kèm"
+                  onChange={(e) => setWish(e.target.value)}
+                  onPaste={(e) => {
+                    // Dán ảnh vào ô này = đưa ảnh kèm (không thay ảnh đang sửa).
+                    const f = Array.from(e.clipboardData?.files ?? []).find((x) => x.type.startsWith('image/'));
+                    if (f) { e.preventDefault(); attachRef(f, f.name || 'anh-kem.png'); }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send('auto'); }
+                  }} />
                 {assist.busy
-                  ? <button className="ghost sm" onClick={() => assistAbort.current?.abort()}>Dừng ({assist.busy === 'review' ? 'đang kiểm kết quả' : assist.busy === 'auto' ? 'đang lập kế hoạch' : 'đang xem ảnh'}…)</button>
-                  : (
-                    <>
-                      {hist.idx > 0 && <button className="ghost sm" onClick={askReview} title="Trợ lý so bước này với bước trước và chỉ ra lỗi">Nhận xét kết quả</button>}
-                      <button className="ghost sm" disabled={!wish.trim() || locked} onClick={askPlan} title="Trợ lý xem ảnh, chọn công cụ và điền sẵn mô tả — bạn tự tô vùng rồi bấm chạy">Gợi ý cách làm</button>
-                      <button className="ie-cta" disabled={!wish.trim() || locked} onClick={doAuto} title="Trợ lý xem ảnh, lập các bước rồi TỰ CHẠY: tự tìm vùng cần sửa, không cần tô (Ctrl+Enter)">Làm giúp</button>
-                    </>
-                  )}
+                  ? <button className="ghost sm" onClick={() => assistAbort.current?.abort()}>Dừng</button>
+                  : <button className="ie-cta" disabled={!wish.trim() || locked} onClick={() => send('auto')} title="Trợ lý xem ảnh, lập các bước rồi TỰ CHẠY: tự tìm vùng cần sửa, không cần tô (Enter)">Làm giúp</button>}
               </div>
-              {assist.err && <p className="ie-err ie-muted" role="alert">{assist.err}</p>}
-              {assist.plan && (
-                <div className="ie-plan">
-                  <b>{assist.plan.tool === 'none' ? 'Chưa có công cụ phù hợp' : `→ ${TOOLS.find((t) => t.id === assist.plan!.tool)?.label ?? BASIC.find((t) => t.id === assist.plan!.tool)?.label ?? assist.plan.tool}`}</b>
-                  {assist.plan.why && <span>{assist.plan.why}</span>}
-                  {assist.plan.mask && <span>🖌 {assist.plan.mask}</span>}
-                </div>
-              )}
-              {assist.auto && (
-                <div className="ie-plan">
-                  <b>{assist.auto.steps.length === 0 ? 'Chưa làm tự động được' : `Kế hoạch — ${assist.auto.steps.length} bước`}</b>
-                  {assist.auto.steps.map((st, i) => (
-                    <span key={i}>{i + 1}. {st.label || TOOLS.find((t) => t.id === st.tool)?.label || AUTO_LABELS[st.tool] || st.tool}{st.target ? ` (${st.target})` : ''}</span>
-                  ))}
-                  {assist.auto.why && <span>{assist.auto.why}</span>}
-                </div>
-              )}
-              {assist.review && <div className="ie-plan">{assist.review}</div>}
+              <div className="ie-compose-tools">
+                {refImgs.length < MAX_REFS && (
+                  <button className="ie-link" disabled={refBusy || locked} onClick={() => refInput.current?.click()}
+                    title="Đưa thêm ảnh để lấy người / vật / nền từ đó (tối đa 3 — mỗi ảnh một người) — hoặc dán ảnh (Ctrl+V) vào ô chat">
+                    {refBusy ? 'Đang nhận ảnh…' : refImgs.length ? '＋ Ảnh kèm' : '📎 Ảnh kèm'}
+                  </button>
+                )}
+                <button className="ie-link" disabled={!wish.trim() || locked || !!assist.busy} onClick={() => send('plan')} title="Trợ lý xem ảnh, chọn công cụ và điền sẵn mô tả — bạn tự tô vùng rồi bấm chạy">Chỉ gợi ý cách làm</button>
+                {hist.idx > 0 && <button className="ie-link" disabled={!!assist.busy} onClick={askReview} title="Trợ lý so bước này với bước trước và chỉ ra lỗi">Nhận xét kết quả</button>}
+              </div>
             </section>
           )}
 

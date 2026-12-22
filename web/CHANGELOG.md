@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › Trợ lý thành khung chat có lịch sử.** Trước chỉ có một ô nhập, kết quả lượt trước bị thay
+  bằng lượt sau, khó theo dõi. Giờ mỗi yêu cầu, kế hoạch, kết quả chạy, nhận xét và lỗi là một tin nhắn
+  (bạn bên phải, trợ lý bên trái), ô nhập ở dưới: Enter gửi ("Làm giúp"), Shift+Enter xuống dòng; "Chỉ
+  gợi ý cách làm", "Nhận xét kết quả", "📎 Ảnh kèm" nằm dưới ô nhập. Nói tiếp được ("to hơn chút",
+  "dời sang trái"): 4 yêu cầu trước gửi kèm làm ngữ cảnh, dặn trợ lý ảnh hiện tại đã là kết quả của
+  chúng. Lịch sử lưu theo từng ảnh (localStorage, 60 tin), mở lại ảnh vẫn còn; "Cuộc trò chuyện mới"
+  xoá lịch sử. Ô tick OpenAI hết bị kiểu nhãn in hoa toàn cục. Đã chụp màn hình trên dev server
+  (Edge headless, chat gieo sẵn); chưa gửi thử một tin thật.
 - **Ảnh › "Vẽ bằng OpenAI": hoà mép người ghép + bóng chân do OpenAI vẽ.** Khi tick ô OpenAI, bước
   hoà mép sau khi ghép người không còn chạy model trên máy: OpenAI vẽ lại dải viền quanh người và dải
   sàn dưới chân; lõi người (mặt, quần áo) bị khoá, không đổi điểm ảnh nào. Đo trên ảnh 2 bé: chân hết

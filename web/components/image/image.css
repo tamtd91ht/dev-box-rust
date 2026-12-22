@@ -199,7 +199,28 @@ p.ie-ok { margin: 0; padding: 8px 10px; border-radius: 9px; background: var(--ok
 }
 
 /* trợ lý */
-.ie-assist textarea { resize: vertical; min-height: 44px; font-size: 12.5px; line-height: 18px; }
+.ie-assist textarea { resize: none; min-height: 40px; max-height: 140px; font-size: 12.5px; line-height: 18px; field-sizing: content; }
+.ie-chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ie-chat {
+  display: flex; flex-direction: column; gap: 6px; max-height: 340px; min-height: 60px; overflow-y: auto;
+  padding: 6px; margin: 0 -2px; border-radius: 10px; background: var(--bg-0);
+}
+.ie-chat-empty { margin: 4px 2px; font-size: 12px; line-height: 18px; color: var(--muted); }
+.ie-msg {
+  display: flex; flex-direction: column; gap: 3px; max-width: 92%; padding: 7px 10px; border-radius: 11px;
+  font-size: 12px; line-height: 17px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.ie-msg.me { align-self: flex-end; background: var(--accent-solid); color: #fff; border-bottom-right-radius: 4px; }
+.ie-msg.me small { color: color-mix(in srgb, #fff 80%, transparent); }
+.ie-msg.ai { align-self: flex-start; background: var(--glass-2); color: var(--text); border-bottom-left-radius: 4px; }
+.ie-msg.ai.ok { background: var(--ok-bg); }
+.ie-msg.ai.err { background: color-mix(in srgb, var(--warn, #b45309) 14%, transparent); }
+.ie-msg.busy { color: var(--muted); font-style: italic; }
+.ie-msg small { font-size: 11px; color: var(--muted); }
+.ie-msg-line { padding-left: 2px; }
+.ie-compose { display: flex; align-items: flex-end; gap: 6px; }
+.ie-compose textarea { flex: 1; min-width: 0; font-family: inherit; }
+.ie-compose-tools { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .ie-plan {
   display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 9px; background: var(--glass-2);
   font-size: 12px; line-height: 17px; white-space: pre-wrap; overflow-wrap: anywhere;
@@ -208,7 +229,10 @@ p.ie-ok { margin: 0; padding: 8px 10px; border-radius: 9px; background: var(--ok
 .ie-ref { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }
 .ie-ref img { width: 44px; height: 44px; object-fit: cover; border-radius: 7px; flex: none; }
 .ie-ref span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ie-cloud { display: flex; align-items: flex-start; gap: 6px; font-size: 11.5px; line-height: 1.35; color: var(--muted, #667); cursor: pointer; }
+.ie-cloud {
+  display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 11.5px; line-height: 1.35; color: var(--muted, #667); cursor: pointer;
+  text-transform: none; letter-spacing: 0; font-weight: 400; /* bỏ kiểu nhãn in hoa toàn cục */
+}
 .ie-cloud input { margin-top: 2px; flex: none; }
 .ie-cloud b { color: var(--warn, #b45309); font-weight: 600; }
 
