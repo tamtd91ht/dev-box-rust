@@ -2001,7 +2001,14 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
   if (!job.cloud) {
     const tcx = gface.x0 + tW / 2, tcy = gface.y0 + tH / 2;
     tSkin = faceSkinMask(gRaw0, gv.w, gv.h, ellipseBox(gv.w, gv.h, tcx - efw * 0.75, tcy - efw * 0.95, tcx + efw * 0.75, tcy + efw * 0.8));
-    if (tSkin) tgt = await sharp(tSkin, { raw: { width: gv.w, height: gv.h, channels: 1 } }).blur(Math.max(1, efw * 0.02)).extractChannel(0).raw().toBuffer();
+    // Không tách được da (gặp 2026-12-21: một bé không có vùng da → mặt dán đè tóc mái, bỏ qua bước
+    // hoà mặt) → elip mặt vẽ (bề ngang mặt, từ chân tóc tới cằm) làm vùng dán, viền mềm hơn.
+    if (!tSkin) {
+      const e = ellipseBox(gv.w, gv.h, tcx - tW * 0.48, gface.y0 + tH * 0.12, tcx + tW * 0.48, gface.y1);
+      tSkin = e.mask;
+      notes.push('Đổi tư thế: không tách được da mặt vẽ — dán trong elip mặt');
+    }
+    tgt = await sharp(tSkin, { raw: { width: gv.w, height: gv.h, channels: 1 } }).blur(Math.max(1, efw * 0.02)).extractChannel(0).raw().toBuffer();
   }
   // Đã thử 2026-12-21: không canh được theo mắt thì canh cỡ theo bề ngang da dải má + chỗ theo tâm
   // vùng da hai bên → mặt dán TO hơn, vẫn chạm vành mũ (1 lượt đo) → bỏ, giữ canh theo khung.
@@ -2664,8 +2671,27 @@ async function executeAuto(job: Job): Promise<void> {
               // bóng tối hình đồ chơi trên kệ sau khi xoá bé trai).
               options: { strength: 0.6, avoid: 'person, people, child, figure, silhouette, toy, object, dark shape, shadow' }, tag: `${tag}f`,
             })).version;
+            // SD đôi khi VẼ THÊM người mới vào chỗ vừa xoá dù đã dặn tránh (gặp 2026-12-21: xoá bé
+            // ngồi → hiện một em bé tóc vàng lạ). Kiểm bằng SAM "person" trong lõi vùng xoá (co mép
+            // để không tính người bên cạnh được chừa): có người chiếm > 6% lõi → bỏ bản vẽ, giữ LaMa.
+            let fillOk = !!fill;
+            if (fill && toolState('select').ready) {
+              job.stage = 'Kiểm chỗ vừa xoá không có người mới';
+              const pr = await runTask(job, await getBase(), { tool: 'select', v: fill.v, mask: null, prompt: '', options: { text: 'person', maxDetections: 10, threshold: 0.35 }, tag: `${tag}p` }).catch(() => null);
+              if (pr?.mask) {
+                const W0 = fill.w, H0 = fill.h;
+                const core = erode(await sharp(region.mask).toColourspace('b-w').resize(W0, H0).raw().toBuffer(), W0, H0, Math.max(4, Math.round(Math.min(W0, H0) * 0.02)));
+                const pm = pr.mask.length === W0 * H0 ? pr.mask : await sharp(pr.mask, { raw: { width: Math.round(Math.sqrt(pr.mask.length * W0 / H0)), height: Math.round(Math.sqrt(pr.mask.length * H0 / W0)), channels: 1 } }).resize(W0, H0).extractChannel(0).raw().toBuffer();
+                let cn = 0, pn = 0;
+                for (let k = 0; k < core.length; k++) if (core[k] > 127) { cn++; if (pm[k] > 127) pn++; }
+                if (cn > 0 && pn / cn > 0.06) {
+                  fillOk = false;
+                  notes.push(`${name}: bản vẽ lại nền có người mới (${Math.round(pn / cn * 100)}% chỗ xoá) — giữ bản LaMa`);
+                }
+              }
+            }
             // Giữ bản LaMa làm phiên bản riêng: bản vẽ lại hỏng / xấu thì lùi một bước.
-            if (fill) { job.versions.push(version); version = fill; }
+            if (fill && fillOk) { job.versions.push(version); version = fill; }
           }
         }
       }

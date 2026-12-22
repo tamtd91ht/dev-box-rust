@@ -191,6 +191,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Xoá người: không để lại người lạ do vẽ lại nền; dán mặt luôn có vùng giới hạn.** Gặp
+  2026-12-21 (ca "tách 2 bạn ra, vẽ lại đứng"): bước vẽ lại nền sau khi xoá bé ngồi vẽ thêm một em bé
+  tóc vàng lạ dù đã dặn tránh "person, child". Giờ sau khi vẽ lại nền, SAM tìm "person" trong lõi vùng
+  vừa xoá (co mép để không tính người bên cạnh); có người chiếm > 6% thì bỏ bản vẽ, giữ bản LaMa. Cùng
+  ca: một bé không tách được da mặt vẽ → mặt dán không có vùng giới hạn (đè tóc mái) và bỏ qua bước hoà
+  mặt; giờ dùng elip mặt vẽ làm vùng dán khi không tách được da. CHƯA đo (đang chạy lại ca đó).
 - **Ảnh › Đổi tư thế: đo lại ca "tách 2 bạn ra, vẽ lại đứng"; giữ tóc mái người vẽ.** Đo 2026-12-21
   trên đúng ảnh + yêu cầu gặp trong app (1555 s, ra 2 ảnh): hết hai bộ mắt mũi — bé váy tím phủ 75% →
   99% sau khi dời / nới mặt dán. Còn: mặt dán đè cả tóc mái người vẽ (trán "hói") → giờ phía trên
