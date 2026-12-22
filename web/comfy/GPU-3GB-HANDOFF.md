@@ -246,6 +246,8 @@ ngồi"; bản của người dùng: `data/image-work/9332bb97-…` (v14–v20).
 - plan77 (chân trên sàn trống) đo 2026-12-22: bé 1 đứng giữa sàn, không còn trên chảo.
 - Xoá + người lạ: ĐÃ SỬA 2026-12-22 (xem "Ghép / xoá người").
 - Mặt cúi dán lên đầu nhìn thẳng vẫn nhoè / lộ ghép; `faceRefNo` (ảnh chân dung kèm) là đường tốt.
+  Đã thử và bỏ 2026-12-22: `faceDown` (chữ "head bowed" trong câu vẽ) — đầu vẽ vẫn nhìn thẳng.
+  Chưa thử: hạ điểm mũi / mắt trong khung xương (nghiêng đầu kiểu cũ từng ra người quay lưng).
 
 **Đứng sau (`behind`):** đã xét TỪNG người (node `DevBoxMaskLabels` → ảnh nhãn). Mới đo 1 ảnh;
 chưa gặp ca người hàng sau có sẵn chạm vai hàng trước.

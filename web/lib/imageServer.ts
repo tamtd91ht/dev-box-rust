@@ -886,7 +886,6 @@ function parseSteps(raw: unknown): AutoStep[] {
         if (f.every((x) => x !== null) && f[2]! - f[0]! > 0.01 && f[3]! - f[1]! > 0.01) step.refFace = f as [number, number, number, number];
       }
       if (o.faceTurn === 'left' || o.faceTurn === 'right') step.faceTurn = o.faceTurn;
-      if (o.faceDown === true) step.faceDown = true;
       if (o.pose === 'wave' || o.pose === 'arms-up') step.pose = o.pose;
     }
     if (step.tool === 'insert' && typeof o.relightPrompt === 'string') step.relightPrompt = o.relightPrompt.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 200) || undefined;
@@ -1844,7 +1843,7 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
       // Áo / quần mỗi món một cụm trọng số riêng (gộp trong "look" thì SD tráo màu giữa các món;
       // thử vẽ theo VÙNG bằng ConditioningSetArea 2026-12-21: vẽ cả em bé tí hon trong vùng chân,
       // áp muộn thì không đổi được màu → bỏ).
-      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ').replace(/\bbucket hats?\b/gi, 'sun hat')}:1.1), ${step.wearTop ? `(wearing ${step.wearTop}:1.3), ` : ''}${step.wearBottom ? `(${step.wearBottom}:1.15), ` : ''}${kidWords}full body photo, standing upright, front view, ${step.faceTurn ? `(head turned slightly to the ${step.faceTurn}, three-quarter view of the face:1.15), ` : 'facing the camera, '}${step.faceDown ? '(head slightly bowed, looking down at the floor, eyes lowered:1.2), ' : ''}${step.pose === 'wave' ? '(waving hello with one open palm raised beside the head:1.2), other arm relaxed' : step.pose === 'arms-up' ? 'both arms raised up happily' : 'arms relaxed at sides'}, empty hands, (plain empty seamless studio backdrop:1.2), soft even light, realistic photo, sharp focus`,
+      prompt: `(${(step.look ?? 'a person').replace(/[()]/g, ' ').replace(/\bbucket hats?\b/gi, 'sun hat')}:1.1), ${step.wearTop ? `(wearing ${step.wearTop}:1.3), ` : ''}${step.wearBottom ? `(${step.wearBottom}:1.15), ` : ''}${kidWords}full body photo, standing upright, front view, ${step.faceTurn ? `(head turned slightly to the ${step.faceTurn}, three-quarter view of the face:1.15), ` : 'facing the camera, '}${step.pose === 'wave' ? '(waving hello with one open palm raised beside the head:1.2), other arm relaxed' : step.pose === 'arms-up' ? 'both arms raised up happily' : 'arms relaxed at sides'}, empty hands, (plain empty seamless studio backdrop:1.2), soft even light, realistic photo, sharp focus`,
       options: { size: [w, h] }, device, vramMb: gpu?.vramMb ?? 0, hasEditPack: false,
     }));
     notes.push('Đổi tư thế: dáng đứng + quần áo do SD 1.5 vẽ lại theo mô tả (có thể khác đồ thật), mặt là ảnh thật');
