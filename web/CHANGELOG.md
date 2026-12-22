@@ -267,6 +267,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › "Vẽ bằng OpenAI": báo thiếu khoá ngay từ đầu, không đòi gói model trên máy cho bước xoá / vẽ lại.**
+  Trước chỉ kiểm khoá OpenAI khi có bước đổi tư thế → bước xoá / vẽ lại vùng / hoà mép thiếu khoá thì
+  hỏng giữa chừng. Bước xoá / vẽ lại vùng do OpenAI vẽ cũng không còn bị chặn vì máy chưa tải gói
+  model vẽ (chỉ cần công cụ chọn vùng). Kiểm bằng typecheck; chưa bấm thử trong app.
 - **Ảnh › Ghép người: không còn đứng đè lên người có sẵn.** Khung trợ lý chọn thô nên người ghép
   hay đứng trước che nửa người khác (ảnh 2 bé: che 26% bạn áo đỏ). Giờ (không "behind") engine tìm
   người có sẵn; người ghép đè > 8% thì trượt ngang, giữ nguyên đường chân, tới chỗ đè ít nhất trong

@@ -960,6 +960,8 @@ export async function runAutoStart(body: Record<string, unknown>): Promise<{ id:
     if (s.tool === 'insert') { need.add('cutout'); if (s.repose) { need.add('select'); if (body.cloud !== true) need.add('repose'); } }
     else if (s.tool === 'background') { need.add('cutout'); if (s.source !== 'attached') need.add('inpaint'); }
     else if (s.tool === 'reshape') need.add('select');
+    // Có OpenAI: xoá / vẽ lại vùng do OpenAI vẽ — không cần gói model vẽ trên máy (chỉ cần chọn vùng).
+    else if (body.cloud === true && (s.tool === 'remove' || s.tool === 'inpaint')) { /* chọn vùng thêm ở dưới */ }
     else if (s.tool !== 'adjust' && s.tool !== 'crop' && s.tool !== 'text') need.add(s.tool);
     if ((s.target || s.point) && (s.tool === 'remove' || s.tool === 'inpaint' || s.tool === 'harmonize')) need.add('select');
   }
@@ -970,7 +972,8 @@ export async function runAutoStart(body: Record<string, unknown>): Promise<{ id:
       throw new Error(`${id === 'select' ? 'Chọn vật thể' : TOOLS.find((t) => t.id === id)?.label ?? id}: ${st.reason ?? 'chưa sẵn sàng'}`);
     }
   }
-  if (body.cloud === true && steps.some((s) => s.repose) && !(await hasImageProfile())) {
+  // Mọi bước OpenAI vẽ (đổi tư thế, xoá, vẽ lại vùng, hoà mép người ghép) cần khoá — báo ngay, không để lỗi giữa chừng.
+  if (body.cloud === true && steps.some((s) => s.tool === 'insert' || s.tool === 'remove' || s.tool === 'inpaint') && !(await hasImageProfile())) {
     throw new Error('Chưa có cấu hình OpenAI kèm khoá API — vào tab OpenAI › ⚙ thêm khoá, hoặc bỏ tick "dùng OpenAI".');
   }
   return enqueue({ doc: doc.id, v: ver.v, tool: 'select', prompt: '', options: {}, mask: null, auto: steps, ref, refs, cloud: body.cloud === true });
