@@ -49,6 +49,13 @@
 //     'team-commit-update'   { id, ...patch }         → { commit }
 //     'team-commit-remove'   { id }                   → { ok }
 //
+// DANH MỤC DỰ ÁN (lib/workProjects, tab con ⚙ Cấu hình) — như Trọng tâm, KHÔNG bị cổng Mongo chặn:
+//     'project-list'    {}                          → { projects, storage, localPending }
+//     'project-add'     { name, desc, color }       → { project }
+//     'project-update'  { id, ...patch }            → { project, renamed }  (đổi tên → sửa tên trong task / nhiệm vụ / cam kết)
+//     'project-remove'  { id }                      → { ok }   (bản ghi cũ giữ nguyên tên)
+//     'project-usage'   {}                          → { usage: { tên: số bản ghi } }
+//
 // Phần còn lại gate theo MONGO_TOOL_ENABLED — tính năng sống trên cụm Mongo do người dùng
 // quản lý trong tab Mongo, tắt tool Mongo là tắt luôn chỗ này.
 
@@ -61,6 +68,7 @@ import { listNotes, addNote, updateNote, removeNote } from '@/lib/workNotes';
 import { ensureWorkWatch, getWorkWatchState, runWorkWatchNow } from '@/lib/workWatch';
 import { listLunarReminders, addLunarReminder, updateLunarReminder, removeLunarReminder } from '@/lib/lunarReminders';
 import { listFocus, addFocus, updateFocus, removeFocus, importLocalFocus } from '@/lib/workFocus';
+import { listProjects, addProject, updateProject, removeProject, projectUsage } from '@/lib/workProjects';
 import { listTeam, addMember, updateMember, removeMember, addCommit, updateCommit, removeCommit } from '@/lib/workTeam';
 
 export const runtime = 'nodejs';
@@ -120,6 +128,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, result });
     } catch (err) {
       return NextResponse.json({ ok: false, error: (err as Error).message || 'team operation failed' }, { status: 400 });
+    }
+  }
+
+  // Danh mục dự án: cũng đứng TRƯỚC cổng Mongo — Trọng tâm / Team (không cần Mongo) đều dùng.
+  if (action.startsWith('project-')) {
+    try {
+      let result: unknown;
+      switch (action) {
+        case 'project-list': result = await listProjects(); break;
+        case 'project-add': result = { project: await addProject(body) }; break;
+        case 'project-update': result = await updateProject(body.id, body); break;
+        case 'project-remove': await removeProject(body.id); result = { ok: true }; break;
+        case 'project-usage': result = await projectUsage(); break;
+        default: return NextResponse.json({ ok: false, error: `Unknown action: ${action}` }, { status: 400 });
+      }
+      return NextResponse.json({ ok: true, result });
+    } catch (err) {
+      return NextResponse.json({ ok: false, error: (err as Error).message || 'project operation failed' }, { status: 400 });
     }
   }
 

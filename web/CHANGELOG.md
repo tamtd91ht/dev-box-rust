@@ -8,6 +8,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Công việc › ⚙ Cấu hình: danh mục dự án, chọn thay cho gõ tự do.** Tab con mới ⚙ Cấu hình quản lý
+  dự án: tên (bắt buộc, không trùng, không phân biệt hoa/thường), mô tả, màu hiển thị (bảng 12 màu
+  của Trọng tâm). Sửa ngay trên dòng rồi Lưu.
+  - Ô "Dự án" ở hộp nhập Công việc, Nhiệm vụ trọng tâm và cam kết Team giờ là ô CHỌN từ danh mục
+    (có chấm màu), không còn gõ tự do. Giá trị cũ không có trong danh mục vẫn được giữ, hiện kèm
+    "(chưa cấu hình)" — mở ra sửa không làm mất.
+  - Nhãn dự án trên dòng công việc và thẻ / bảng Trọng tâm tô theo màu đã cấu hình, hover hiện mô tả.
+  - Chip trên lịch tháng có vạch màu dự án bên trái (nền vẫn là mức ưu tiên), hover hiện tên dự án.
+    Thanh cam kết trên trục Team tô theo màu dự án thay màu accent; kiểu viền cứng / dự kiến, sọc
+    sprint, vạch ⚡ và viền đỏ ⚠ giữ nguyên. Ngăn chi tiết Team có chấm màu cạnh tên dự án.
+  - Đổi tên dự án thì server sửa luôn tên trong công việc / nhiệm vụ / cam kết đang dùng tên cũ. Xoá
+    dự án thì các bản ghi đó giữ nguyên tên (hỏi xác nhận, có báo số bản ghi đang dùng).
+  - Cuối tab liệt kê các tên đã gõ tự do từ trước mà chưa có trong danh mục, bấm một cái để thêm.
+  - Lưu như Trọng tâm / Team: Mongo nếu tab Công việc đã cấu hình (`devbox_work_projects`), không thì
+    `configs/workprojects.json`. Action `project-*` trong `/api/work`, không bị cổng Mongo chặn.
+  `npm run check:projects` (6 kiểm tra: validate, kho local, đổi tên lan sang Trọng tâm + Team, xoá).
+  CHƯA làm: đưa danh mục local lên Mongo;
+  server không từ chối tên dự án ngoài danh mục (chỉ UI giới hạn). CHƯA thử trong app thật và CHƯA
+  thử với kho Mongo thật (chỉ typecheck, build production và kho file).
 - **Công việc › Team: dashboard cam kết của cả team (bước 1 — nhập tay).** Tab con mới 👥 Team: mỗi
   người một hàng trên trục thời gian 4 / 8 / 12 tuần, để trước khi nhận việc mới biết ngay có đụng
   cam kết nào không.

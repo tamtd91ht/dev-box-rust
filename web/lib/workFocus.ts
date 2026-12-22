@@ -216,3 +216,19 @@ export async function importLocalFocus(): Promise<{ imported: number }> {
   for (const it of local) await localBackend.remove(it.id);
   return { imported };
 }
+
+/** Đổi tên dự án trong mọi nhiệm vụ của kho hiện tại (tab ⚙ Cấu hình đổi tên dự án). Trả về số bản ghi đã sửa. */
+export async function renameFocusProject(from: string, to: string): Promise<number> {
+  const { info } = await pick();
+  if (info.mode === 'mongo') {
+    return (await (await coll()).updateMany({ project: from }, { $set: { project: to } })).modifiedCount;
+  }
+  return locked(async () => {
+    const all = await readLocal();
+    const hit = all.filter((i) => i.project === from);
+    if (hit.length === 0) return 0;
+    for (const i of hit) i.project = to;
+    await writeLocal(all);
+    return hit.length;
+  });
+}

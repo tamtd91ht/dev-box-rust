@@ -64,6 +64,7 @@
     "check:api": "tsx scripts/check-api-vars.ts",
     "check:focus": "tsx scripts/check-work-focus.ts",
     "check:team": "tsx scripts/check-work-team.ts",
+    "check:projects": "tsx scripts/check-work-projects.ts",
     "check:univer": "tsx scripts/check-sheet-univer.ts",
     "check:univer-load": "tsx scripts/check-univer-headless.ts",
     "check:univer-save": "set OFFICE_ALLOW_WRITE=true&& tsx scripts/check-univer-save.ts",

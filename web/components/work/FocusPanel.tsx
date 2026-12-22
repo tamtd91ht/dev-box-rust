@@ -26,6 +26,7 @@ import {
 import FocusModal, { STATUS_META, PRIORITY_META, blankDraft, draftOf, type FocusDraft } from './FocusModal';
 import { ColorPicker, StatusPicker, SubBar, SubList, colorHex, colorVar } from './FocusBits';
 import { confirmDialog } from '@/lib/dialog';
+import { ProjectChip } from './projects';
 
 interface Storage { mode: 'mongo' | 'local'; label: string }
 interface ListResult { items: FocusItem[]; storage: Storage; localPending: number }
@@ -151,9 +152,8 @@ export default function FocusPanel({ action, onConfigureMongo }: {
     for (const i of inPeriod) for (const t of i.tags) m.set(t, (m.get(t) ?? 0) + 1);
     return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [inPeriod]);
-  /** Mọi tag/dự án trong kho — gợi ý khi gõ trong hộp sửa. */
+  /** Mọi tag trong kho — gợi ý khi gõ trong hộp sửa. */
   const allTags = useMemo(() => [...new Set(items.flatMap((i) => i.tags))].sort(), [items]);
-  const projects = useMemo(() => [...new Set(items.map((i) => i.project).filter(Boolean))].sort(), [items]);
   const periodProjects = useMemo(() => [...new Set(inPeriod.map((i) => i.project).filter(Boolean))].sort(), [inPeriod]);
 
   const filtered = useMemo(() => {
@@ -379,7 +379,7 @@ export default function FocusPanel({ action, onConfigureMongo }: {
       <>
         {weekBadge(it)}
         {dl && <span className={`fc-dl ${dl.cls}`} title={`Deadline ${it.deadline}`}>⏰ {dl.text}</span>}
-        {it.project && <span className="fc-proj">{it.project}</span>}
+        <ProjectChip name={it.project} className="fc-proj" />
         {sp.total > 0 && <span className="fc-subcount" title="Việc con đã xong / tổng (không tính việc đã bỏ)">☑ {sp.done}/{sp.total}</span>}
         {it.carried > 0 && <span className="fc-carried" title={`Đã dời sang kỳ sau ${it.carried} lần`}>↪ {it.carried}</span>}
         {it.tags.map((t) => (
@@ -525,7 +525,7 @@ export default function FocusPanel({ action, onConfigureMongo }: {
                 </td>
                 <td>{dl ? <span className={`fc-dl ${dl.cls}`}>{dl.text}</span> : <span style={{ color: 'var(--faint)' }}>—</span>}</td>
                 <td>
-                  {it.project && <span className="fc-proj">{it.project}</span>}
+                  <ProjectChip name={it.project} className="fc-proj" />
                   {it.tags.map((t) => (
                     <button key={t} className={`fc-tag sm${tagSel.includes(t) ? ' on' : ''}`} onClick={() => toggleTag(t)}>#{t}</button>
                   ))}
@@ -669,7 +669,6 @@ export default function FocusPanel({ action, onConfigureMongo }: {
           isNew={!modal.item}
           period={modal.item?.period ?? period}
           periodKey={modal.item?.periodKey ?? key}
-          projects={projects}
           tagSuggestions={allTags}
           nextLabel={modal.item ? nextOf(modal.item) : nextLabel}
           busy={busy}

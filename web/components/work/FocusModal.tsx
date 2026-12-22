@@ -7,6 +7,7 @@
 
 import { useCallback, useState } from 'react';
 import { useImageAttach, ImageBar, ImageThumbs } from './WorkImages';
+import { ProjectSelect } from './projects';
 import { STATUS_META, ColorPicker, ColorRow, StatusPicker, SubBar, colorHex, colorVar } from './FocusBits';
 import {
   FOCUS_STATUSES, FOCUS_PRIORITIES, periodEnd, cleanTags, subProgress,
@@ -49,13 +50,12 @@ export function blankDraft(period: FocusPeriod, key: string): FocusDraft {
 }
 
 export default function FocusModal({
-  initial, isNew, period, periodKey, projects, tagSuggestions, nextLabel, busy, err, onSave, onCarry, onRemove, onClose,
+  initial, isNew, period, periodKey, tagSuggestions, nextLabel, busy, err, onSave, onCarry, onRemove, onClose,
 }: {
   initial: FocusDraft;
   isNew: boolean;
   period: FocusPeriod;
   periodKey: string;
-  projects: string[];
   /** Tag đã có trong kho — gợi ý bấm một cái là gắn. */
   tagSuggestions: string[];
   /** 'tuần sau' / 'tháng sau' — nhãn nút chuyển kỳ. */
@@ -152,9 +152,7 @@ export default function FocusModal({
           </div>
 
           <label className="fc-fld"><span>Dự án</span>
-            <input className="input" list="fc-projects" placeholder="(tuỳ chọn)" value={d.project}
-              onChange={(e) => set({ project: e.target.value })} />
-            <datalist id="fc-projects">{projects.map((p) => <option key={p} value={p} />)}</datalist>
+            <ProjectSelect value={d.project} onChange={(project) => set({ project })} />
           </label>
 
           <div className="fc-fld"><span>Tags</span>

@@ -14126,3 +14126,33 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .tm-mtable .input { width: 100%; min-width: 70px; }
 @media (max-width: 1100px) { .tm-body { flex-direction: column; } .tm-drawer { width: auto; max-height: 45%; } }
 @media (max-width: 640px) { .tm-row2, .tm-row3 { grid-template-columns: 1fr; } }
+
+/* ── Work → ⚙ Cấu hình: danh mục dự án (components/work/ProjectsPanel.tsx, projects.tsx) ── */
+/* Nhãn dự án có màu cấu hình: nền nhạt + vạch màu bên trái, chữ giữ màu theme cho dễ đọc. */
+.wk-proj.pj-c, .fc-proj.pj-c {
+  background: color-mix(in srgb, var(--pj-c) 20%, transparent); color: var(--text);
+  box-shadow: inset 3px 0 0 var(--pj-c); padding-left: 8px;
+}
+.pj-select { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pj-select > select { flex: 1; min-width: 0; }
+.pj-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--pj-c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .18); }
+.pj-dot.none { background: transparent; border: 1px dashed var(--muted); box-shadow: none; }
+.pj-panel { padding: 8px 10px; }
+.pj-table td .input { width: 100%; }
+.pj-table .pj-col-color { width: 56px; }
+.pj-table .pj-col-use { width: 90px; text-align: center; color: var(--muted); }
+.pj-table td:last-child { width: 1%; }
+.pj-unlisted { display: flex; flex-direction: column; gap: 4px; margin-top: 16px; padding: 10px; border-radius: 8px; border: 1px dashed var(--glass-brd); font-size: 12.5px; }
+.pj-unlisted-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+/* Chip lịch tháng: nền vẫn nói mức ưu tiên / loại, màu dự án là vạch bên trái. */
+.wk-chip.pj-c { box-shadow: inset 3px 0 0 var(--pj-c); padding-left: 7px; }
+/* Thanh cam kết Team: màu dự án thay màu accent. Kiểu viền (cứng / dự kiến), sọc sprint,
+   vạch ⚡ và viền đỏ ⚠ giữ nguyên nghĩa. */
+.tm-bar.pj-c { border-color: color-mix(in srgb, var(--pj-c) 70%, transparent); background: color-mix(in srgb, var(--pj-c) 38%, var(--panel)); }
+.tm-bar.pj-c:hover { border-color: var(--pj-c); }
+.tm-bar.pj-c.soft { background: color-mix(in srgb, var(--pj-c) 14%, var(--panel)); }
+.tm-bar.pj-c.k-sprint {
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--pj-c) 30%, transparent) 0 6px, transparent 6px 12px), var(--panel);
+}
+.tm-bar.pj-c.intr { border-left: 3px solid var(--warn); }
+.tm-bar.pj-c.bad { border-color: var(--err); }

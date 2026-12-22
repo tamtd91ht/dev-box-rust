@@ -27,6 +27,7 @@ import { isoWeek } from '@/lib/workFocusCore';
 import { STATUS_META } from './FocusModal';
 import { CommitModal, MembersModal, blankCommit, draftOfCommit, dayLabel, fmtDays, slipText, type CommitDraft } from './TeamModals';
 import { confirmDialog } from '@/lib/dialog';
+import { projectVar, useProjectHex } from './projects';
 
 interface Storage { mode: 'mongo' | 'local'; label: string }
 interface ListResult { members: TeamMember[]; commits: TeamCommit[]; storage: Storage; localPending: number }
@@ -154,6 +155,8 @@ export default function TeamPanel({ action, onConfigureMongo }: {
 
   // ── Số liệu từng người ────────────────────────────────────────────────────
   const byId = useMemo(() => new Map(commits.map((c) => [c.id, c])), [commits]);
+  /** Màu dự án đã cấu hình (tab ⚙ Cấu hình) — tô thanh cam kết và chấm ở ngăn chi tiết. */
+  const pjHex = useProjectHex();
   const projects = useMemo(() => [...new Set(commits.map((c) => c.project).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi')), [commits]);
   const counts = useMemo(() => {
     const m = new Map<string, number>();
@@ -311,13 +314,14 @@ export default function TeamPanel({ action, onConfigureMongo }: {
               const left = pos(from);
               const width = pos(addDays(to, 1)) - left;
               const badText = r.bad.get(c.id);
+              const hex = pjHex(c.project);
               const cls = [
                 'tm-bar', `k-${c.kind}`, c.firm ? 'firm' : 'soft', `st-${c.status}`,
-                c.interrupt ? 'intr' : '', badText ? 'bad' : '', tiny ? 'tiny' : '',
+                c.interrupt ? 'intr' : '', badText ? 'bad' : '', tiny ? 'tiny' : '', hex ? 'pj-c' : '',
                 c.start < anchor ? 'cut-l' : '', end > lastDay ? 'cut-r' : '',
               ].filter(Boolean).join(' ');
               return (
-                <button key={c.id} className={cls} style={{ left: `${left}%`, width: `${width}%`, top: lane * LANE_H + 2 }}
+                <button key={c.id} className={cls} style={{ left: `${left}%`, width: `${width}%`, top: lane * LANE_H + 2, ...(hex ? projectVar(hex) : null) }}
                   title={barTitle(c, r.m, badText)} onClick={() => openEdit(c)}>
                   {c.kind === 'task' && end === c.end && c.end <= lastDay && <i className="tm-dia" aria-hidden>◆</i>}
                   <span className="tm-bar-txt">{label}</span>
@@ -352,7 +356,10 @@ export default function TeamPanel({ action, onConfigureMongo }: {
         {list.length === 0 && <p className="fc-empty">Chưa có cam kết nào.</p>}
         {[...groups.entries()].map(([proj, cs]) => (
           <section key={proj} className="tm-group">
-            <header>{proj} <span className="badge">{cs.length}</span></header>
+            <header>
+              {pjHex(proj) && <i className="pj-dot" style={projectVar(pjHex(proj)!)} aria-hidden />}
+              {proj} <span className="badge">{cs.length}</span>
+            </header>
             {cs.map((c) => {
               const badText = selRow.bad.get(c.id);
               const finish = c.kind === 'task' && isOpen(c) ? sim.get(c.id) : undefined;
@@ -481,7 +488,6 @@ export default function TeamPanel({ action, onConfigureMongo }: {
           editing={modal.editing}
           members={members}
           commits={commits}
-          projects={projects}
           today={today}
           busy={busy}
           err={modalErr}

@@ -225,3 +225,19 @@ export async function removeCommit(id: unknown): Promise<void> {
   const st = await pick();
   await st.commits.remove(need(id, 'cam kết'));
 }
+
+/** Đổi tên dự án trong mọi cam kết của kho hiện tại (tab ⚙ Cấu hình đổi tên dự án). Trả về số bản ghi đã sửa. */
+export async function renameTeamProject(from: string, to: string): Promise<number> {
+  const st = await pick();
+  if (st.info.mode === 'mongo') {
+    return (await (await workColl(TEAM_COMMITS_COLLECTION)).updateMany({ project: from }, { $set: { project: to } })).modifiedCount;
+  }
+  return locked(async () => {
+    const d = await readLocal();
+    const hit = d.commits.filter((c) => c.project === from);
+    if (hit.length === 0) return 0;
+    for (const c of hit) c.project = to;
+    await writeLocal(d);
+    return hit.length;
+  });
+}

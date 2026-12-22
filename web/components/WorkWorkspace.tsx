@@ -40,6 +40,9 @@
 //     xong trong một TUẦN / THÁNG, có deadline + tag, xem Kanban hoặc bảng. Khác
 //     hai tab trên: dùng được cả khi CHƯA cấu hình Mongo (lưu file local) — vì vậy
 //     thanh tab con luôn hiện, kể cả ở màn cài đặt.
+//   · ⚙ Cấu hình (components/work/ProjectsPanel) — danh mục DỰ ÁN (tên, mô tả, màu).
+//     Ô "Dự án" ở các hộp nhập CHỌN từ danh mục này (components/work/projects),
+//     không gõ tự do. Như Trọng tâm, dùng được cả khi chưa cấu hình Mongo.
 //   · 👥 Team (components/work/TeamPanel) — cam kết của cả team trên một trục thời
 //     gian, mỗi người một hàng: tải theo tuần, hạn, cảnh báo xung đột. Như Trọng tâm,
 //     dùng được cả khi chưa cấu hình Mongo.
@@ -53,6 +56,8 @@ import ConnectionForm from './mongo/ConnectionForm';
 import NotesPanel from './work/NotesPanel';
 import FocusPanel from './work/FocusPanel';
 import TeamPanel from './work/TeamPanel';
+import ProjectsPanel from './work/ProjectsPanel';
+import { ProjectChip, ProjectSelect, projectVar, useProjectHex } from './work/projects';
 import { useImageAttach, ImageBar, ImageThumbs, RichText } from './work/WorkImages';
 import { listKeyDown, toggleBullets } from './work/listText';
 import { LunarTag, LunarCard, LunarReminderForm, useLunarHover, type LunarReminderInput } from './work/LunarCard';
@@ -457,12 +462,11 @@ function alertToChoice(a: WorkAlert | null): AlertChoice {
   return (['30', '60', '180', '1440'].includes(String(a.minutes)) ? String(a.minutes) : 'daily') as AlertChoice;
 }
 
-function TaskForm({ initial, kind: kind0, startDate, projects, tasks, busy, err, onSave, onClose }: {
+function TaskForm({ initial, kind: kind0, startDate, tasks, busy, err, onSave, onClose }: {
   initial: WorkTask | null;
   /** Loại mặc định khi THÊM mới (sửa thì theo loại của task). */
   kind?: Kind;
   startDate: string;
-  projects: string[];
   /** Toàn bộ task đang có — để dò trùng khung giờ với việc khác trong ngày. */
   tasks: WorkTask[];
   busy: boolean;
@@ -586,8 +590,7 @@ function TaskForm({ initial, kind: kind0, startDate, projects, tasks, busy, err,
 
         <div className="wk-form-grid">
           <label className="wk-field"><span>Dự án</span>
-            <input className="input" list="wk-projects" value={project} onChange={(e) => setProject(e.target.value)} placeholder="vd MYPROJECT" />
-            <datalist id="wk-projects">{projects.map((pj) => <option key={pj} value={pj} />)}</datalist>
+            <ProjectSelect value={project} onChange={setProject} />
           </label>
           <label className="wk-field"><span>{isEvent ? 'Sự kiện *' : 'Tên công việc *'}</span>
             <input className="input" value={name} onChange={(e) => setName(e.target.value)}
@@ -997,7 +1000,7 @@ function MoveTaskPopup({
 // ── Workspace chính ──────────────────────────────────────────────────────────
 
 /** Hai tab con của workspace — lịch task và kho ghi chú. */
-type Sub = 'tasks' | 'notes' | 'focus' | 'team';
+type Sub = 'tasks' | 'notes' | 'focus' | 'team' | 'config';
 
 export default function WorkWorkspace() {
   /** Tab con đang xem. Ghi chú mount lazy (chỉ gọi API khi người dùng mở). */
@@ -1005,6 +1008,8 @@ export default function WorkWorkspace() {
   const [view, setView] = useState<ConfigView | null>(null);
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [showSetup, setShowSetup] = useState(false);
+  /** Màu dự án đã cấu hình (tab ⚙ Cấu hình) — vạch màu trên chip lịch tháng. */
+  const pjHex = useProjectHex();
 
   const [tasks, setTasks] = useState<WorkTask[]>([]);
   const now = new Date();
@@ -1110,7 +1115,6 @@ export default function WorkWorkspace() {
     }
     return m;
   }, [tasks]);
-  const projects = useMemo(() => Array.from(new Set(tasks.map((t) => t.project).filter(Boolean))).sort(), [tasks]);
 
   /** 6 tuần hiển thị của tháng, Thứ 2 đầu tuần. */
   const weeks = useMemo(() => {
@@ -1311,6 +1315,8 @@ export default function WorkWorkspace() {
         onClick={() => pickSub('notes')} title="Kho ghi chú: tên + tag + nội dung">📝 Ghi chú</button>
       <button role="tab" aria-selected={sub === 'team'} className={`wk-subtab${sub === 'team' ? ' on' : ''}`}
         onClick={() => pickSub('team')} title="Cam kết và deadline của cả team — xem ai đang làm gì, tải theo tuần, có xung đột không trước khi nhận việc mới">👥 Team</button>
+      <button role="tab" aria-selected={sub === 'config'} className={`wk-subtab${sub === 'config' ? ' on' : ''}`}
+        onClick={() => pickSub('config')} title="Danh mục dự án (tên, mô tả, màu hiển thị) — dùng để chọn dự án ở Công việc, Nhiệm vụ trọng tâm và Team">⚙ Cấu hình</button>
     </div>
   );
   /** Khung có sẵn thanh tab con — cho các màn thay thế toàn bộ nội dung (cài đặt, chờ tải…). */
@@ -1334,6 +1340,7 @@ export default function WorkWorkspace() {
   // Trọng tâm không cần Mongo → đứng TRƯỚC các màn chặn bên dưới.
   if (sub === 'focus') return shell(<FocusPanel action={workAction} onConfigureMongo={configureMongo} />);
   if (sub === 'team') return shell(<TeamPanel action={workAction} onConfigureMongo={configureMongo} />);
+  if (sub === 'config') return shell(<ProjectsPanel onConfigureMongo={configureMongo} />);
 
   if (enabled === false) {
     return shell(
@@ -1382,7 +1389,7 @@ export default function WorkWorkspace() {
                 ? <span className="wk-st ev" title={KIND_META.event.hint}>{KIND_META.event.icon} {KIND_META.event.short}</span>
                 : <span className="wk-st kd" title={KIND_META.daily.hint}>{KIND_META.daily.icon} {KIND_META.daily.short}</span>}
             {!isEv && <span className={`wk-pri ${PRIORITY_META[t.priority].cls}`}>{PRIORITY_META[t.priority].label}</span>}
-            {t.project && <span className="wk-proj">{t.project}</span>}
+            <ProjectChip name={t.project} className="wk-proj" />
             <b className="wk-task-name">{t.name}</b>
             {/* 'deadline' = hôm nay tới hạn (đỏ); còn lại là ghi chú mềm (vd "từ 05/08"). */}
             {badge && <span className={`wk-badge-dl${badge === 'deadline' ? '' : ' soft'}`}>{badge}</span>}
@@ -1630,7 +1637,8 @@ export default function WorkWorkspace() {
                         return (
                           <span
                             key={`ev-${t.id}`}
-                            className={`wk-chip ev${cont ? ' cont' : ''}`}
+                            className={`wk-chip ev${cont ? ' cont' : ''}${pjHex(t.project) ? ' pj-c' : ''}`}
+                            style={pjHex(t.project) ? projectVar(pjHex(t.project)!) : undefined}
                             draggable
                             onDragStart={(e) => {
                               e.stopPropagation();
@@ -1639,7 +1647,7 @@ export default function WorkWorkspace() {
                               setDrag({ task: t, fromDate: cell.date });
                             }}
                             onDragEnd={() => { setDrag(null); setDragOver(null); }}
-                            title={`📝 Sự kiện — ${t.name} · ${fmtEvent(t)} · kéo sang ô khác để dời`}
+                            title={`📝 Sự kiện — ${t.name}${t.project ? ` (${t.project})` : ''} · ${fmtEvent(t)} · kéo sang ô khác để dời`}
                           >{cont ? '↪' : '📝'} {!cont && t.startTime ? <span className="wk-chip-t">{t.startTime}</span> : null} {t.name}</span>
                         );
                       })}
@@ -1650,7 +1658,8 @@ export default function WorkWorkspace() {
                         // hiện giờ bắt đầu, không gạch ngang.
                         <span
                           key={t.id}
-                          className={`wk-chip ${PRIORITY_META[t.priority].cls}${t.kind === 'deadline' && !STATUS_META[t.status].alerts ? ' done' : ''}`}
+                          className={`wk-chip ${PRIORITY_META[t.priority].cls}${t.kind === 'deadline' && !STATUS_META[t.status].alerts ? ' done' : ''}${pjHex(t.project) ? ' pj-c' : ''}`}
+                          style={pjHex(t.project) ? projectVar(pjHex(t.project)!) : undefined}
                           draggable
                           onDragStart={(e) => {
                             // Chip nằm TRONG <button> ô ngày: chặn nổi bọt để
@@ -1662,8 +1671,8 @@ export default function WorkWorkspace() {
                           }}
                           onDragEnd={() => { setDrag(null); setDragOver(null); }}
                           title={t.kind === 'daily'
-                            ? `🕘 ${fmtSpan(t)} — ${t.name} · kéo sang ô khác để đổi ngày`
-                            : `${STATUS_META[t.status].icon} ${STATUS_META[t.status].label} — ${t.name} · kéo sang ô khác để đổi ngày`}
+                            ? `🕘 ${fmtSpan(t)} — ${t.name}${t.project ? ` (${t.project})` : ''} · kéo sang ô khác để đổi ngày`
+                            : `${STATUS_META[t.status].icon} ${STATUS_META[t.status].label} — ${t.name}${t.project ? ` (${t.project})` : ''} · kéo sang ô khác để đổi ngày`}
                         >{t.kind === 'daily' && t.startTime ? <span className="wk-chip-t">{t.startTime}</span> : STATUS_META[t.status].icon} {t.name}</span>
                       ))}
                       {starts.length > 3 && <span className="wk-chip more">+{starts.length - 3}</span>}
@@ -1672,7 +1681,8 @@ export default function WorkWorkspace() {
                       {running.slice(0, 2).map((t) => (
                         <span
                           key={t.id}
-                          className={`wk-chip span ${PRIORITY_META[t.priority].cls}`}
+                          className={`wk-chip span ${PRIORITY_META[t.priority].cls}${pjHex(t.project) ? ' pj-c' : ''}`}
+                          style={pjHex(t.project) ? projectVar(pjHex(t.project)!) : undefined}
                           draggable
                           onDragStart={(e) => {
                             e.stopPropagation();
@@ -1681,7 +1691,7 @@ export default function WorkWorkspace() {
                             setDrag({ task: t, fromDate: cell.date });
                           }}
                           onDragEnd={() => { setDrag(null); setDragOver(null); }}
-                          title={`⏳ Đang chạy — ${t.name} · deadline ${fmtDl(t)}${t.deadlineMs !== null ? ` (${remainText(t.deadlineMs)})` : ''} · kéo sang ô khác để dời cả khối`}
+                          title={`⏳ Đang chạy — ${t.name}${t.project ? ` (${t.project})` : ''} · deadline ${fmtDl(t)}${t.deadlineMs !== null ? ` (${remainText(t.deadlineMs)})` : ''} · kéo sang ô khác để dời cả khối`}
                         >⏳ {t.name}</span>
                       ))}
                       {running.length > 2 && <span className="wk-chip more">+{running.length - 2} đang chạy</span>}
@@ -1769,7 +1779,6 @@ export default function WorkWorkspace() {
           initial={form.task}
           kind={form.kind}
           startDate={selDate}
-          projects={projects}
           tasks={tasks}
           busy={busy}
           err={formErr}

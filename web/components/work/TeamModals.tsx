@@ -15,6 +15,7 @@ import {
   type TeamCommit, type TeamKind, type TeamMember, type TeamPriority, type TeamStatus,
 } from '@/lib/workTeamCore';
 import { STATUS_META, PRIORITY_META } from './FocusModal';
+import { ProjectSelect } from './projects';
 
 const DOW = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 /** '2027-01-11' → 'T2 11/01' */
@@ -59,13 +60,12 @@ export function blankCommit(memberId: string, start: string, dpw: number): Commi
 
 const num = (s: string) => Number(s.replace(',', '.'));
 
-export function CommitModal({ initial, editing, members, commits, projects, today, busy, err, onSave, onRemove, onClose }: {
+export function CommitModal({ initial, editing, members, commits, today, busy, err, onSave, onRemove, onClose }: {
   initial: CommitDraft;
   /** Cam kết đang sửa (null = thêm mới). */
   editing: TeamCommit | null;
   members: TeamMember[];
   commits: TeamCommit[];
-  projects: string[];
   today: string;
   busy: boolean;
   err: string | null;
@@ -147,9 +147,7 @@ export function CommitModal({ initial, editing, members, commits, projects, toda
               </select>
             </label>
             <label className="fc-fld"><span>Dự án</span>
-              <input className="input" list="tm-projects" placeholder="(tuỳ chọn)" value={d.project} maxLength={80}
-                onChange={(e) => set({ project: e.target.value })} />
-              <datalist id="tm-projects">{projects.map((p) => <option key={p} value={p} />)}</datalist>
+              <ProjectSelect value={d.project} onChange={(project) => set({ project })} />
             </label>
           </div>
 
