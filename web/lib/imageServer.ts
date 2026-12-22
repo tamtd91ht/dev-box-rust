@@ -1102,6 +1102,32 @@ async function blendEdge(job: Job, getBase: GetBase, v: number, bin: Buffer, w: 
   return (await runTask(job, await getBase(), { tool: 'harmonize', v, mask, prompt, options: { strength: 0.3 }, tag })).version;
 }
 
+/** Hoà người vừa ghép bằng OpenAI: chỉ vẽ lại DẢI VIỀN quanh người + dải sàn dưới chân (bóng tiếp
+ *  đất); lõi người (mặt, quần áo) bị khoá bằng `keep` nên không đổi một điểm ảnh nào. */
+async function cloudBlend(job: Job, v: number, bin: Buffer, w: number, h: number, scene: string, notes: string[]): Promise<VersionView | null> {
+  let on = 0, x0 = w, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (bin[y * w + x]) { on++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y > y1) y1 = y; }
+  if (Math.sqrt(on) < 120) return null;
+  const r = Math.round(Math.min(18, Math.max(4, Math.sqrt(on) * 0.015)));
+  const band = edgeBand(bin, w, h, r);
+  // Dải sàn dưới chân: theo bề ngang phần chân (6% hàng dưới của người).
+  let y0 = h; for (let y = 0; y < h && y0 === h; y++) for (let x = x0; x <= x1; x++) if (bin[y * w + x]) { y0 = y; break; }
+  const ph = y1 - y0 + 1;
+  let fx0 = w, fx1 = -1;
+  for (let y = Math.max(0, y1 - Math.round(ph * 0.06)); y <= y1; y++) for (let x = x0; x <= x1; x++) if (bin[y * w + x]) { if (x < fx0) fx0 = x; if (x > fx1) fx1 = x; }
+  if (fx1 >= fx0 && y1 < h - 4) {
+    const pad = Math.round((fx1 - fx0 + 1) * 0.35);
+    for (let y = Math.max(0, y1 - Math.round(ph * 0.03)); y <= Math.min(h - 1, y1 + Math.round(ph * 0.04)); y++)
+      for (let x = Math.max(0, fx0 - pad); x <= Math.min(w - 1, fx1 + pad); x++) band[y * w + x] = 255;
+  }
+  const keep = erode(bin, w, h, r);
+  job.stage = 'Hoà mép và bóng chân bằng OpenAI';
+  job.progress = null;
+  const mask = await gray(band, w, h).png({ compressionLevel: 1 }).toBuffer();
+  const prompt = `Blend the outline of the person naturally into this photo: match the scene's light, color and edge softness, remove any halo or cut-out look, and draw a soft natural contact shadow on the floor where the feet touch it${scene ? ` (${scene})` : ''}`;
+  return cloudRegionEdit(job, { tool: 'harmonize', prompt } as AutoStep, v, mask, 'Hoà mép (OpenAI)', notes, keep);
+}
+
 /** Chủ thể trong ảnh kèm có bị khung ảnh cắt ngang ở mép nào không (dải matte
  *  dày dính sát mép, rộng ≥ 25% bề ngang / dọc của chủ thể). */
 function cutEdges(m: Buffer, w: number, h: number, x0: number, x1: number, y0: number, y1: number) {
@@ -1780,7 +1806,7 @@ function boxNear(m: Buffer, w: number, h: number, cx: number, cy: number): { x0:
  *  kém (2026-12-22, người dùng: "không được điểm nào làm tôi hài lòng": bỏ mũ ra mắt hoạt hình, xoá
  *  vùng lớn ra đồ vật lạ). Chỉ gửi một KHUNG quanh vùng (vùng + ngữ cảnh, đúng tỉ lệ cỡ OpenAI nhận),
  *  kèm mặt nạ; ảnh trả về chỉ được dán lại TRONG vùng (mép mềm) — phần còn lại giữ nguyên điểm ảnh gốc. */
-async function cloudRegionEdit(job: Job, step: AutoStep, v: number, maskPng: Buffer, label: string, notes: string[]): Promise<VersionView> {
+async function cloudRegionEdit(job: Job, step: AutoStep, v: number, maskPng: Buffer, label: string, notes: string[], keep?: Buffer): Promise<VersionView> {
   const { ver, file } = await versionOf(job.doc, v);
   const W = ver.w, H = ver.h;
   const mk = await sharp(maskPng).toColourspace('b-w').resize(W, H, { fit: 'fill' }).raw().toBuffer();
@@ -1803,6 +1829,8 @@ async function cloudRegionEdit(job: Job, step: AutoStep, v: number, maskPng: Buf
   // Vẽ lại vùng (bỏ mũ…): nới rộng hơn để phủ cả BÓNG vật trên da / nền quanh đó — nới ít thì bóng vành
   // mũ cũ trên mặt còn lại thành vệt tối cắt ngang mặt ngay mép vùng (đo 2026-12-22).
   const grow = dilate(mk, W, H, Math.max(2, Math.round(Math.min(W, H) * (step.tool === 'inpaint' ? 0.025 : 0.006))));
+  // `keep`: điểm ảnh tuyệt đối không được vẽ lại (lõi người vừa ghép — mặt, quần áo).
+  if (keep) for (let k = 0; k < grow.length; k++) if (keep[k]) grow[k] = 0;
   // toColourspace('b-w'): sharp đổi ảnh 1 kênh sang 3 kênh khi resize / blur — đọc theo 1 kênh thì mặt nạ
   // lệch hẳn (đo 2026-12-22: mũ vẫn còn, bé bị xoá chỉ mờ đi như bóng ma).
   const mc = await sharp(grow, { raw: { width: W, height: H, channels: 1 } }).extract(box).resize(tw, th, { fit: 'fill' }).toColourspace('b-w').raw().toBuffer();
@@ -1819,6 +1847,7 @@ async function cloudRegionEdit(job: Job, step: AutoStep, v: number, maskPng: Buf
   const back = await sharp(out).removeAlpha().resize(cw, ch, { fit: 'fill' }).raw().toBuffer();
   const feather = Math.max(2, Math.round(Math.min(cw, ch) * (step.tool === 'inpaint' ? 0.03 : 0.01)));
   const soft = await sharp(dilate(grow, W, H, feather), { raw: { width: W, height: H, channels: 1 } }).extract(box).blur(feather).toColourspace('b-w').raw().toBuffer();
+  if (keep) for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) if (keep[(cy + y) * W + cx + x]) soft[y * cw + x] = 0;
   const base = await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
   for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
     const a = soft[y * cw + x] / 255;
@@ -2718,7 +2747,7 @@ async function executeAuto(job: Job): Promise<void> {
             });
             if (lit) { job.versions.push(lit); job.version = lit; version = lit; }
           }
-          const blended = await blendEdge(job, getBase, version.v, r.bin, r.w, r.h, step.prompt ?? '', `${tag}e`).catch((e: Error) => {
+          const blended = await (job.cloud ? cloudBlend(job, version.v, r.bin, r.w, r.h, step.prompt ?? '', notes) : blendEdge(job, getBase, version.v, r.bin, r.w, r.h, step.prompt ?? '', `${tag}e`)).catch((e: Error) => {
             if (e.message === '__cancelled') throw e;
             notes.push(`${name}: chưa hoà được mép (${e.message})`);
             return null;

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › "Vẽ bằng OpenAI": hoà mép người ghép + bóng chân do OpenAI vẽ.** Khi tick ô OpenAI, bước
+  hoà mép sau khi ghép người không còn chạy model trên máy: OpenAI vẽ lại dải viền quanh người và dải
+  sàn dưới chân; lõi người (mặt, quần áo) bị khoá, không đổi điểm ảnh nào. Đo trên ảnh 2 bé: chân hết
+  lơ lửng trên vệt bóng elip mờ, có bóng tiếp đất tự nhiên; thay đổi chỉ 3,3% ảnh, thêm ~1 lượt gửi.
 - **Elasticsearch › Dữ liệu: nút ⬇ Export xuất được cả kết quả aggregations, chọn được độ sâu agg con.**
   Trước đây nút Export chỉ xuất document (query `size: 0` thì nút bị mờ), xuất aggs nằm ở nút riêng trong
   phần Σ Aggregations nên khó thấy. Giờ một nút: chỉ có aggs → "⬇ Export aggs" mở thẳng hộp xuất; có cả
