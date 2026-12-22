@@ -243,9 +243,8 @@ ngồi"; bản của người dùng: `data/image-work/9332bb97-…` (v14–v20).
 - Đã hết hai bộ mắt mũi (dời / nới mặt dán phủ kín lõi mặt vẽ — đo: 75% → 99%).
 - Mặt dán đè tóc mái người vẽ → đã thêm giữ tóc phía trên đường mắt, CHƯA đo. Bé 1 không có ghi
   chú "hoà nhẹ" → `tgt` (da mặt vẽ) có lẽ null ở bé đó: xem vì sao `faceSkinMask` thất bại.
-- Bé vẫn đứng lên chảo đồ chơi (kế hoạch cũ) → chạy lại với plan77 để đo luật mới.
-- Bước xoá bé ngồi: SD dựng lại nền rồi VẼ THÊM một em bé tóc vàng lạ giữa ảnh — cần chặn (câu
-  tránh "person, child, people" khi xoá người, hoặc kiểm vùng xoá có người mới bằng SAM rồi xoá lại).
+- plan77 (chân trên sàn trống) đo 2026-12-22: bé 1 đứng giữa sàn, không còn trên chảo.
+- Xoá + người lạ: ĐÃ SỬA 2026-12-22 (xem "Ghép / xoá người").
 - Mặt cúi dán lên đầu nhìn thẳng vẫn nhoè / lộ ghép; `faceRefNo` (ảnh chân dung kèm) là đường tốt.
 
 **Đứng sau (`behind`):** đã xét TỪNG người (node `DevBoxMaskLabels` → ảnh nhãn). Mới đo 1 ảnh;
@@ -257,6 +256,8 @@ chưa gặp ca người hàng sau có sẵn chạm vai hàng trước.
 **Ghép / xoá người:**
 - Xoá người đang chạm người bên cạnh: đã chừa người bên cạnh (`spareNeighbours`, đo 2026-12-21
   1 ảnh). Phần nền SAU chỗ chạm vẫn do SD đoán (ghế dựng lại hơi mờ, nhạt hơn ghế thật).
+  Lỗ ≥ 10% ảnh: LaMa ở 512 + vẽ lại 0,6 + kiểm người mới (điểm thêm so với LaMa) + vẽ lại lần 2
+  (2026-12-22, ảnh 2 bé ngồi: sạch, rõ kệ). SD có thể vẽ nốt người bị che / thêm đồ vật nhỏ.
 - Ảnh kèm chụp khác góc (từ trên xuống) không khớp được; ảnh kèm cắt ngang chân thì người ghép
   luôn dính mép dưới ảnh.
 - Nhiều ảnh kèm (tối đa 3, `refNo`) đã chạy qua script; giao diện chọn nhiều ảnh chưa bấm thử.

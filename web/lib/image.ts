@@ -190,6 +190,8 @@ export const TOOLS: ToolDef[] = [
 // ── Tham số một lượt chạy ────────────────────────────────────────────────────
 
 export interface RunOptions {
+  /** remove: cạnh dài vùng LaMa xử lý (px). Bỏ = theo tầng GPU (1024 / 1536). */
+  lamaTarget?: number;
   /** remove/inpaint/harmonize/edit: mức nới vùng ngữ cảnh quanh mask (1.2–3). */
   context?: number;
   /** inpaint/harmonize/edit */

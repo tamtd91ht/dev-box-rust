@@ -2664,6 +2664,12 @@ async function executeAuto(job: Job): Promise<void> {
           }
         }
         const options: RunOptions = step.tool === 'harmonize' ? { strength: step.strength ?? 0.4 } : {};
+        if (step.tool === 'remove') {
+          const rm = await sharp(region.mask).toColourspace('b-w').raw().toBuffer();
+          let on = 0; for (let k = 0; k < rm.length; k++) if (rm[k] > 127) on++;
+          // Lỗ ≥ 10% ảnh: LaMa ở 512 thay vì 1024 (1024 ra mảng sương nhoè, đo 2026-12-22).
+          if (on / rm.length >= 0.1) options.lamaTarget = 512;
+        }
         version = (await runTask(job, await getBase(), { tool: step.tool, v, mask: region.mask, prompt: step.prompt ?? '', options, tag })).version;
         // Xoá vật LỚN (người…): LaMa lấp vùng rộng bằng một mảng nhoè nâu xám (đo 2026-12-18:
         // xoá bé trai sau kệ gỗ). Vẽ lại vừa phải bằng SD theo mô tả phần nền phía sau để
@@ -2674,16 +2680,18 @@ async function executeAuto(job: Job): Promise<void> {
           for (let k = 0; k < mk.length; k++) if (mk[k] > 127) on++;
           const big = on / mk.length;
           if (big >= 0.03) {
-            job.stage = 'Vẽ lại phần nền sau vật vừa xoá';
+            // Lần 1 vẽ ra người mới → vẽ lại một lần nữa (hạt giống khác) trước khi lùi về LaMa: bản
+            // LaMa của vùng lớn vẫn là vệt nhoè (đo 2026-12-22).
+            for (let attempt = 0; attempt < 2; attempt++) {
+            job.stage = attempt ? 'Vẽ lại phần nền lần 2 (lần 1 có người lạ)' : 'Vẽ lại phần nền sau vật vừa xoá';
             const fill = (await runTask(job, await getBase(), {
               tool: 'harmonize', v: version.v, mask: region.mask,
               prompt: step.prompt || 'empty background, natural continuation of the surroundings, no people',
               // Không cho model "điền" người / đồ vật mới vào chỗ trống (đo 2026-12-18: còn một
               // bóng tối hình đồ chơi trên kệ sau khi xoá bé trai).
-              // Vùng RẤT lớn (≥ 10% ảnh, vd xoá người ngồi gần máy): ở 0,6 SD giữ mảng nhoè nâu xám của
-              // LaMa, không vẽ lại kệ / sàn phía sau (đo 2026-12-22). Vẽ mạnh hơn để có cấu trúc thật;
-              // người mới do SD vẽ ra bị bước kiểm dưới đây chặn.
-              options: { strength: big >= 0.1 ? 0.85 : 0.6, avoid: 'person, people, child, figure, silhouette, toy, object, dark shape, shadow, blurry, smudge, fog' }, tag: `${tag}f`,
+              // Đã thử 2026-12-22: vùng ≥ 10% ảnh vẽ lại ở 0,85 → một lần SD vẽ thêm người (bị chặn),
+              // lần kia vẫn nhoè. Giữ 0,6; vùng lớn được LaMa chạy ở ~512 (xem lệnh remove).
+              options: { strength: 0.6, avoid: 'person, people, child, figure, silhouette, toy, object, dark shape, shadow, blurry, smudge, fog' }, tag: `${tag}f${attempt}`,
             })).version;
             // SD đôi khi VẼ THÊM người mới vào chỗ vừa xoá dù đã dặn tránh (gặp 2026-12-21: xoá bé
             // ngồi → hiện một em bé tóc vàng lạ). Kiểm bằng SAM "person" trong lõi vùng xoá (co mép
@@ -2696,23 +2704,30 @@ async function executeAuto(job: Job): Promise<void> {
               // So với bản LaMa (cùng vùng): người có sẵn chạm vào vùng xoá (bé ngồi cạnh) có ở CẢ
               // HAI bản — chỉ phần người TĂNG thêm mới là người SD vẽ ra (đo 2026-12-21: không so
               // thì báo nhầm 48%, bỏ bản nền tốt, giữ bản LaMa nhoè).
-              const share = async (vv: number, k: string): Promise<number | null> => {
-                const pr = await runTask(job, await getBase(), { tool: 'select', v: vv, mask: null, prompt: '', options: { text: 'person', maxDetections: 10, threshold: 0.35 }, tag: `${tag}${k}` }).catch(() => null);
-                if (!pr) return null;
-                if (!pr.mask || pr.mask.length !== W0 * H0) return 0;
-                let cn = 0, pn = 0;
-                for (let q = 0; q < core.length; q++) if (core[q] > 127) { cn++; if (pr.mask[q] > 127) pn++; }
-                return cn ? pn / cn : 0;
+              // Đếm điểm là NGƯỜI ở bản vẽ lại mà KHÔNG là người ở bản LaMa (không lấy hiệu hai tỉ lệ:
+              // đo 2026-12-22, phần cậu bé bị LaMa làm nhoè bù trừ cho một bé mới SD vẽ nối vào cậu ấy).
+              const people = async (vv: number, k: string): Promise<Buffer | null | undefined> => {
+                const pr = await runTask(job, await getBase(), { tool: 'select', v: vv, mask: null, prompt: '', options: { text: 'person', maxDetections: 10, threshold: 0.35 }, tag: `${tag}${k}${attempt}` }).catch(() => undefined);
+                if (pr === undefined) return undefined;
+                return pr.mask && pr.mask.length === W0 * H0 ? pr.mask : null;
               };
-              const after = await share(fill.v, 'p');
-              const before = after !== null && after > 0.06 ? await share(version.v, 'q') : 0;
-              if (after !== null && before !== null && after - before > 0.06) {
-                fillOk = false;
-                notes.push(`${name}: bản vẽ lại nền có người mới (${Math.round((after - before) * 100)}% chỗ xoá) — giữ bản LaMa`);
+              const after = await people(fill.v, 'p');
+              if (after) {
+                const before = await people(version.v, 'q');
+                if (before !== undefined) {
+                  let cn = 0, added = 0;
+                  for (let q = 0; q < core.length; q++) if (core[q] > 127) { cn++; if (after[q] > 127 && !(before && before[q] > 127)) added++; }
+                  if (cn && added / cn > 0.05) {
+                    fillOk = false;
+                    notes.push(`${name}: bản vẽ lại nền ${attempt ? 'lần 2 ' : ''}có người mới (${Math.round(added / cn * 100)}% chỗ xoá) — ${attempt ? 'giữ bản LaMa' : 'vẽ lại lần nữa'}`);
+                  }
+                }
               }
             }
             // Giữ bản LaMa làm phiên bản riêng: bản vẽ lại hỏng / xấu thì lùi một bước.
-            if (fill && fillOk) { job.versions.push(version); version = fill; }
+            if (fill && fillOk) { job.versions.push(version); version = fill; break; }
+            if (!fill) break;
+            }
           }
         }
       }

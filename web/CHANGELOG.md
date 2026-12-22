@@ -232,6 +232,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Xoá người lớn trong ảnh: nền dựng lại rõ kệ / sàn, không còn mảng nhoè, không người lạ.**
+  Đo 2026-12-22 trên ảnh "2 bé ngồi chơi" (xoá 2 bé, 529 s): trước đó chỗ xoá là một mảng sương nâu
+  (vẽ lại ở 0,85 cũng không cứu được — lần thì vẫn nhoè, lần thì vẽ thêm người). Giờ: (1) lỗ ≥ 10% ảnh
+  chạy LaMa ở 512 thay vì 1024 (1024 ra sương; 512 kéo dài được cạnh kệ), vẽ lại vẫn ở 0,6; (2) kiểm
+  người mới đếm điểm là người ở bản vẽ lại mà KHÔNG là người ở bản LaMa (lấy hiệu hai tỉ lệ thì bỏ sót
+  một bé SD vẽ nối vào cậu bé bên cạnh); (3) có người mới thì vẽ lại thêm một lần trước khi lùi về
+  LaMa. Kết quả: hai bé được xoá sạch, kệ gỗ + sàn rõ; cậu bé bị che được vẽ nốt thân, thêm một hộp đồ
+  chơi tự nhiên. Đã thử và bỏ: vẽ lại 0,85 cho vùng lớn.
 - **Ảnh › Xoá vật rất lớn: vẽ lại nền mạnh hơn để có kệ / sàn thật thay vì mảng nhoè.** Đo
   2026-12-22: xoá bé ngồi gần máy (≥ 10% ảnh) trước kệ đồ chơi, bước vẽ lại nền ở 0,6 giữ mảng sương nâu
   của LaMa (chi tiết trong vùng ~75–80% viền quanh, không có cấu trúc kệ). Giờ vùng ≥ 10% ảnh vẽ lại ở

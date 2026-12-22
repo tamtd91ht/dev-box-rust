@@ -87,7 +87,9 @@ function remove(b: Builder, i: BuildInput): Graph {
   // comfy/GPU-3GB-HANDOFF.md).
   const crop = b.add('DevBoxCropRegion', {
     image: o(img), mask, context: clamp(i.options.context, 1.2, 3, 2), min_pad: 64,
-    target: gpuTier(i.device, i.vramMb) === 'big' ? 1536 : 1024, upscale: false, multiple: 8,
+    // Lỗ RẤT lớn (người ngồi gần máy): LaMa ở 1024 ra mảng sương nhoè; ở ~512 (cỡ nó được huấn
+    // luyện) vùng nhìn phủ nhiều nền hơn nên kéo dài được cạnh kệ / sàn (`target` do server chọn).
+    target: Math.round(clamp(i.options.lamaTarget, 384, 1536, gpuTier(i.device, i.vramMb) === 'big' ? 1536 : 1024)), upscale: false, multiple: 8,
   });
   const model = b.add('DevBoxLoadInpaintModel', { name: MODELS.lama.file }, 'Nạp model xoá vật thể');
   const fill = b.add('DevBoxLama', { model: o(model), image: o(crop, 0), mask: o(crop, 1), grow: 8 }, 'Dựng lại nền');
