@@ -886,6 +886,7 @@ function parseSteps(raw: unknown): AutoStep[] {
         if (f.every((x) => x !== null) && f[2]! - f[0]! > 0.01 && f[3]! - f[1]! > 0.01) step.refFace = f as [number, number, number, number];
       }
       if (o.faceTurn === 'left' || o.faceTurn === 'right') step.faceTurn = o.faceTurn;
+      if (o.faceDown === true) step.faceDown = true;
       if (o.pose === 'wave' || o.pose === 'arms-up') step.pose = o.pose;
     }
     if (step.tool === 'insert' && typeof o.relightPrompt === 'string') step.relightPrompt = o.relightPrompt.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 200) || undefined;
@@ -1589,7 +1590,7 @@ function findEyes(rgb: Buffer, W: number, H: number, box: { x0: number; y0: numb
   return a[0] < b[0] ? [a, b] : [b, a];
 }
 
-function poseSkeleton(w: number, h: number, child: boolean, turn?: 'left' | 'right', pose?: 'stand' | 'wave' | 'arms-up'): Buffer {
+function poseSkeleton(w: number, h: number, child: boolean, turn?: 'left' | 'right', pose?: 'stand' | 'wave' | 'arms-up', down?: boolean): Buffer {
   const k = poseRatios(child);
   // 0 mũi,1 cổ,2 vai P,3 khuỷu P,4 cổ tay P,5 vai T,6 khuỷu T,7 cổ tay T,8 hông P,9 gối P,10 cổ chân P,
   // 11 hông T,12 gối T,13 cổ chân T,14 mắt P,15 mắt T,16 tai P,17 tai T. "P" = bên phải NGƯỜI = bên trái ảnh.
@@ -1607,11 +1608,18 @@ function poseSkeleton(w: number, h: number, child: boolean, turn?: 'left' | 'rig
   // đầu (khuỷu chỉ lệch 0,07) SD vẽ thành tay chạm vành mũ chứ không phải vẫy.
   if (pose === 'wave' || pose === 'arms-up') { P[3] = [0.5 - k.shw - 0.13, k.sh + 0.01]; P[4] = [0.5 - k.shw - 0.15, k.sh - 0.13]; }
   if (pose === 'arms-up') { P[6] = [0.5 + k.shw + 0.13, k.sh + 0.01]; P[7] = [0.5 + k.shw + 0.15, k.sh - 0.13]; }
+  // Đầu CÚI (mặt ảnh kèm nhìn xuống): hạ mũi + hai mắt về phía cổ, tai giữ nguyên nên cao hơn mắt —
+  // như OpenPose thấy một đầu cúi nhìn từ trước. Chỉ dời theo chiều dọc: nghiêng đầu kiểu cũ từng ra
+  // người quay lưng. Chữ "head bowed" trong câu vẽ không có tác dụng (đo 2026-12-22).
+  if (down) {
+    P[0] = [P[0][0], k.head + 0.022];
+    P[14] = [P[14][0], k.head + 0.006]; P[15] = [P[15][0], k.head + 0.006];
+  }
   let hide = -1;
   if (turn) {
     const s = turn === 'left' ? -1 : 1;
-    P[0] = [0.5 + s * 0.025, k.head];
-    P[14] = [0.5 + s * 0.025 - 0.018, k.head - 0.015]; P[15] = [0.5 + s * 0.025 + 0.018, k.head - 0.015];
+    P[0] = [0.5 + s * 0.025, P[0][1]];
+    P[14] = [0.5 + s * 0.025 - 0.018, P[14][1]]; P[15] = [0.5 + s * 0.025 + 0.018, P[15][1]];
     hide = turn === 'left' ? 17 : 18;   // tai phía quay (số điểm 1-based)
   }
   // KHÔNG nghiêng đầu (hạ mũi / nâng tai) để khớp mặt cúi: thử 2026-12-18, model hiểu thành người
@@ -1834,7 +1842,7 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     const [w, h] = gpuTier(device, gpu?.vramMb ?? 0) === 'big' ? (child ? [720, 960] : [640, 960]) : (child ? [576, 768] : [512, 768]);
     const base = await getBase();
     await freeOnSwitch(job, base, 'repose');
-    const poseName = await upload(base, await sharp(poseSkeleton(w, h, child, step.faceTurn, step.pose)).png().toBuffer(), `${tag}-pose.png`);
+    const poseName = await upload(base, await sharp(poseSkeleton(w, h, child, step.faceTurn, step.pose, step.faceDown)).png().toBuffer(), `${tag}-pose.png`);
     job.stage = 'Vẽ người theo tư thế đứng';
     body = await runGraphSafe(job, base, buildGraph({
       tool: 'repose', image: poseName,

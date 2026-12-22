@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › Đổi tư thế: khung xương cúi đầu theo mặt cúi (`faceDown`).** Chữ "head bowed" trong câu vẽ
+  không có tác dụng (đo 2026-12-22). Giờ khi mặt người đó trong ảnh gốc cúi, khung xương OpenPose hạ
+  mũi + hai mắt về phía cổ, tai giữ nguyên nên cao hơn mắt (dạng đầu cúi nhìn từ trước); chỉ dời theo
+  chiều dọc (nghiêng đầu kiểu cũ từng ra người quay lưng); dùng được cùng `faceTurn`. Trợ lý đặt khi
+  mặt cúi. CHƯA đo kết quả vẽ (chờ engine rảnh) — không ra đầu cúi thì sẽ gỡ.
 - **Công việc › Team: 🤖 Giao việc bằng câu chữ, việc ⏰ chỉ có hạn, 🎯 đồng bộ Trọng tâm.**
   - Nút "＋ Thử nhận việc" đổi thành **＋ Thêm công việc** (hộp nhập: "Thêm công việc" / "Sửa công việc").
   - **🤖 Giao việc**: gõ / dán nội dung giao việc bằng câu chữ, trợ lý AI của Dev Box (`/api/ai`) tách
