@@ -447,6 +447,13 @@ export function rowIdentity(row: Record<string, unknown>, explode: string): stri
   return JSON.stringify(top ? [own._id, own[top]] : [own._id]);
 }
 
+/** Mã dòng để người đọc nhận ra: `_id` (Mongo / ES), không có thì cột `id` (PostgreSQL). */
+export function idText(row: Record<string, unknown> | undefined): string {
+  const id = row?._id ?? row?.id;
+  if (id === undefined || id === null) return '';
+  return typeof id === 'object' ? String((id as { $oid?: string }).$oid ?? JSON.stringify(id)) : String(id);
+}
+
 const csvCell = (v: unknown) => {
   const s = String(v ?? '');
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -454,10 +461,7 @@ const csvCell = (v: unknown) => {
 
 /** Nhật ký CSV: mỗi DÒNG dữ liệu một dòng, kể cả dòng bị bỏ qua / chưa gửi. */
 export function resultsCsv(env: HookEnv, plan: HookPlan, results: HookResult[]): string {
-  const idOf = (i: number) => {
-    const id = env.rows[i]?._id as unknown;
-    return id === undefined ? '' : typeof id === 'object' ? String((id as { $oid?: string } | null)?.$oid ?? JSON.stringify(id)) : String(id);
-  };
+  const idOf = (i: number) => idText(env.rows[i]);
   const lines: unknown[][] = [['dong', '_id', 'ket_qua', 'http', 'so_lan_thu', 'ms', 'thoi_diem', 'url', 'loi', 'response']];
   const done = new Set<number>();
   for (const r of results) for (const i of r.rows) {

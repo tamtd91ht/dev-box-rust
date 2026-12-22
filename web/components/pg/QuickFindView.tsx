@@ -31,7 +31,7 @@ import {
   type PgQuickFind,
   type PgQuickFindField,
 } from '@/lib/pgQuickFinds';
-import ExportModal from './ExportModal';
+import ExportModal, { PgWebhookModal } from './ExportModal';
 import ColSplit from '../ColSplit';
 import QuickSortEditor from '../export/QuickSortEditor';
 import ResultBox, { ExpandButton, FilterBar, FindButton, Hl, useResultExpand, useResultFilter } from '../ResultBox';
@@ -79,6 +79,7 @@ export default function QuickFindView({ connections }: QuickFindViewProps) {
 
   const [lastEntries, setLastEntries] = useState<PgQuickEntry[]>([]);
   const [exportOpen, setExportOpen] = useState(false);
+  const [hookOpen, setHookOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const reloadQf = useCallback(() => setQuickFinds(loadPgQuickFinds()), []);
@@ -347,6 +348,12 @@ export default function QuickFindView({ connections }: QuickFindViewProps) {
                   title="Xuất toàn bộ kết quả khớp query ra file Excel có định dạng"
                   onClick={() => setExportOpen(true)}
                 >📄 Xuất báo cáo</button>
+                <button
+                  className="chip-btn"
+                  disabled={busy || result.rowCount === 0 || lastEntries.length === 0}
+                  title="Gửi (lại) webhook cho toàn bộ kết quả khớp query: map biến vào URL / params / header / body, chia batch"
+                  onClick={() => setHookOpen(true)}
+                >📡 Gửi webhook</button>
                 <ExpandButton expanded={rx.expanded} onToggle={rx.toggle} />
                 <FindButton flt={flt} />
               </>
@@ -393,6 +400,18 @@ export default function QuickFindView({ connections }: QuickFindViewProps) {
             <pre className="code pg-doc-body" style={{ maxHeight: '70vh' }}>{prettyDoc(selectedRow.json)}</pre>
           </div>
         </div>
+      )}
+
+      {hookOpen && run && result && (
+        <PgWebhookModal
+          connectionId={run.connectionId}
+          db={run.database}
+          target={`${run.database}.${run.schema}.${run.table}`}
+          source={{ schema: run.schema, table: run.table, entries: lastEntries, sort: lastSort.map((k) => ({ column: k.path, dir: k.dir })) }}
+          querySummary={lastEntries.map((e) => `${e.column} ${e.list ? 'IN' : '='} ${e.value.trim()}`).join(' AND ')}
+          fieldSuggestions={colSuggestions.length ? colSuggestions : result.columns}
+          onClose={() => setHookOpen(false)}
+        />
       )}
 
       {exportOpen && run && result && (

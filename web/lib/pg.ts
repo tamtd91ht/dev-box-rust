@@ -353,6 +353,18 @@ export function pgQuickCount(
   return pgAction<{ count: number; tookMs: number }>('quickCount', { connectionId, db, ...p });
 }
 
+/** Nguồn của đợt Gửi webhook: câu SQL đã chạy, hoặc điều kiện Tìm nhanh. */
+export type PgExportSource = { sql: string } | { schema: string; table: string; entries: PgQuickEntry[]; sort?: PgSortKey[] };
+
+/** Toàn bộ kết quả trong MỘT lần chạy (cursor phía server) — không sót / trùng dòng như lật trang OFFSET. */
+export function pgExportRows(connectionId: string, db: string, src: PgExportSource, max: number): Promise<{ rows: WireRow[]; capped: boolean; tookMs: number }> {
+  return pgAction<{ rows: WireRow[]; capped: boolean; tookMs: number }>('exportRows', { connectionId, db, max, ...src });
+}
+
+export function pgExportCount(connectionId: string, db: string, src: PgExportSource): Promise<{ count: number; tookMs: number }> {
+  return pgAction<{ count: number; tookMs: number }>('exportCount', { connectionId, db, ...src });
+}
+
 export function pgCountWhere(connectionId: string, db: string, schema: string, table: string, where: string): Promise<{ count: number }> {
   return pgAction<{ count: number }>('countWhere', { connectionId, db, schema, table, where });
 }

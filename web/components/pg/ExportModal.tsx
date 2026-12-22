@@ -1,5 +1,8 @@
 'use client';
 
+// 📡 Gửi webhook (Tìm nhanh + ô SQL) và xuất Excel (Tìm nhanh). Webhook lấy cả kết quả trong một lần chạy bằng cursor
+// phía server (PgWebhookModal ở cuối file); phần dưới đây nói về đường Excel.
+//
 // Xuất kết quả PG quick-find ra .xlsx — dùng hộp thoại chung (components/export/ExportDialog: khai cột, cột thời gian
 // theo pattern, nối cột từ bảng/index khác, lưu cấu hình).
 //
@@ -8,9 +11,10 @@
 //
 // PHÂN TRANG: vẫn LIMIT/OFFSET — quick-find PG chưa có khoá sort ổn định để đi keyset.
 
-import { pgQuickFind, pgQuickCount, type PgQuickEntry, type PgSortKey } from '@/lib/pg';
+import { pgQuickFind, pgQuickCount, pgExportRows, pgExportCount, type PgExportSource, type PgQuickEntry, type PgSortKey } from '@/lib/pg';
 import { runExport, parseRows } from '../export/exportRun';
 import ExportDialog from '../export/ExportDialog';
+import WebhookDialog from '../export/webhook/WebhookDialog';
 
 const PAGE = 200;
 
@@ -60,6 +64,52 @@ export default function ExportModal(props: ExportModalProps) {
         })}
       onClose={props.onClose}
       onDone={props.onDone}
+    />
+  );
+}
+
+export interface PgWebhookModalProps {
+  connectionId: string;
+  db: string;
+  /** Nguồn hiển thị, cũng là khoá nhớ cấu hình: "db.schema.table". */
+  target: string;
+  source: PgExportSource;
+  querySummary: string;
+  /** Câu người dùng gõ (còn `{{biến}}`) — để đề nghị nối dữ liệu từ biến. */
+  queryText?: string;
+  /** Tên biến của chính tab đang gửi. */
+  selfVar?: string;
+  /** Số dòng của lần chạy vừa rồi, khi biết chắc là đủ — khỏi đếm lại. */
+  knownCount?: number;
+  /** Lưu ý về phạm vi dữ liệu, hiện cạnh nút Tiếp tục. */
+  scopeNote?: string;
+  fieldSuggestions: string[];
+  onClose: () => void;
+}
+
+export function PgWebhookModal(props: PgWebhookModalProps) {
+  const { connectionId, db, source, knownCount } = props;
+  return (
+    <WebhookDialog
+      target={props.target}
+      querySummary={props.querySummary}
+      scopeNote={props.scopeNote}
+      fieldSuggestions={props.fieldSuggestions}
+      defaultTitle={props.target}
+      allowExplode
+      allowJoin
+      queryText={props.queryText}
+      selfVar={props.selfVar}
+      joinDefaults={{ connectionId, kind: 'pg', db }}
+      countRows={async () => knownCount ?? (await pgExportCount(connectionId, db, source)).count}
+      fetchRows={async ({ max, onProgress }) => {
+        const r = await pgExportRows(connectionId, db, source, max);
+        const rows = parseRows(r.rows);
+        onProgress(rows.length);
+        return { rows, capped: r.capped };
+      }}
+      onClose={props.onClose}
+      onDone={() => {}}
     />
   );
 }

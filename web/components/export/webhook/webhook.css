@@ -22,6 +22,7 @@
 .wh-tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
 .wh-tabs button small { color: var(--accent); margin-left: 4px; }
 
+.wh-scope { color: var(--warn); }
 .wh-pane { display: flex; flex-direction: column; gap: 10px; }
 .wh-pane[hidden] { display: none; }
 

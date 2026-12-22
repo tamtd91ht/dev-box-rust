@@ -74,6 +74,8 @@ export interface ExportDialogProps {
   target: string;
   /** Tóm tắt query đang xuất (hiện ở hộp xác nhận). */
   querySummary: string;
+  /** Lưu ý về phạm vi dữ liệu (vd. SQL có LIMIT) — chỉ hộp Gửi webhook hiện. */
+  scopeNote?: string;
   /** Mô tả sắp xếp, vd "created_at ↓". */
   sortSummary?: string;
   /** Gợi ý field code (Tab/Enter để điền). */

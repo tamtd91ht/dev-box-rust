@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **PostgreSQL: nút 📡 Gửi webhook** ở ô SQL (kết quả câu vừa chạy) và Tìm nhanh — cùng hộp thoại, map biến, nối bảng, batch
+  như MongoDB / Elasticsearch.
+  - Lấy toàn bộ kết quả (tới 100.000 dòng, không dính trần 500 dòng của ô SQL) bằng một lần chạy qua cursor READ ONLY, không
+    lật trang OFFSET, nên không sót / trùng dòng khi câu không có ORDER BY. Ô SQL chỉ nhận MỘT câu SELECT / WITH / VALUES.
+  - SQL kết thúc bằng `LIMIT n` (câu mở bảng sẵn có LIMIT 50) thì hộp nhắc là chỉ gửi n dòng.
+  - `bigint` gửi đi là số, `date` là `YYYY-MM-DD`; `numeric` giữ chuỗi để không sai số (cần số: `{{amount | number}}`).
+  - Kiểm: `npm run check:pg-export` + bấm thử hai màn trên trình duyệt với PostgreSQL nhúng (PGlite), 620 dòng tới đủ,
+    đúng đích. CHƯA thử với server PostgreSQL thật và webhook thật của khách.
 - **Ảnh › Trợ lý tự kiểm kết quả kỹ hơn: ảnh cận cảnh + chấm khắt khe + điểm /10.** Bước kiểm sau
   "Làm giúp" chỉ nhận ảnh cả khung 1024 px — mặt người còn vài chục điểm ảnh nên mắt hoạt hình / mặt
   méo / đổi người đều lọt, chấm "đạt" cho ảnh xấu. Giờ server tìm tối đa 2 vùng đổi nhiều nhất

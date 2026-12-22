@@ -35,6 +35,7 @@ import {
 } from '@/lib/pg';
 import UpdateModal from './UpdateModal';
 import DeleteModal from './DeleteModal';
+import { PgWebhookModal } from './ExportModal';
 import SqlEditor from './SqlEditor';
 import QueryVarsModal from '../es/QueryVarsModal';
 import { loadQueryVars, saveQueryVars, resolveVars, hasRefs, describeStats, type QueryVar } from '@/lib/esQueryVars';
@@ -82,6 +83,8 @@ interface PgTabState {
 /** Kết quả + metadata của một tab, sống trong RAM (xem ghi chú ở PgTabState). */
 interface PgTabRuntime {
   result: PgQueryResult | null;
+  /** Câu đã sinh ra `result` (typed = chữ gõ, sql = đã thay biến) — Gửi webhook chạy lại đúng câu này, không phải câu đang sửa dở. */
+  ran: { typed: string; sql: string } | null;
   columns: PgColumnInfo[];
   indexes: PgIndexInfo[];
   error: string | null;
@@ -92,7 +95,13 @@ interface PgTabRuntime {
   varNote: string | null;
 }
 
-const EMPTY_RUNTIME: PgTabRuntime = { result: null, columns: [], indexes: [], error: null, busy: false, resolved: null, varNote: null };
+const EMPTY_RUNTIME: PgTabRuntime = { result: null, ran: null, columns: [], indexes: [], error: null, busy: false, resolved: null, varNote: null };
+
+/** Câu mở bảng sẵn có `LIMIT 50` — nhắc để không tưởng đã gửi hết. */
+function trailingLimit(sql: string): string | undefined {
+  const m = /\blimit\s+(\d+)(\s+offset\s+\d+)?[\s;]*$/i.exec(sql);
+  return m ? `SQL có LIMIT ${m[1]} nên chỉ gửi tối đa ${m[1]} dòng — muốn gửi hết thì bỏ LIMIT rồi chạy lại.` : undefined;
+}
 
 const TABS: TableTab[] = ['rows', 'columns', 'indexes'];
 
@@ -160,7 +169,7 @@ function BrowserViewInner({
   // ── Kết quả: MỘT bộ cho mỗi tab, giữ trong RAM ─────────────────────────────
   const [runtime, setRuntime] = useState<Record<string, PgTabRuntime>>({});
   const rt = runtime[activeId] ?? EMPTY_RUNTIME;
-  const { result, columns, indexes, error, busy, resolved, varNote } = rt;
+  const { result, ran, columns, indexes, error, busy, resolved, varNote } = rt;
 
   // ── Biến truy vấn `{{q1.field | hàm}}` — CÙNG danh sách với tab ES / MongoDB (lib/esQueryVars) ──
   const [vars, setVars] = useState<QueryVar[]>(() => loadQueryVars());
@@ -200,6 +209,7 @@ function BrowserViewInner({
   const flt = useResultFilter(result?.rows, (r) => r.json);
   const [updateOpen, setUpdateOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [hookOpen, setHookOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flash = useCallback((m: string) => {
@@ -269,7 +279,7 @@ function BrowserViewInner({
         setRt(tabId, { resolved: { from: eff, text: rv.text, note: describeStats(rv.stats) }, varNote: null });
       }
       const r = await queryPg(connectionId, target.selected.db, sent);
-      setRt(tabId, { result: r, busy: false });
+      setRt(tabId, { result: r, ran: { typed: eff, sql: sent }, busy: false });
     }
     catch (e) {
       let msg = (e as Error).message;
@@ -316,7 +326,7 @@ function BrowserViewInner({
       tab: 'rows',
       sql: `SELECT * FROM "${schema}"."${table}" LIMIT 50`,
     });
-    setRt(activeId, { result: null, columns: [], indexes: [], error: null });
+    setRt(activeId, { result: null, ran: null, columns: [], indexes: [], error: null });
   }, [patch, activeId, setRt]);
 
   /**
@@ -611,6 +621,12 @@ function BrowserViewInner({
                       {result.rowCount} dòng{result.capped ? ' (chạm trần 500)' : ''} · {result.tookMs}ms
                     </span>
                     <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        className="chip-btn"
+                        disabled={busy || !ran || result.rowCount === 0}
+                        title="Gửi (lại) webhook cho toàn bộ kết quả của câu SQL vừa chạy: map biến vào URL / params / header / body, chia batch"
+                        onClick={() => setHookOpen(true)}
+                      >📡 Gửi webhook</button>
                       <FindButton flt={flt} />
                       <ExpandButton expanded={rx.expanded} onToggle={rx.toggle} />
                     </div>
@@ -719,6 +735,21 @@ function BrowserViewInner({
         </div>
       )}
 
+      {hookOpen && selected && result && ran && (
+        <PgWebhookModal
+          connectionId={connectionId}
+          db={selected.db}
+          target={`${selected.db}.${selected.schema}.${selected.table}`}
+          source={{ sql: ran.sql }}
+          querySummary={ran.typed.trim().replace(/\s+/g, ' ').slice(0, 160)}
+          queryText={ran.typed}
+          selfVar={selfTab}
+          knownCount={result.capped ? undefined : result.rowCount}
+          scopeNote={trailingLimit(ran.sql)}
+          fieldSuggestions={result.columns}
+          onClose={() => setHookOpen(false)}
+        />
+      )}
       {updateOpen && selected && (
         <UpdateModal
           connectionId={connectionId}

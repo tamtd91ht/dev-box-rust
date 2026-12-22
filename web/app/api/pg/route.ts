@@ -15,6 +15,8 @@
 //     'query'      { connectionId, db, sql }               → { ok, result: PgQueryResult }        (READ ONLY tx)
 //     'quickFind'  { connectionId, db, schema, table, entries[], limit?, offset?, columns?, sort? } → { ok, result }
 //     'quickCount' { connectionId, db, schema, table, entries[] } → { ok, result: { count } }
+//     'exportRows' { connectionId, db, max?, sql | (schema, table, entries[], sort?) } → { ok, result: PgExportResult } (READ ONLY, cursor)
+//     'exportCount' { …như exportRows }                    → { ok, result: { count } }
 //     'countWhere' { connectionId, db, schema, table, where } → { ok, result: { count } }         (update dry-run)
 //     'update'     { connectionId, db, schema, table, set[], where } → { ok, result: { updated } } (gated write)
 //     'delete'     { connectionId, db, schema, table, where, expected? } → { ok, result: { deleted } } (gated write)
@@ -44,6 +46,8 @@ import {
   query,
   quickFind,
   quickCount,
+  exportRows,
+  exportCount,
   countWhere,
   updateWithWhere,
   deleteWithWhere,
@@ -150,6 +154,17 @@ export async function POST(req: NextRequest) {
           entries: Array.isArray(body.entries) ? body.entries : [],
         });
         break;
+      case 'exportRows':
+      case 'exportCount': {
+        const src = typeof body.sql === 'string' ? { sql: body.sql } : {
+          schema: String(body.schema ?? ''),
+          table: String(body.table ?? ''),
+          entries: Array.isArray(body.entries) ? body.entries : [],
+          sort: body.sort,
+        };
+        result = action === 'exportRows' ? await exportRows(conn, db, src, body.max) : await exportCount(conn, db, src);
+        break;
+      }
       case 'countWhere':
         result = await countWhere(conn, db, body.schema, body.table, body.where);
         break;

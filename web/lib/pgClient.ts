@@ -44,6 +44,11 @@ export const PG_ALLOW_WRITE = /^(1|true|yes|on)$/i.test(process.env.PG_ALLOW_WRI
 export const QUERY_ROWS_MAX = 500;
 export const QUICKFIND_LIMIT_MAX = 200;
 const STMT_TIMEOUT_MS = 15_000;
+/** Trần của đường lấy toàn bộ kết quả (exportRows): số dòng, dung lượng, và thời gian cho mỗi lần FETCH. */
+const EXPORT_ROWS_MAX = 100_000;
+const EXPORT_BYTES_MAX = 150 * 1024 * 1024;
+const EXPORT_TIMEOUT_MS = 60_000;
+const EXPORT_FETCH = 1000;
 /** Chờ khoá quá ngần này thì bỏ — xem mục 6 ở đầu file. */
 const LOCK_TIMEOUT_MS = 1_000;
 const CONNECT_TIMEOUT_MS = 5000;
@@ -176,11 +181,11 @@ export async function getPool(conn: PgConnection, db?: string): Promise<Pool> {
 }
 
 /** Run a function inside a READ ONLY transaction with a statement timeout. */
-export async function runReadOnly<T>(pool: Pool, fn: (q: (text: string, params?: unknown[]) => Promise<import('pg').QueryResult>) => Promise<T>): Promise<T> {
+export async function runReadOnly<T>(pool: Pool, fn: (q: (text: string, params?: unknown[]) => Promise<import('pg').QueryResult>) => Promise<T>, timeoutMs = STMT_TIMEOUT_MS): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN TRANSACTION READ ONLY');
-    await client.query(`SET LOCAL statement_timeout = ${STMT_TIMEOUT_MS}`);
+    await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
     await client.query(`SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}`);
     const out = await fn((text, params) => client.query(text, params as never));
     await client.query('COMMIT');
@@ -1024,6 +1029,15 @@ export interface PgQuickFindInput {
   sort?: unknown;
 }
 
+function buildOrderBy(sort: unknown): string {
+  const keys = (Array.isArray(sort) ? sort : []).slice(0, 5).flatMap((s) => {
+    const o = (s ?? {}) as { column?: unknown; dir?: unknown };
+    if (typeof o.column !== 'string' || !o.column.trim()) return [];
+    return [`${ident(o.column, 'column')} ${o.dir === 'desc' ? 'DESC' : 'ASC'}`];
+  });
+  return keys.length ? ` ORDER BY ${keys.join(', ')}` : '';
+}
+
 export async function quickFind(conn: PgConnection, db: string, input: PgQuickFindInput): Promise<PgQueryResult & { hasMore: boolean; offset: number }> {
   const schema = ident(input.schema, 'schema');
   const table = ident(input.table, 'table');
@@ -1036,12 +1050,7 @@ export async function quickFind(conn: PgConnection, db: string, input: PgQuickFi
     : '*';
 
   // ORDER BY: cột qua ident() (chặn injection), chiều chỉ nhận desc/asc. Không sort = thứ tự tự nhiên của PG.
-  const orderKeys = (Array.isArray(input.sort) ? input.sort : []).slice(0, 5).flatMap((s) => {
-    const o = (s ?? {}) as { column?: unknown; dir?: unknown };
-    if (typeof o.column !== 'string' || !o.column.trim()) return [];
-    return [`${ident(o.column, 'column')} ${o.dir === 'desc' ? 'DESC' : 'ASC'}`];
-  });
-  const orderBy = orderKeys.length ? ` ORDER BY ${orderKeys.join(', ')}` : '';
+  const orderBy = buildOrderBy(input.sort);
 
   const pool = await getPool(conn, db);
   const t0 = Date.now();
@@ -1064,6 +1073,80 @@ export async function quickCount(conn: PgConnection, db: string, input: Omit<PgQ
   const pool = await getPool(conn, db);
   const t0 = Date.now();
   const res = await runReadOnly(pool, (q) => q(`SELECT count(*)::bigint AS n FROM ${schema}.${table} WHERE ${text}`, params));
+  return { count: Number(res.rows[0]?.n ?? 0), tookMs: Date.now() - t0 };
+}
+
+// ── Lấy TOÀN BỘ kết quả (Gửi webhook) ────────────────────────────────────────
+//
+// Một lần chạy + CURSOR trong một transaction READ ONLY, KHÔNG lật trang bằng OFFSET: câu không có ORDER BY thì mỗi
+// trang có thể ra thứ tự khác → sót / trùng dòng, mà ở đây sót nghĩa là khách tiếp tục thiếu webhook.
+
+/** Nguồn: câu SQL tự gõ, hoặc điều kiện Tìm nhanh (tham số hoá). */
+export type PgExportSource = { sql: unknown } | Pick<PgQuickFindInput, 'schema' | 'table' | 'entries' | 'sort'>;
+
+export interface PgExportResult {
+  rows: { json: string; truncated: boolean }[];
+  /** Còn dòng bị bỏ lại (chạm trần dòng hoặc dung lượng). */
+  capped: boolean;
+  tookMs: number;
+}
+
+/** Câu SELECT của nguồn. SQL tự gõ phải là đúng MỘT câu đọc — thứ duy nhất DECLARE CURSOR nhận. */
+export function exportSelect(src: PgExportSource): { text: string; params: unknown[] } {
+  if (!('sql' in src)) {
+    const { text, params } = buildWhere(src.entries ?? []);
+    return { text: `SELECT * FROM ${ident(src.schema, 'schema')}.${ident(src.table, 'table')} WHERE ${text}${buildOrderBy(src.sort)}`, params };
+  }
+  const stmts = splitStatements(String(src.sql ?? ''));
+  if (stmts.length === 0) throw new Error('SQL trống');
+  if (stmts.length > 1) throw new Error('Chỉ gửi được kết quả của MỘT câu SQL — ô đang có nhiều câu cách nhau bằng dấu ;');
+  if (!/^\(*\s*(select|with|values|table)\b/i.test(stmts[0])) throw new Error('Chỉ gửi được kết quả của câu SELECT / WITH / VALUES / TABLE.');
+  return { text: stmts[0], params: [] };
+}
+
+const INT8_OID = 20;
+const DATE_OID = 1082;
+
+const ymd = (d: Date) => `${String(d.getFullYear()).padStart(4, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+export async function exportRows(conn: PgConnection, db: string, src: PgExportSource, rawMax?: unknown): Promise<PgExportResult> {
+  const { text, params } = exportSelect(src);
+  const n = Number(rawMax);
+  const max = Number.isFinite(n) && n >= 1 ? Math.min(Math.floor(n), EXPORT_ROWS_MAX) : EXPORT_ROWS_MAX;
+  const pool = await getPool(conn, db);
+  const t0 = Date.now();
+  return runReadOnly(pool, async (q) => {
+    await q(`DECLARE __export NO SCROLL CURSOR FOR ${text}`, params);
+    const rows: PgExportResult['rows'] = [];
+    let bytes = 0;
+    for (;;) {
+      // Lấy dư một dòng để biết còn dữ liệu hay không.
+      const want = Math.min(EXPORT_FETCH, max + 1 - rows.length);
+      const page = await q(`FETCH ${want} FROM __export`);
+      // bigint về dạng chuỗi: trong JSON webhook phải là số như dữ liệu gốc. Vượt 2^53 thì giữ chuỗi để không sai số.
+      const big = page.fields.filter((f) => f.dataTypeID === INT8_OID).map((f) => f.name);
+      // Cột `date` được pg đọc thành 0 giờ địa phương → ra ISO sẽ lùi một ngày; trả đúng YYYY-MM-DD.
+      const dates = page.fields.filter((f) => f.dataTypeID === DATE_OID).map((f) => f.name);
+      for (const r of page.rows as Record<string, unknown>[]) {
+        if (rows.length >= max || bytes >= EXPORT_BYTES_MAX) return { rows, capped: true, tookMs: Date.now() - t0 };
+        for (const c of big) if (typeof r[c] === 'string' && Number.isSafeInteger(Number(r[c]))) r[c] = Number(r[c]);
+        for (const c of dates) if (r[c] instanceof Date) r[c] = ymd(r[c] as Date);
+        // Không cắt dòng lớn như toWire: dòng cắt là JSON hỏng, sẽ lặng lẽ rơi khỏi đợt gửi.
+        const json = JSON.stringify(r);
+        bytes += json.length;
+        rows.push({ json, truncated: false });
+      }
+      if (page.rows.length < want) return { rows, capped: false, tookMs: Date.now() - t0 };
+    }
+  }, EXPORT_TIMEOUT_MS);
+}
+
+/** Đếm đủ số dòng của cùng nguồn. */
+export async function exportCount(conn: PgConnection, db: string, src: PgExportSource): Promise<{ count: number; tookMs: number }> {
+  const { text, params } = exportSelect(src);
+  const pool = await getPool(conn, db);
+  const t0 = Date.now();
+  const res = await runReadOnly(pool, (q) => q(`SELECT count(*)::bigint AS n FROM (\n${text}\n) __q`, params), EXPORT_TIMEOUT_MS);
   return { count: Number(res.rows[0]?.n ?? 0), tookMs: Date.now() - t0 };
 }
 

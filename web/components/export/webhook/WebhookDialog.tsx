@@ -1,6 +1,6 @@
 'use client';
 
-// GỬI WEBHOOK từ kết quả truy vấn (Mongo / ES) — ca chính: hệ thống khách bị miss webhook, lọc ra các dòng thiếu rồi
+// GỬI WEBHOOK từ kết quả truy vấn (Mongo / ES / PostgreSQL) — ca chính: hệ thống khách bị miss webhook, lọc ra các dòng thiếu rồi
 // gửi lại. Nhận CÙNG props với ExportDialog (đếm / tải dữ liệu / nối bảng do từng loại lo), chỉ khác đích đến.
 //
 // BA MÀN: khai cấu hình (trái: request · phải: danh sách biến + xem trước bằng dữ liệu thật) → xác nhận (đã tải hết và
@@ -624,7 +624,7 @@ export default function WebhookDialog(props: ExportDialogProps) {
                 <span className="wh-foot-msg">
                   {busy ? <span className="badge"><span className="spinner" aria-hidden /> {busy}</span>
                     : error ? <span className="xerr">{error}</span>
-                      : view === 'edit' ? (compiled.error ? <span className="xerr">{compiled.error}</span> : <span className="xhint">Gửi <b>toàn bộ</b> kết quả khớp <code>{querySummary || 'toàn bộ'}</code>, không chỉ trang đang xem. Có bước xác nhận.</span>)
+                      : view === 'edit' ? (compiled.error ? <span className="xerr">{compiled.error}</span> : <span className="xhint">Gửi <b>toàn bộ</b> kết quả khớp <code>{querySummary || 'toàn bộ'}</code>, không chỉ trang đang xem. Có bước xác nhận.{props.scopeNote && <b className="wh-scope"> ⚠ {props.scopeNote}</b>}</span>)
                         : null}
                 </span>
                 {view === 'edit' && (

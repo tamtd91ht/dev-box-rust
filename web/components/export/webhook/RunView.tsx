@@ -3,7 +3,7 @@
 // Màn XÁC NHẬN (đếm chính xác, đích, dòng bị bỏ) và màn TIẾN ĐỘ / KẾT QUẢ của Gửi webhook.
 
 import { useState } from 'react';
-import type { HookEnv, HookPlan, HookRequest, HookResult } from '@/lib/webhookRun';
+import { idText, type HookEnv, type HookPlan, type HookRequest, type HookResult } from '@/lib/webhookRun';
 
 export const nf = (n: number) => n.toLocaleString('en-US');
 
@@ -13,12 +13,6 @@ export function duration(ms: number): string {
   const m = Math.floor(s / 60);
   return m < 60 ? `${m} phút ${s % 60 ? `${s % 60} giây` : ''}`.trim() : `${Math.floor(m / 60)} giờ ${m % 60} phút`;
 }
-
-const idText = (row: Record<string, unknown> | undefined): string => {
-  const id = row?._id as unknown;
-  if (id === undefined || id === null) return '';
-  return typeof id === 'object' ? String((id as { $oid?: string }).$oid ?? JSON.stringify(id)) : String(id);
-};
 
 const pretty = (s: string) => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch { return s; } };
 
