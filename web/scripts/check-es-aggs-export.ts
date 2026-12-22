@@ -2,7 +2,7 @@
 //
 //   npx tsx scripts/check-es-aggs-export.ts
 
-import { flattenAggs, mergeRuns } from '../lib/esAggsFlatten';
+import { bucketIdOf, flattenAggs, mergeRuns, underBucket } from '../lib/esAggsFlatten';
 import { buildAggsXlsx } from '../lib/esAggsXlsx';
 
 let failures = 0;
@@ -43,6 +43,15 @@ eq('metric một giá trị', t.total.rows[0].cells.total, 12345.678);
 eq('stats gốc: cột không lặp tên agg', t.amount_stats.columns.map((c) => c.header), ['count', 'min', 'max', 'avg', 'sum']);
 eq('percentiles gốc', t.pct.columns.map((c) => c.header), ['p50.0', 'p95.0']);
 eq('agg bọc (filter): doc_count ở cấp 0, gộp suốt', mergeRuns(t.only_vn.rows, 0), [[0, 1]]);
+// Chọn độ sâu: không đi sâu vào per_day → dòng thu về bucket by_status, cột con biến mất, tên cột hết trùng.
+const cutDay = flattenAggs(aggs, (table, id) => table === 'by_status' && id === 'by_status › per_day')
+  .find((x) => x.name === 'by_status')!;
+eq('bỏ agg con: cột', cutDay.columns.map((c) => c.header), ['by_status', 'by_status · doc_count', 'avg_ms']);
+eq('bỏ agg con: mỗi bucket cha một dòng', cutDay.rows.map((r) => [r.cells['by_status#key'], r.cells['by_status#count'], r.cells['by_status › avg_ms']]),
+  [['ok', 100, 12.5], ['fail', 7, 99]]);
+eq('bỏ agg con: không còn gì để gộp', mergeRuns(cutDay.rows, 1), []);
+eq('underBucket nhận cột con cháu', [underBucket('by_status › per_day › avg_ms', 'by_status › per_day'), underBucket('by_status › avg_ms', 'by_status › per_day'), bucketIdOf('by_status › per_day#key')],
+  [true, false, 'by_status › per_day']);
 eq('bucket rỗng → không dòng nào', flattenAggs({ e: { buckets: [] } })[0].rows.length, 0);
 
 void (async () => {

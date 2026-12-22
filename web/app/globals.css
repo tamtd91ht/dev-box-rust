@@ -13688,6 +13688,24 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .aggx-col .input { flex: 1; min-width: 0; padding-top: 4px; padding-bottom: 4px; }
 .aggx-kind { flex: none; width: 118px; font-size: 11px; color: var(--muted); }
 .aggx-kind.key { color: var(--accent); }
+.aggx-col.gone { opacity: .45; }
+.aggx-depth { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.aggx-depth-label { font-size: 12px; color: var(--muted); cursor: help; }
+.aggx-steps { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.aggx-steps button {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px 4px 8px; font-size: 12.5px;
+  border: 1px solid var(--glass-brd); background: none; color: var(--muted); cursor: pointer; border-radius: 0;
+}
+.aggx-steps button:first-child { border-radius: 8px 0 0 8px; }
+.aggx-steps button:last-child { border-radius: 0 8px 8px 0; }
+.aggx-steps button i {
+  font-style: normal; font-size: 11px; width: 17px; height: 17px; line-height: 17px; text-align: center;
+  border-radius: 50%; background: var(--glass-2); color: inherit;
+}
+.aggx-steps button:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
+.aggx-steps button.on { color: var(--text); background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.aggx-steps button.on i { background: var(--accent-solid); color: #fff; }
+.aggx-steps button.on.last { font-weight: 600; border-color: var(--accent); }
 .aggx-preview { overflow: auto; max-height: 320px; border: 1px solid var(--glass-brd); border-radius: 8px; }
 .aggx-table td { border-right: 1px solid var(--glass-brd); }
 .aggx-table td.merged { vertical-align: top; font-weight: 600; background: var(--glass-bg); }

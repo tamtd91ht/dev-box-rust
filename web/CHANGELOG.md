@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Elasticsearch › Dữ liệu: nút ⬇ Export xuất được cả kết quả aggregations, chọn được độ sâu agg con.**
+  Trước đây nút Export chỉ xuất document (query `size: 0` thì nút bị mờ), xuất aggs nằm ở nút riêng trong
+  phần Σ Aggregations nên khó thấy. Giờ một nút: chỉ có aggs → "⬇ Export aggs" mở thẳng hộp xuất; có cả
+  document lẫn aggs → menu "Kết quả query / Σ Aggregations" (giống tab Console); nút riêng cũ đã bỏ, nút ⬇
+  trên từng card agg vẫn còn. Trong hộp xuất aggs, mỗi agg có bucket lồng nhau thêm thanh **"Lấy sâu tới"**
+  (① cha › ② con › ③ cháu): chọn cấp nào thì mỗi nhóm ở cấp đó một dòng, ô của các nhóm cha gộp lại (hoặc
+  lặp giá trị, theo mục Trình bày); cấp sâu hơn bị bỏ thì dòng thu về nhóm cha, không còn dòng lặp. Trong
+  "Chọn & đổi tên cột", bỏ tick một cột *nhóm* = không đi sâu vào riêng nhánh đó (cột con mờ đi). Lựa chọn
+  nhớ theo index như cũ. Kiểm: `npx tsx scripts/check-es-aggs-export.ts` (thêm ca bỏ agg con) + `tsc`.
+  CHƯA bấm thử trên app thật với một cụm ES.
 - **Ảnh › "Vẽ bằng OpenAI": xoá và vẽ lại vùng cũng do OpenAI (gpt-image) làm.** Người dùng 2026-12-22:
   "không được điểm nào làm tôi hài lòng" — bỏ mũ ra mắt hoạt hình, bé vẽ lại đứng đè lên cối đá, xoá
   vùng lớn ra đồ vật lạ (SD 1.5 trên card 3 GB). Khi tick ô OpenAI (đổi tên "Vẽ bằng OpenAI"): bước

@@ -452,6 +452,19 @@ function BrowserSession({
   );
   /** Hộp thoại xuất aggs đang mở — `only` = bấm ⬇ trên một card (chỉ chọn sẵn agg đó). */
   const [aggsExport, setAggsExport] = useState<{ only?: string } | null>(null);
+  /** Menu của nút ⬇ Export khi kết quả có CẢ document lẫn aggregations. */
+  const [exportMenu, setExportMenu] = useState(false);
+  useEffect(() => {
+    if (!exportMenu) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+      if (e.type === 'mousedown' && (e.target as Element).closest?.('.es-con-export')) return;
+      setExportMenu(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
+  }, [exportMenu]);
   const rx = useResultExpand();
   const flt = useResultFilter(result?.docs, (d) => d.json);
   const [notice, setNotice] = useState<string | null>(null);
@@ -800,18 +813,51 @@ function BrowserSession({
                       <div style={{ display: 'flex', gap: 6 }}>
                         <FindButton flt={flt} />
                         <ExpandButton expanded={rx.expanded} onToggle={rx.toggle} />
-                        {/* Xuất .xlsx — chỉ có nghĩa khi truy vấn đang trả về
-                            document; size=0 (chỉ lấy aggs) thì không có gì để xuất. */}
-                        <button
-                          className="chip-btn"
-                          disabled={busy || result.docs.length === 0 || (hasRefs(body) && resolved?.from !== body)}
-                          title={result.docs.length === 0
-                            ? 'Không có document nào để xuất'
-                            : hasRefs(body) && resolved?.from !== body
-                              ? 'Body có biến đã sửa sau lần chạy trước — bấm Search lại để thay biến rồi xuất'
-                              : 'Xuất TOÀN BỘ kết quả khớp query ra .xlsx (chọn cột trong hộp thoại)'}
-                          onClick={() => setExportOpen(true)}
-                        >⬇ Export</button>
+                        {/* Xuất .xlsx — MỘT nút cho cả hai thứ: chỉ có document / chỉ có aggs (size=0) thì bấm là mở
+                            thẳng hộp thoại tương ứng; có cả hai thì mở menu chọn. */}
+                        {(() => {
+                          const canDocs = result.docs.length > 0;
+                          const canAggs = !!result.aggs;
+                          const stale = hasRefs(body) && resolved?.from !== body;
+                          const staleMsg = 'Body có biến đã sửa sau lần chạy trước — bấm Search lại để thay biến rồi xuất';
+                          if (canDocs && canAggs) {
+                            return (
+                              <div className="es-con-export" style={{ position: 'relative' }}>
+                                <button className="chip-btn" disabled={busy} aria-haspopup="menu" aria-expanded={exportMenu}
+                                  title="Xuất document khớp query HOẶC kết quả aggregations ra .xlsx"
+                                  onClick={() => setExportMenu((v) => !v)}>⬇ Export ▾</button>
+                                {exportMenu && (
+                                  <div className="es-menu-pop" role="menu" style={{ minWidth: 270 }}>
+                                    <button className="es-menu-item" role="menuitem" disabled={stale} title={stale ? staleMsg : undefined}
+                                      onClick={() => { setExportMenu(false); setExportOpen(true); }}>
+                                      📄 Kết quả query
+                                      <small>{stale ? 'biến đã sửa — Search lại trước' : `${fmtCount(result.total)}${result.totalRelation === 'gte' ? '+' : ''} document khớp · chọn cột`}</small>
+                                    </button>
+                                    <button className="es-menu-item" role="menuitem"
+                                      onClick={() => { setExportMenu(false); setAggsExport({}); }}>
+                                      Σ Aggregations
+                                      <small>chọn agg, độ sâu agg con · gộp ô theo nhóm cha</small>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          }
+                          if (canAggs) {
+                            return (
+                              <button className="chip-btn" disabled={busy}
+                                title="Xuất kết quả aggregations ra .xlsx — chọn agg, độ sâu agg con, cột, kiểu gộp ô trong hộp thoại"
+                                onClick={() => setAggsExport({})}>⬇ Export aggs</button>
+                            );
+                          }
+                          return (
+                            <button className="chip-btn" disabled={busy || !canDocs || stale}
+                              title={!canDocs
+                                ? 'Không có document nào để xuất'
+                                : stale ? staleMsg : 'Xuất TOÀN BỘ kết quả khớp query ra .xlsx (chọn cột trong hộp thoại)'}
+                              onClick={() => setExportOpen(true)}>⬇ Export</button>
+                          );
+                        })()}
                         <button className="chip-btn" disabled={busy || result.size === 0 || result.from === 0}
                           onClick={() => void runSearch({ from: Math.max(0, result.from - result.size) })}>← Prev</button>
                         <button className="chip-btn" disabled={busy || result.size === 0 || result.from + result.docs.length >= Math.min(result.total, 10000 - result.size)}
@@ -840,9 +886,6 @@ function BrowserSession({
                                   });
                                 }}>{aggsCopied ? '✓ Đã copy' : '⧉ Copy'}</button>
                             )}
-                            <button className="chip-btn" disabled={busy}
-                              title="Xuất aggregations ra .xlsx — chọn agg, cột, kiểu trình bày trong hộp thoại"
-                              onClick={() => setAggsExport({})}>⬇ Export aggs</button>
                           </div>
                           {aggsView === 'json' ? (
                             <>

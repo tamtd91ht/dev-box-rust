@@ -2,7 +2,8 @@
 
 // Hộp thoại xuất AGGREGATIONS ra .xlsx (tab Dữ liệu + tab Console).
 //
-// Luồng: chọn agg cần xuất → chọn cách trình bày (gộp ô theo nhóm cha / lặp lại giá trị) → bật/tắt, đổi tên cột →
+// Luồng: chọn agg cần xuất → chọn ĐỘ SÂU (đi tới agg con nào; cấp bị bỏ thì dòng thu về nhóm cha) → chọn cách trình
+// bày (gộp ô theo nhóm cha / lặp lại giá trị) → bật/tắt, đổi tên cột →
 // nhìn bản xem trước ngay bên dưới (đúng y như file sẽ ra, kể cả ô gộp) → Xuất. Tất cả agg đã chọn nằm chung MỘT
 // sheet, mỗi agg một khối. Lựa chọn cột / tên cột / kiểu trình bày được nhớ theo index (localStorage, chỉ là tiện ích).
 //
@@ -10,7 +11,7 @@
 // được) mới gọi `loadFull` để lấy bản đầy đủ.
 
 import { useEffect, useMemo, useState } from 'react';
-import { flattenAggs, mergeRuns, type AggColumn, type AggTable } from '@/lib/esAggsFlatten';
+import { bucketIdOf, flattenAggs, mergeRuns, underBucket, type AggColumn, type AggTable } from '@/lib/esAggsFlatten';
 import { buildAggsXlsx, type AggExportBlock } from '@/lib/esAggsXlsx';
 import { reportFilename } from '@/lib/mongoReport';
 import { pickSaveTarget } from '@/lib/saveFile';
@@ -71,9 +72,15 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const tables = useMemo<AggTable[]>(() => (aggs ? flattenAggs(aggs) : []), [aggs]);
-
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs(target));
+  /** Bảng ĐẦY ĐỦ mọi cấp — để vẽ cây cột / thanh độ sâu (cấp đã bỏ vẫn phải hiện ra để bật lại). */
+  const fullTables = useMemo<AggTable[]>(() => (aggs ? flattenAggs(aggs) : []), [aggs]);
+  const fullByName = useMemo(() => new Map(fullTables.map((t) => [t.name, t])), [fullTables]);
+  /** Bảng sẽ xuất: bỏ tick cột NHÓM của một agg con = không đi sâu vào nó → dòng thu về bucket cha. */
+  const tables = useMemo<AggTable[]>(
+    () => (aggs ? flattenAggs(aggs, (t, id) => !!prefs.cols?.[t]?.[`${id}#key`]?.off) : []),
+    [aggs, prefs.cols],
+  );
   const merge = prefs.merge ?? true;
   const [title, setTitle] = useState(() => (only ? `${only} — ${target}` : `Thống kê ${target}`));
   const [picked, setPicked] = useState<Set<string> | null>(null);
@@ -92,6 +99,15 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
     ...p,
     cols: { ...p.cols, [agg]: { ...p.cols?.[agg], [id]: { ...p.cols?.[agg]?.[id], ...patch } } },
   }));
+
+  /** Chọn độ sâu: giữ mọi nhóm tới cấp `depth`, bỏ các nhóm sâu hơn. */
+  const setDepth = (agg: string, depth: number) => updatePrefs((p) => {
+    const cur = { ...p.cols?.[agg] };
+    for (const c of fullByName.get(agg)?.columns ?? []) {
+      if (c.kind === 'key') cur[c.id] = { ...cur[c.id], off: c.level > depth };
+    }
+    return { ...p, cols: { ...p.cols, [agg]: cur } };
+  });
 
   const blocks = useMemo<AggExportBlock[]>(() => tables
     .filter((t) => sel.has(t.name))
@@ -175,28 +191,72 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
 
             {blocks.map(({ table, columns }) => {
               const isOpen = openCols === table.name;
+              const full = fullByName.get(table.name) ?? table;
+              const keyCols = full.columns.filter((c) => c.kind === 'key');
+              const keyLevels = [...new Set(keyCols.map((c) => c.level))].sort((a, b) => a - b);
+              const depth = Math.max(0, ...table.columns.filter((c) => c.kind === 'key').map((c) => c.level));
+              /** Nhóm đang bị bỏ (không đi sâu) — cột nằm dưới chúng không có trong file. */
+              const cut = keyCols.filter((c) => colPref(table.name, c.id).off).map((c) => bucketIdOf(c.id));
               return (
                 <div key={table.name} className="aggx-block">
                   <div className="aggx-block-head">
                     <strong>Σ {table.name}</strong>
-                    <span className="badge">{columns.length}/{table.columns.length} cột · {fmtCount(table.rows.length)} dòng</span>
+                    <span className="badge">{columns.length}/{full.columns.length} cột · {fmtCount(table.rows.length)} dòng</span>
                     <span style={{ flex: 1 }} />
                     <button className="ghost sm" onClick={() => setOpenCols(isOpen ? null : table.name)}>
                       {isOpen ? '▾' : '▸'} Chọn &amp; đổi tên cột
                     </button>
                   </div>
 
+                  {keyLevels.length > 1 && (
+                    <div className="aggx-depth">
+                      <span className="aggx-depth-label" title="Đi sâu tới agg con nào. Cấp bị bỏ thì các dòng thu về nhóm cha (doc_count và chỉ số của nhóm cha vẫn giữ).">
+                        Lấy sâu tới
+                      </span>
+                      <div className="aggx-steps" role="radiogroup" aria-label={`Độ sâu của ${table.name}`}>
+                        {keyLevels.map((lv, i) => {
+                          const names = keyCols.filter((c) => c.level === lv).map((c) => c.header.split(' › ').pop());
+                          return (
+                            <button key={lv} type="button" role="radio" aria-checked={depth === lv} disabled={busy}
+                              className={lv <= depth ? (lv === depth ? 'on last' : 'on') : ''}
+                              title={lv === depth
+                                ? `Đang lấy tới cấp ${i + 1}`
+                                : lv < depth
+                                  ? `Chỉ lấy tới cấp ${i + 1} — các cấp sâu hơn bỏ đi, dòng thu về nhóm này`
+                                  : `Đi sâu tới cấp ${i + 1} — mỗi nhóm con một dòng, ô của nhóm cha gộp lại`}
+                              onClick={() => setDepth(table.name, lv)}>
+                              <i>{i + 1}</i>{names.join(' + ')}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="xhint">
+                        {depth < keyLevels[keyLevels.length - 1]
+                          ? 'cấp sâu hơn đã bỏ — dòng thu về nhóm cha'
+                          : merge ? 'ô của nhóm cha gộp theo nhóm con' : 'giá trị nhóm cha lặp lại mỗi dòng'}
+                      </span>
+                    </div>
+                  )}
+
                   {isOpen && (
                     <div className="aggx-cols">
-                      {table.columns.map((c) => {
+                      {full.columns.map((c) => {
                         const p = colPref(table.name, c.id);
+                        const isGroup = c.kind === 'key';
+                        // Nằm dưới một nhóm đã bỏ (không tính chính cột nhóm đó — nó là công tắc bật lại).
+                        const gone = cut.some((b) => underBucket(c.id, b) && c.id !== `${b}#key`);
+                        const header = table.columns.find((tc) => tc.id === c.id)?.header ?? c.header;
                         return (
-                          <div key={c.id} className="aggx-col" style={{ paddingLeft: 6 + Math.max(0, c.level - 1) * 14 }}>
-                            <input type="checkbox" checked={!p.off} disabled={busy}
-                              title={p.off ? 'Đưa cột vào file' : 'Bỏ cột khỏi file'}
+                          <div key={c.id} className={`aggx-col${gone ? ' gone' : ''}`} style={{ paddingLeft: 6 + Math.max(0, c.level - 1) * 14 }}>
+                            <input type="checkbox" checked={!p.off && !gone} disabled={busy || gone}
+                              title={gone
+                                ? 'Nhóm cha của cột này đang bị bỏ — tick lại nhóm cha trước'
+                                : isGroup
+                                  ? (p.off ? 'Đi sâu vào nhóm này' : 'Không đi sâu vào nhóm này: bỏ cả các cột con, dòng thu về nhóm cha')
+                                  : (p.off ? 'Đưa cột vào file' : 'Bỏ cột khỏi file')}
                               onChange={(e) => setColPref(table.name, c.id, { off: !e.target.checked })} />
-                            <input className="input" value={p.header ?? c.header} disabled={busy || p.off}
-                              placeholder={c.header}
+                            <input className="input" value={p.header ?? header} disabled={busy || p.off || gone}
+                              placeholder={header}
                               onChange={(e) => setColPref(table.name, c.id, { header: e.target.value })} />
                             <span className={`aggx-kind ${c.kind}`}>{KIND_LABEL[c.kind]}{c.level > 0 ? ` · cấp ${c.level}` : ''}</span>
                           </div>

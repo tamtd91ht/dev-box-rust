@@ -84,11 +84,25 @@ const compactJson = (v: unknown): string => {
   return s.length > 30_000 ? `${s.slice(0, 30_000)}…` : s; // trần ô Excel ~32k ký tự
 };
 
-export function flattenAggs(aggs: Obj): AggTable[] {
-  return Object.entries(aggs).filter(([, v]) => isObj(v)).map(([name, node]) => flattenOne(name, node as Obj));
+/**
+ * Có đi sâu vào bucket agg này không. `bucketId` = id cột key của nó bỏ đuôi `#key` (xem `bucketIdOf`).
+ * Trả false → agg đó cùng mọi agg con của nó bị bỏ khỏi bảng: không sinh cấp mới, các dòng thu về bucket CHA.
+ */
+export type AggSkip = (table: string, bucketId: string) => boolean;
+
+export function flattenAggs(aggs: Obj, skip?: AggSkip): AggTable[] {
+  return Object.entries(aggs).filter(([, v]) => isObj(v)).map(([name, node]) => flattenOne(name, node as Obj, skip));
 }
 
-function flattenOne(name: string, node: Obj): AggTable {
+/** Id bucket agg của một cột key (để hỏi/ghi trạng thái "không đi sâu"). */
+export const bucketIdOf = (keyColId: string): string => keyColId.replace(/#key$/, '');
+
+/** Cột `colId` có nằm trong bucket agg `bucketId` không (chính cột key / doc_count của nó, hoặc agg con cháu). */
+export function underBucket(colId: string, bucketId: string): boolean {
+  return colId === `${bucketId}#key` || colId === `${bucketId}#count` || colId.startsWith(`${bucketId} › `);
+}
+
+function flattenOne(name: string, node: Obj, skip?: AggSkip): AggTable {
   const cols = new Map<string, AggColumn>();
   const notes: string[] = [];
   let gid = 0;
@@ -112,6 +126,7 @@ function flattenOne(name: string, node: Obj): AggTable {
 
     const buckets = toBuckets(v);
     if (buckets) {
+      if (skip?.(name, id)) return; // người dùng chọn không đi sâu vào agg này
       part.branches.push(bucketRows(v, buckets, level + 1, id, label));
       return;
     }
