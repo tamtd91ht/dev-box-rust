@@ -12,14 +12,15 @@
 //   · Tên đã gõ tự do từ trước mà chưa có trong danh mục được liệt kê ở cuối để
 //     thêm vào bằng một cú bấm.
 //
-// Lưu như Trọng tâm / Team: Mongo nếu tab Công việc đã cấu hình, không thì file local.
+// LUÔN lưu trên MongoDB (cụm của tab Công việc — lib/workProjects). Chưa cấu hình Mongo
+// thì tab này chỉ hiện lời mời cấu hình.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ColorPicker } from './FocusBits';
 import { confirmDialog } from '@/lib/dialog';
 import type { FocusColor } from '@/lib/workFocusCore';
 import { PROJECT_LIMITS } from '@/lib/workProjectCore';
-import { projectAction, refreshProjects, useWorkProjects, type WorkProject } from './projects';
+import { projectAction, refreshProjects, snapshotConfigured, useWorkProjects, type WorkProject } from './projects';
 
 interface Draft { name: string; desc: string; color: FocusColor }
 const blank = (): Draft => ({ name: '', desc: '', color: '' });
@@ -50,7 +51,7 @@ export default function ProjectsPanel({ onConfigureMongo }: {
   /** Mở màn cấu hình cụm Mongo của tab Công việc. */
   onConfigureMongo: () => void;
 }) {
-  const { projects, storage, localPending, loaded, error } = useWorkProjects();
+  const { projects, storage, configured, loaded, error } = useWorkProjects();
   const [usage, setUsage] = useState<Record<string, number>>({});
   const [edits, setEdits] = useState<Record<string, Draft>>({});
   const [fresh, setFresh] = useState<Draft>(blank);
@@ -59,6 +60,7 @@ export default function ProjectsPanel({ onConfigureMongo }: {
   const [info, setInfo] = useState<string | null>(null);
 
   const loadUsage = useCallback(() => {
+    if (!snapshotConfigured()) return;
     projectAction<{ usage: Record<string, number> }>('project-usage')
       .then((r) => setUsage(r.usage))
       .catch(() => { /* cột "đang dùng" chỉ để tham khảo — lỗi thì để trống */ });
@@ -119,24 +121,25 @@ export default function ProjectsPanel({ onConfigureMongo }: {
         </span>
         <span style={{ flex: 1 }} />
         {storage && (
-          <span className="badge" title={`${storage.mode === 'mongo' ? 'Đang lưu trên MongoDB (cụm cấu hình ở tab Công việc)' : 'Chưa cấu hình Mongo nên đang lưu trong file trên máy này'}\n${storage.label}`}>
-            {storage.mode === 'mongo' ? '🍃' : '💾'} {storage.label}
-          </span>
+          <span className="badge" title={`Đang lưu trên MongoDB (cụm cấu hình ở tab Công việc)\n${storage.label}`}>🍃 {storage.label}</span>
         )}
-        {storage?.mode === 'local' && <button className="ghost sm" onClick={onConfigureMongo} title="Cấu hình cụm Mongo để lưu lên Mongo">⚙ Dùng Mongo</button>}
         <button className="ghost sm" onClick={() => void reload()} disabled={busy} title="Tải lại">↻</button>
       </div>
 
-      {storage?.mode === 'mongo' && localPending > 0 && (
-        <div className="fc-banner">
-          Còn <b>{localPending}</b> dự án nằm trong file local (cấu hình từ trước khi dùng Mongo) — chưa có chức năng đưa lên Mongo, các dự án đó hiện không hiển thị.
-        </div>
-      )}
       {(err || error) && <pre className="code" style={{ color: 'var(--err)', whiteSpace: 'pre-wrap', margin: 0 }}>{err || error}</pre>}
       {info && <div className="fc-banner">{info}</div>}
 
       {!loaded ? (
         <div style={{ padding: 16 }}><span className="spinner" /> Đang tải…</div>
+      ) : !configured ? (
+        <div className="fc-emptyhero">
+          <div style={{ fontSize: 34 }} aria-hidden>🍃</div>
+          <b>Danh mục dự án lưu trên MongoDB</b>
+          <span className="small" style={{ color: 'var(--muted)' }}>
+            Tab Công việc chưa cấu hình kho lưu trữ (cụm Mongo). Cấu hình xong là thêm dự án được ngay.
+          </span>
+          <button className="sm" onClick={onConfigureMongo}>⚙ Cấu hình Mongo</button>
+        </div>
       ) : (
         <div className="fc-table-wrap">
           <table className="fc-table pj-table">

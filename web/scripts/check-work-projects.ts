@@ -1,7 +1,7 @@
-// Kiểm tra danh mục DỰ ÁN của tab Công việc (tab con ⚙ Cấu hình): validate, kho LOCAL
-// (file), đổi tên lan sang nhiệm vụ trọng tâm + cam kết Team, đếm "đang dùng".
-// Chạy: npm run check:projects. Không đụng Mongo — tool Mongo tắt nên mọi kho chọn
-// local; file ghi vào đường dẫn tạm (WORK_*_PATH).
+// Kiểm tra danh mục DỰ ÁN của tab Công việc (tab con ⚙ Cấu hình): validate, hành vi khi
+// CHƯA cấu hình Mongo, và đổi tên dự án trong kho local của Trọng tâm + Team.
+// Chạy: npm run check:projects. Không đụng Mongo (tool Mongo tắt) — nên KHÔNG kiểm được
+// thêm / sửa / xoá / chuyển file cũ trên kho Mongo thật. File tạm ở WORK_*_PATH.
 
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
@@ -23,8 +23,8 @@ const ok = (name: string, fn: () => void | Promise<void>) => Promise.resolve(fn(
 async function main() {
   // Import sau khi đặt env: các module kho đọc đường dẫn lúc nạp.
   const { listProjects, addProject, updateProject, removeProject, projectUsage } = await import('../lib/workProjects');
-  const { addFocus, listFocus } = await import('../lib/workFocus');
-  const { addMember, addCommit, listTeam } = await import('../lib/workTeam');
+  const { addFocus, listFocus, renameFocusProject } = await import('../lib/workFocus');
+  const { addMember, addCommit, listTeam, renameTeamProject } = await import('../lib/workTeam');
   const { keyOf } = await import('../lib/workFocusCore');
 
   await ok('validate: tên bắt buộc, gọn khoảng trắng, giới hạn độ dài, màu lạ → không màu', () => {
@@ -52,43 +52,27 @@ async function main() {
     assert.equal(normalizeProject({ id: '1', name: 'A', color: 'zzz' as never })?.color, '');
   });
 
-  let aId = '';
-  await ok('kho local: thêm, liệt kê xếp theo tên, chặn trùng tên (không phân biệt hoa/thường)', async () => {
-    assert.deepEqual((await listProjects()).projects, []);
-    await addProject({ name: 'Zeta', color: 'green' });
-    aId = (await addProject({ name: 'Alpha', desc: 'dự án A', color: 'blue' })).id;
+  await ok('chưa cấu hình Mongo: list trả configured=false, lệnh ghi báo lỗi, KHÔNG ghi file local', async () => {
     const r = await listProjects();
-    assert.equal(r.storage.mode, 'local');
-    assert.deepEqual(r.projects.map((p) => p.name), ['Alpha', 'Zeta']);
-    await assert.rejects(addProject({ name: 'alpha' }), /Đã có dự án/);
-    await assert.rejects(addProject({ name: '' }), /bắt buộc/);
+    assert.deepEqual(r, { projects: [], configured: false, storage: null, migrated: 0 });
+    await assert.rejects(addProject({ name: 'Alpha' }), /MongoDB/);
+    await assert.rejects(updateProject('x', { name: 'B' }), /MongoDB/);
+    await assert.rejects(removeProject('x'), /MongoDB/);
+    await assert.rejects(projectUsage(), /MongoDB/);
+    await assert.rejects(fs.access(tmp('workprojects')));
   });
 
-  await ok('đổi tên: lan sang nhiệm vụ trọng tâm + cam kết Team, bản ghi dự án khác không đổi', async () => {
+  await ok('đổi tên trong kho local của Trọng tâm + Team: chỉ bản ghi đúng tên cũ bị sửa', async () => {
     const today = new Date().toISOString().slice(0, 10);
     await addFocus({ period: 'week', periodKey: keyOf('week', today), title: 'việc 1', project: 'Alpha' });
     await addFocus({ period: 'week', periodKey: keyOf('week', today), title: 'việc 2', project: 'Zeta' });
     const m = await addMember({ name: 'Thức', role: 'BE' });
     await addCommit({ memberId: m.id, title: 'cam kết', project: 'Alpha', start: '2027-01-11', effort: 1 });
-    assert.deepEqual((await projectUsage()).usage, { Alpha: 2, Zeta: 1 });
-
-    await assert.rejects(updateProject(aId, { name: 'ZETA' }), /Đã có dự án/);
-    const r = await updateProject(aId, { name: 'Alpha 2', desc: 'mới' });
-    assert.equal(r.renamed, 2);
-    assert.equal(r.project.color, 'blue'); // trường không gửi giữ nguyên
+    assert.equal(await renameFocusProject('Alpha', 'Alpha 2'), 1);
+    assert.equal(await renameTeamProject('Alpha', 'Alpha 2'), 1);
+    assert.equal(await renameFocusProject('Không có', 'X'), 0);
     assert.deepEqual((await listFocus()).items.map((i) => i.project).sort(), ['Alpha 2', 'Zeta']);
     assert.deepEqual((await listTeam()).commits.map((c) => c.project), ['Alpha 2']);
-    assert.deepEqual((await projectUsage()).usage, { 'Alpha 2': 2, Zeta: 1 });
-    // Sửa mà không đổi tên thì không đụng bản ghi nào.
-    assert.equal((await updateProject(aId, { color: 'red' })).renamed, 0);
-  });
-
-  await ok('xoá: dự án biến khỏi danh mục, bản ghi cũ giữ nguyên tên', async () => {
-    await removeProject(aId);
-    assert.deepEqual((await listProjects()).projects.map((p) => p.name), ['Zeta']);
-    assert.equal((await projectUsage()).usage['Alpha 2'], 2);
-    await assert.rejects(updateProject(aId, { name: 'X' }), /Không tìm thấy/);
-    await assert.rejects(removeProject(''), /Thiếu id/);
   });
 
   for (const k of ['workprojects', 'workfocus', 'workteam']) await fs.rm(tmp(k), { force: true });

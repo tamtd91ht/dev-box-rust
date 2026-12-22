@@ -21,12 +21,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Đổi tên dự án thì server sửa luôn tên trong công việc / nhiệm vụ / cam kết đang dùng tên cũ. Xoá
     dự án thì các bản ghi đó giữ nguyên tên (hỏi xác nhận, có báo số bản ghi đang dùng).
   - Cuối tab liệt kê các tên đã gõ tự do từ trước mà chưa có trong danh mục, bấm một cái để thêm.
-  - Lưu như Trọng tâm / Team: Mongo nếu tab Công việc đã cấu hình (`devbox_work_projects`), không thì
-    `configs/workprojects.json`. Action `project-*` trong `/api/work`, không bị cổng Mongo chặn.
-  `npm run check:projects` (6 kiểm tra: validate, kho local, đổi tên lan sang Trọng tâm + Team, xoá).
-  CHƯA làm: đưa danh mục local lên Mongo;
-  server không từ chối tên dự án ngoài danh mục (chỉ UI giới hạn). CHƯA thử trong app thật và CHƯA
-  thử với kho Mongo thật (chỉ typecheck, build production và kho file).
+  - Danh mục LUÔN lưu trên MongoDB (`devbox_work_projects`, cùng cụm/db với task), không có đường lui
+    về file local. Chưa cấu hình Mongo thì tab ⚙ Cấu hình mời cấu hình, ô chọn dự án báo lý do. File
+    `configs/workprojects.json` của bản đầu (nếu còn) tự được đưa lên Mongo ở lần tải đầu rồi xoá.
+    Action `project-*` trong `/api/work`.
+  `npm run check:projects` (5 kiểm tra: validate, chưa cấu hình Mongo, đổi tên trong kho local của
+  Trọng tâm + Team).
+  CHƯA làm: server không từ chối tên dự án ngoài danh mục (chỉ UI giới hạn). CHƯA thử trong app
+  thật và CHƯA thử với kho Mongo thật — thêm / sửa / xoá / đổi tên trên Mongo và bước chuyển file cũ
+  chưa có kiểm tra tự động (chỉ typecheck).
 - **Công việc › Team: dashboard cam kết của cả team (bước 1 — nhập tay).** Tab con mới 👥 Team: mỗi
   người một hàng trên trục thời gian 4 / 8 / 12 tuần, để trước khi nhận việc mới biết ngay có đụng
   cam kết nào không.

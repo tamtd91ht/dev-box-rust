@@ -8,8 +8,9 @@
 // lấy màu + mô tả đã cấu hình.
 //
 // Một kho nhỏ ở mức module (useSyncExternalStore): cả tab chỉ tải danh mục một
-// lần, mọi ô chọn / nhãn cùng cập nhật khi tab Cấu hình lưu thay đổi. Kho Mongo
-// có thể bị máy khác sửa nên mỗi lần một ô chọn hiện ra thì tải lại nếu đã cũ.
+// lần, mọi ô chọn / nhãn cùng cập nhật khi tab Cấu hình lưu thay đổi. Danh mục
+// LUÔN lưu trên MongoDB (cụm của tab Công việc) nên máy khác có thể vừa sửa: mỗi
+// lần một ô chọn hiện ra thì tải lại nếu đã cũ. Chưa cấu hình Mongo → `configured: false`.
 
 import { useEffect, useMemo, useSyncExternalStore, type CSSProperties } from 'react';
 import { FOCUS_COLORS } from '@/lib/workFocusCore';
@@ -17,8 +18,8 @@ import type { WorkProject } from '@/lib/workProjectCore';
 
 export type { WorkProject };
 
-export interface ProjectStorage { mode: 'mongo' | 'local'; label: string }
-export interface ProjectListResult { projects: WorkProject[]; storage: ProjectStorage; localPending: number }
+export interface ProjectStorage { mode: 'mongo'; label: string }
+export interface ProjectListResult { projects: WorkProject[]; configured: boolean; storage: ProjectStorage | null; migrated: number }
 
 /** Gọi /api/work (cùng hợp đồng với workAction của WorkWorkspace). */
 export async function projectAction<T>(action: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -39,13 +40,14 @@ export async function projectAction<T>(action: string, params: Record<string, un
 interface State {
   projects: WorkProject[];
   storage: ProjectStorage | null;
-  localPending: number;
+  /** false = tab Công việc chưa cấu hình Mongo nên chưa có danh mục. */
+  configured: boolean;
   /** Đã tải xong ít nhất một lần (kể cả lỗi). */
   loaded: boolean;
   error: string | null;
 }
 
-let state: State = { projects: [], storage: null, localPending: 0, loaded: false, error: null };
+let state: State = { projects: [], storage: null, configured: true, loaded: false, error: null };
 const listeners = new Set<() => void>();
 let inflight: Promise<void> | null = null;
 let loadedAt = 0;
@@ -53,6 +55,8 @@ const STALE_MS = 30_000;
 
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 const snapshot = () => state;
+/** Danh mục đã tải và Mongo đã cấu hình (đọc ngay, ngoài React). */
+export const snapshotConfigured = () => state.loaded && state.configured;
 function setState(next: State) {
   state = next;
   for (const fn of listeners) fn();
@@ -62,7 +66,7 @@ function setState(next: State) {
 export function refreshProjects(): Promise<void> {
   if (inflight) return inflight;
   inflight = projectAction<ProjectListResult>('project-list')
-    .then((r) => setState({ projects: r.projects, storage: r.storage, localPending: r.localPending, loaded: true, error: null }))
+    .then((r) => setState({ projects: r.projects, storage: r.storage, configured: r.configured, loaded: true, error: null }))
     .catch((e) => setState({ ...state, loaded: true, error: (e as Error).message }))
     .finally(() => { inflight = null; loadedAt = Date.now(); });
   return inflight;
@@ -103,13 +107,13 @@ export function useProjectHex(): (name: string) => string | null {
 
 /** Nhãn dự án trên thẻ / dòng: tô theo màu đã cấu hình, hover hiện mô tả. */
 export function ProjectChip({ name, className }: { name: string; className: string }) {
-  const { projects, loaded } = useWorkProjects();
+  const { projects, loaded, configured } = useWorkProjects();
   if (!name) return null;
   const p = findByName(projects, name);
   const hex = projectHex(p);
   const title = p
     ? (p.desc ? `${p.name} — ${p.desc}` : p.name)
-    : loaded ? `"${name}" chưa có trong danh mục dự án (tab ⚙ Cấu hình)` : name;
+    : loaded && configured ? `"${name}" chưa có trong danh mục dự án (tab ⚙ Cấu hình)` : name;
   return (
     <span className={`${className}${hex ? ' pj-c' : ''}`} title={title}
       style={hex ? ({ ['--pj-c' as string]: hex } as CSSProperties) : undefined}>{name}</span>
@@ -129,7 +133,7 @@ export function ProjectSelect({ value, onChange, emptyLabel = '(không gắn d�
   emptyLabel?: string;
   disabled?: boolean;
 }) {
-  const { projects, loaded, error } = useWorkProjects();
+  const { projects, loaded, error, configured } = useWorkProjects();
   const cur = findByName(projects, value);
   const hex = projectHex(cur);
   const orphan = !!value && !cur;
@@ -138,12 +142,14 @@ export function ProjectSelect({ value, onChange, emptyLabel = '(không gắn d�
       <i className={`pj-dot${hex ? '' : ' none'}`} aria-hidden
         style={hex ? ({ ['--pj-c' as string]: hex } as CSSProperties) : undefined} />
       <select className="input" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}
-        title={cur?.desc || (orphan && loaded ? 'Tên này chưa có trong danh mục dự án — thêm ở tab ⚙ Cấu hình' : undefined)}>
+        title={cur?.desc || (orphan && loaded && configured ? 'Tên này chưa có trong danh mục dự án — thêm ở tab ⚙ Cấu hình' : undefined)}>
         <option value="">{emptyLabel}</option>
-        {orphan && <option value={value}>{value}{loaded ? ' (chưa cấu hình)' : ''}</option>}
+        {orphan && <option value={value}>{value}{loaded && configured ? ' (chưa cấu hình)' : ''}</option>}
         {projects.map((p) => <option key={p.id} value={p.name}>{p.name}</option>)}
         {loaded && projects.length === 0 && (
-          <option value="__none__" disabled>{error ? `Không tải được danh mục: ${error}` : 'Chưa có dự án — thêm ở tab ⚙ Cấu hình'}</option>
+          <option value="__none__" disabled>{error ? `Không tải được danh mục: ${error}`
+            : configured ? 'Chưa có dự án — thêm ở tab ⚙ Cấu hình'
+              : 'Danh mục dự án lưu trên MongoDB — cấu hình Mongo ở tab ⚙ Cấu hình'}</option>
         )}
       </select>
     </div>

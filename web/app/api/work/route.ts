@@ -49,8 +49,10 @@
 //     'team-commit-update'   { id, ...patch }         → { commit }
 //     'team-commit-remove'   { id }                   → { ok }
 //
-// DANH MỤC DỰ ÁN (lib/workProjects, tab con ⚙ Cấu hình) — như Trọng tâm, KHÔNG bị cổng Mongo chặn:
-//     'project-list'    {}                          → { projects, storage, localPending }
+// DANH MỤC DỰ ÁN (lib/workProjects, tab con ⚙ Cấu hình) — LUÔN lưu Mongo. Đứng trước cổng Mongo
+// chỉ để 'project-list' trả `configured: false` (thay vì 403) cho các ô chọn dự án ở Trọng tâm /
+// Team vốn chạy được khi chưa có Mongo; lệnh ghi thì báo lỗi "cấu hình Mongo trước":
+//     'project-list'    {}                          → { projects, configured, storage, migrated }
 //     'project-add'     { name, desc, color }       → { project }
 //     'project-update'  { id, ...patch }            → { project, renamed }  (đổi tên → sửa tên trong task / nhiệm vụ / cam kết)
 //     'project-remove'  { id }                      → { ok }   (bản ghi cũ giữ nguyên tên)
@@ -131,7 +133,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Danh mục dự án: cũng đứng TRƯỚC cổng Mongo — Trọng tâm / Team (không cần Mongo) đều dùng.
+  // Danh mục dự án: luôn lưu Mongo, nhưng tự trả lời khi chưa cấu hình (xem đầu file).
   if (action.startsWith('project-')) {
     try {
       let result: unknown;
