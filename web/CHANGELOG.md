@@ -191,6 +191,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Xoá một người trong nhiều người: xoá đúng cả người; kiểm "người mới" không báo nhầm.** Đo
+  2026-12-22 trên ca "tách 2 bạn ra, vẽ lại đứng": (1) xoá theo điểm trợ lý chỉ chỉ bắt 1% ảnh nên bé
+  váy tím vẫn ngồi đó — ảnh ra có hai bé váy tím. Giờ khi có cả tên lẫn điểm, tìm MỌI người theo tên
+  rồi lấy người chứa điểm; đo lại: bé váy tím được xoá hẳn. (2) Bước kiểm "người mới" sau khi vẽ lại
+  nền đếm cả bé ngồi cạnh chạm vùng xoá → báo nhầm 48%, bỏ bản nền tốt. Giờ so với bản LaMa, chỉ phần
+  người TĂNG thêm mới tính. Còn yếu: vùng xoá rộng trước kệ đồ chơi vẫn ra một mảng nhoè. Thử Hướng C
+  (OpenAI, người dùng đồng ý 2026-12-22): khoá đang cấu hình không có model ảnh (`gpt-image-1` báo
+  không tồn tại; chỉ có model chat) → chưa chạy được, chưa ảnh nào gửi ra ngoài.
 - **Ảnh › Xoá người: không để lại người lạ do vẽ lại nền; dán mặt luôn có vùng giới hạn.** Gặp
   2026-12-21 (ca "tách 2 bạn ra, vẽ lại đứng"): bước vẽ lại nền sau khi xoá bé ngồi vẽ thêm một em bé
   tóc vàng lạ dù đã dặn tránh "person, child". Giờ sau khi vẽ lại nền, SAM tìm "person" trong lõi vùng

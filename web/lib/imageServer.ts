@@ -980,14 +980,19 @@ const coverage = (m: Buffer): number => { let n = 0; for (let i = 0; i < m.lengt
 /** Vùng sửa cho một bước: SAM theo tên → theo điểm → khung chữ nhật. Trả mask PNG + cách đã chọn. */
 async function autoRegion(job: Job, getBase: () => Promise<string>, step: AutoStep, v: number, tag: string): Promise<{ mask: Buffer; how: string }> {
   const { ver } = await versionOf(job.doc, v);
-  const tries: { how: string; options: RunOptions }[] = [];
+  const tries: { how: string; options: RunOptions; near?: boolean }[] = [];
   // Tên chọn TẤT CẢ vật cùng loại (tối đa 20) — trừ khi trợ lý đánh dấu "single" (khi đó tên
   // chỉ là phương án dự phòng sau điểm, lấy 1 vật). Trước 2026-12-21 tên luôn ra đúng 1 vật vì
   // SAM 3 mặc định max_detections = 1 ("xoá tất cả quả bóng" chỉ xoá một quả).
   const byText = step.target ? { how: `tìm "${step.target}"`, options: { text: step.target, maxDetections: step.single ? 1 : 20 } } : null;
   const byPoint = step.point ? { how: 'chọn theo điểm trợ lý chỉ', options: { points: [{ x: step.point[0] * ver.w, y: step.point[1] * ver.h }] } } : null;
+  // Một vật trong nhiều vật cùng loại, có cả tên lẫn điểm: tìm MỌI vật theo tên (ảnh nhãn) rồi lấy
+  // vật gần điểm — chọn theo điểm đơn thuần hay chỉ bắt một mảng (gặp 2026-12-21: "girl in purple
+  // dress" theo điểm chỉ ra 1% ảnh → bé vẫn ngồi đó, ảnh ra có hai bé váy tím).
+  const byTextNear = step.single && step.target && step.point
+    ? { how: `tìm "${step.target}" gần điểm trợ lý chỉ`, options: { text: step.target, maxDetections: 10, labels: true }, near: true } : null;
   // Nhiều vật cùng loại mà chỉ sửa một: điểm trước (tên sẽ chọn TẤT CẢ).
-  for (const t of step.single ? [byPoint, byText] : [byText, byPoint]) if (t) tries.push(t);
+  for (const t of step.single ? [byTextNear, byPoint, byText] : [byText, byPoint]) if (t) tries.push(t);
   if (tries.length && toolState('select').ready) {
     const base = await getBase();
     for (const [i, t] of tries.entries()) {
@@ -995,6 +1000,12 @@ async function autoRegion(job: Job, getBase: () => Promise<string>, step: AutoSt
       job.stage = `Tìm vùng cần sửa (${t.how})`;
       job.progress = null;
       const r = await runTask(job, base, { tool: 'select', v, mask: null, prompt: '', options: t.options, tag: `${tag}r${i}` });
+      if (t.near && r.mask && step.point) {
+        // Vật CHỨA điểm (khung nhỏ quanh điểm) — tâm gần nhất có thể là người bên cạnh.
+        const px = step.point[0] * ver.w, py = step.point[1] * ver.h, rr = Math.max(4, ver.w * 0.02);
+        const hit = labelNear(r.mask, ver.w, ver.h, px, py, [px - rr, py - rr, px + rr, py + rr]);
+        r.mask = hit ? Buffer.from(hit.mask.map((x) => (x ? 255 : 0))) : null;
+      }
       const cov = r.mask ? coverage(r.mask) : 0;
       // Rỗng = không tìm thấy; phủ gần hết ảnh = SAM chọn nhầm cả khung hình.
       if (!r.mask || cov < 0.0004 || cov > 0.85) continue;
@@ -2677,17 +2688,24 @@ async function executeAuto(job: Job): Promise<void> {
             let fillOk = !!fill;
             if (fill && toolState('select').ready) {
               job.stage = 'Kiểm chỗ vừa xoá không có người mới';
-              const pr = await runTask(job, await getBase(), { tool: 'select', v: fill.v, mask: null, prompt: '', options: { text: 'person', maxDetections: 10, threshold: 0.35 }, tag: `${tag}p` }).catch(() => null);
-              if (pr?.mask) {
-                const W0 = fill.w, H0 = fill.h;
-                const core = erode(await sharp(region.mask).toColourspace('b-w').resize(W0, H0).raw().toBuffer(), W0, H0, Math.max(4, Math.round(Math.min(W0, H0) * 0.02)));
-                const pm = pr.mask.length === W0 * H0 ? pr.mask : await sharp(pr.mask, { raw: { width: Math.round(Math.sqrt(pr.mask.length * W0 / H0)), height: Math.round(Math.sqrt(pr.mask.length * H0 / W0)), channels: 1 } }).resize(W0, H0).extractChannel(0).raw().toBuffer();
+              const W0 = fill.w, H0 = fill.h;
+              const core = erode(await sharp(region.mask).toColourspace('b-w').resize(W0, H0).raw().toBuffer(), W0, H0, Math.max(4, Math.round(Math.min(W0, H0) * 0.02)));
+              // So với bản LaMa (cùng vùng): người có sẵn chạm vào vùng xoá (bé ngồi cạnh) có ở CẢ
+              // HAI bản — chỉ phần người TĂNG thêm mới là người SD vẽ ra (đo 2026-12-21: không so
+              // thì báo nhầm 48%, bỏ bản nền tốt, giữ bản LaMa nhoè).
+              const share = async (vv: number, k: string): Promise<number | null> => {
+                const pr = await runTask(job, await getBase(), { tool: 'select', v: vv, mask: null, prompt: '', options: { text: 'person', maxDetections: 10, threshold: 0.35 }, tag: `${tag}${k}` }).catch(() => null);
+                if (!pr) return null;
+                if (!pr.mask || pr.mask.length !== W0 * H0) return 0;
                 let cn = 0, pn = 0;
-                for (let k = 0; k < core.length; k++) if (core[k] > 127) { cn++; if (pm[k] > 127) pn++; }
-                if (cn > 0 && pn / cn > 0.06) {
-                  fillOk = false;
-                  notes.push(`${name}: bản vẽ lại nền có người mới (${Math.round(pn / cn * 100)}% chỗ xoá) — giữ bản LaMa`);
-                }
+                for (let q = 0; q < core.length; q++) if (core[q] > 127) { cn++; if (pr.mask[q] > 127) pn++; }
+                return cn ? pn / cn : 0;
+              };
+              const after = await share(fill.v, 'p');
+              const before = after !== null && after > 0.06 ? await share(version.v, 'q') : 0;
+              if (after !== null && before !== null && after - before > 0.06) {
+                fillOk = false;
+                notes.push(`${name}: bản vẽ lại nền có người mới (${Math.round((after - before) * 100)}% chỗ xoá) — giữ bản LaMa`);
               }
             }
             // Giữ bản LaMa làm phiên bản riêng: bản vẽ lại hỏng / xấu thì lùi một bước.

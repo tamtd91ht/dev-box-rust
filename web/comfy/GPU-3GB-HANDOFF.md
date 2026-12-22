@@ -192,8 +192,9 @@ Log engine: hộp thoại Engine › Nhật ký (có dòng `[devbox] LaMa WxH �
 chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người khác (đã từ chối, trợ lý được dặn).
 
 **Đổi tư thế (`repose`, ngồi → đứng):**
-- Hướng C (OpenAI `gpt-image-1`, ô tick dưới ảnh kèm) **chưa chạy lần nào** — thử là gửi ảnh
-  (thường là trẻ em) ra ngoài: phải hỏi người dùng trước.
+- Hướng C (OpenAI `gpt-image-1`, ô tick dưới ảnh kèm): người dùng ĐỒNG Ý thử trên ảnh 2 bé
+  (2026-12-22) nhưng khoá đang cấu hình không có model ảnh (HTTP 400 "gpt-image-1 does not exist",
+  danh sách model chỉ có chat) → cần người dùng bật model ảnh / đổi khoá. Mỗi lần thử vẫn phải hỏi.
 - Mặt cúi trong ảnh kèm vẫn lệch hướng với thân vẽ nhìn thẳng. Đã thử nghiêng đầu khung xương
   → SD vẽ người **quay lưng**, mặt dán lên gáy (đã bỏ, có chốt chặn). Chưa thử: điểm mặt
   OpenPose đầy đủ (70 điểm) hoặc chọn người nhìn thẳng trong ảnh kèm.
