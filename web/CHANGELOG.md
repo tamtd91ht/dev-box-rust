@@ -237,6 +237,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Hướng C (OpenAI) chạy được: tự chọn model ảnh có trong tài khoản.** App gắn cứng
+  `gpt-image-1` → OpenAI trả 400 "The model 'gpt-image-1' does not exist" (2026-12-22), tưởng là khoá
+  không có quyền tạo ảnh. Thật ra cả hai cấu hình đều có `gpt-image-2` (danh sách model của app chỉ
+  hiện model chat nên không thấy). Giờ app hỏi `/models` (nhớ 10 phút), ưu tiên gpt-image-2 → 1.5 → 1 →
+  bất kỳ gpt-image-*; không có thì báo rõ cách bật quyền. Kiểm: cả hai cấu hình chọn `gpt-image-2`.
 - **Ảnh › script đo không tắt engine khi app đang dùng chung.** Từ khi app dùng lại engine đang chạy
   (thay vì bật cái thứ hai), lệnh của app và của script đo chạy xen nhau trong một engine (log
   2026-12-22: hai "Prompt executed" liền nhau, mỗi lệnh 100–160 s) — và script xong thì TẮT engine giữa

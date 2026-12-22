@@ -59,12 +59,32 @@ async function apiError(r: Response, key: string): Promise<Error> {
 /** Sửa ảnh bằng model ảnh của OpenAI (gpt-image-1, endpoint /images/edits) — dùng cho tab
  *  Ảnh khi người dùng CHO PHÉP gửi ảnh ra ngoài (hướng C: vẽ lại người trong ảnh kèm ở tư thế
  *  đứng). Gửi đúng một ảnh PNG; trả PNG. Khoá không lộ ra lỗi. `profileId` rỗng = cấu hình mặc định. */
+/** Model ảnh có trong tài khoản của khoá (OpenAI đổi / thêm tên theo thời gian — gắn cứng
+ *  'gpt-image-1' thì gặp 2026-12-22: "The model 'gpt-image-1' does not exist"). Ưu tiên bản mới,
+ *  rồi tới bất kỳ gpt-image-*; không có thì báo rõ thay vì lỗi 400 khó hiểu. */
+const imageModelCache = new Map<string, { at: number; id: string | null }>();
+export async function imageModelOf(profileId: unknown): Promise<string | null> {
+  const c = pick(await readStore(), profileId);
+  const key = `${c.baseUrl}|${c.apiKey.slice(-6)}`;
+  const hit = imageModelCache.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.id;
+  const r = await fetch(`${(c.baseUrl || OPENAI_DEFAULT_BASE).replace(/\/+$/, '')}/models`, { headers: headers(c), signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
+  if (!r.ok) throw await apiError(r, c.apiKey);
+  const ids = (((await r.json().catch(() => ({}))) as { data?: { id?: unknown }[] }).data ?? []).map((m) => (typeof m.id === 'string' ? m.id : '')).filter(Boolean);
+  const img = ids.filter((m) => /^gpt-image/.test(m)).sort().reverse();
+  const id = ['gpt-image-2', 'gpt-image-1.5', 'gpt-image-1'].find((m) => img.includes(m)) ?? img.find((m) => !/mini/.test(m)) ?? img[0] ?? null;
+  imageModelCache.set(key, { at: Date.now(), id });
+  return id;
+}
+
 export async function imageEdit(profileId: unknown, png: Buffer, prompt: string, size: '1024x1536' | '1024x1024' | '1536x1024' = '1024x1536'): Promise<Buffer> {
   const c = pick(await readStore(), profileId);
+  const model = await imageModelOf(profileId);
+  if (!model) throw new Error('Khoá OpenAI này không có model tạo ảnh (gpt-image-*) — bật quyền tạo ảnh cho tài khoản (xác minh tổ chức trên platform.openai.com) hoặc dùng khoá khác.');
   const h = headers(c);
   delete h['Content-Type'];   // FormData tự đặt boundary
   const form = new FormData();
-  form.append('model', 'gpt-image-1');
+  form.append('model', model);
   form.append('prompt', prompt.slice(0, 4000));
   form.append('size', size);
   form.append('n', '1');
