@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   làm: bỏ mũ — tóc, mặt thật tự nhiên, không vệt (128 s); bé giã cối → xoá sạch, nền gạch vẽ đúng,
   bé đứng (OpenAI vẽ) trên nền gạch phía sau cối (349 s). Lỗi gặp khi đo: sharp đổi mặt nạ 1 kênh
   sang 3 kênh khi resize / blur → mặt nạ lệch (mũ còn, bé chỉ mờ đi) — đã ép `b-w`.
+  Đo thêm: xoá 2 bé ngồi (vùng 28% + 16% ảnh) — nền sạch, không người / đồ lạ; tách 2 bé thành 2 ảnh đứng hết 585 s (bản trên máy 1555 s).
 - **Ảnh › Đổi tư thế qua OpenAI: tư thế tự do (`poseText`).** Bản trên máy chỉ có khung xương đứng /
   vẫy / giơ hai tay; OpenAI vẽ theo chữ nên giờ trợ lý ghi được tư thế bất kỳ bằng tiếng Anh (ngồi xếp
   bằng, ngồi ghế, chạy…) khi người dùng tick ô OpenAI. Kiểm (chỉ lập kế hoạch, không gửi ảnh): "bạn váy
