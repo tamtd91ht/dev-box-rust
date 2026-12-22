@@ -2696,16 +2696,19 @@ async function executeAuto(job: Job): Promise<void> {
           if (big >= 0.03) {
             // Lần 1 vẽ ra người mới → vẽ lại một lần nữa (hạt giống khác) trước khi lùi về LaMa: bản
             // LaMa của vùng lớn vẫn là vệt nhoè (đo 2026-12-22).
-            for (let attempt = 0; attempt < 2; attempt++) {
-            job.stage = attempt ? 'Vẽ lại phần nền lần 2 (lần 1 có người lạ)' : 'Vẽ lại phần nền sau vật vừa xoá';
+            // Lần 3 (thêm 2026-12-22): hai lần đầu cùng vẽ bé quỳ (seed khác vẫn kéo dài người cạnh) → vẽ
+            // nhẹ hơn (0,45) và chỉ tả sàn / kệ trống: ít "sáng tác" hơn, vẫn đỡ nhoè hơn bản LaMa.
+            const TRIES = 3;
+            for (let attempt = 0; attempt < TRIES; attempt++) {
+            job.stage = attempt ? `Vẽ lại phần nền lần ${attempt + 1} (lần trước có người lạ)` : 'Vẽ lại phần nền sau vật vừa xoá';
             const fill = (await runTask(job, await getBase(), {
               tool: 'harmonize', v: version.v, mask: region.mask,
-              prompt: step.prompt || 'empty background, natural continuation of the surroundings, no people',
+              prompt: attempt === TRIES - 1 ? `${step.prompt ? `${step.prompt}, ` : ''}empty floor, empty space, nobody` : step.prompt || 'empty background, natural continuation of the surroundings, no people',
               // Không cho model "điền" người / đồ vật mới vào chỗ trống (đo 2026-12-18: còn một
               // bóng tối hình đồ chơi trên kệ sau khi xoá bé trai).
               // Đã thử 2026-12-22: vùng ≥ 10% ảnh vẽ lại ở 0,85 → một lần SD vẽ thêm người (bị chặn),
               // lần kia vẫn nhoè. Giữ 0,6; vùng lớn được LaMa chạy ở ~512 (xem lệnh remove).
-              options: { strength: 0.6, avoid: 'person, people, child, figure, silhouette, toy, object, dark shape, shadow, blurry, smudge, fog' }, tag: `${tag}f${attempt}`,
+              options: { strength: attempt === TRIES - 1 ? 0.45 : 0.6, avoid: 'person, people, child, figure, silhouette, toy, object, dark shape, shadow, blurry, smudge, fog' }, tag: `${tag}f${attempt}`,
             })).version;
             // SD đôi khi VẼ THÊM người mới vào chỗ vừa xoá dù đã dặn tránh (gặp 2026-12-21: xoá bé
             // ngồi → hiện một em bé tóc vàng lạ). Kiểm bằng SAM "person" trong lõi vùng xoá (co mép
@@ -2745,7 +2748,7 @@ async function executeAuto(job: Job): Promise<void> {
                   const pa = cn ? added / cn : 0, pg = cn ? grown / cn : 0;
                   if (pa > 0.05 || pg > 0.25) {
                     fillOk = false;
-                    notes.push(`${name}: bản vẽ lại nền ${attempt ? 'lần 2 ' : ''}có người mới (${Math.round(Math.max(pa, pg) * 100)}% chỗ xoá) — ${attempt ? 'giữ bản LaMa' : 'vẽ lại lần nữa'}`);
+                    notes.push(`${name}: bản vẽ lại nền ${attempt ? `lần ${attempt + 1} ` : ''}có người mới (${Math.round(Math.max(pa, pg) * 100)}% chỗ xoá) — ${attempt === TRIES - 1 ? 'giữ bản LaMa' : 'vẽ lại lần nữa'}`);
                   }
                 }
               }

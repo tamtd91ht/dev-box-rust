@@ -237,6 +237,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Xoá người: vẽ lại nền lần 3 nhẹ hơn trước khi lùi về bản LaMa.** Đo 2026-12-22 (2 bé ngồi):
+  mốc "người > 25% lõi" chặn đúng bé quỳ ở cả 2 lần vẽ lại (26%, 32%), nhưng lùi về LaMa thì chỗ xoá
+  là một mảng nhoè lớn. Giờ thêm lần 3: vẽ 0,45, câu tả thêm "empty floor, empty space, nobody".
+  Chạy lại (667 s): lần 3 không còn người — chỗ bé áo xanh thành một túi / gối vải nâu, chỗ bé váy tím
+  có thêm hộp gỗ (đồ vật vẽ thêm, không phải người). Vùng xoá rất lớn (~30% ảnh) trên card 3 GB vẫn
+  hay được lấp bằng đồ vật lạ.
 - **Ảnh › Đổi tư thế qua OpenAI: giữ mặt OpenAI vẽ, không dán mặt thật; xoá người chặn "người kéo dài".**
   Đo 2026-12-22 (2 bé ngồi, gpt-image-2): OpenAI vẽ dáng đứng tốt và giữ nét mặt theo ảnh kèm, nhưng
   app dán thêm mặt gốc (nhỏ, đang cúi) phóng to lên → nhoè, méo. Giờ đường OpenAI trả luôn người OpenAI
