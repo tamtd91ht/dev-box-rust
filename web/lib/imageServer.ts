@@ -1947,6 +1947,12 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
       if (dbg) await fs.writeFile(path.join(dbg, `${tag}-redraw-${item === 'quần' ? 'bottom' : 'top'}.png`), body).catch(() => {});
     }
   }
+  // OpenAI đã thấy ảnh kèm và giữ nét mặt người đó: dán mặt thật lên nữa chỉ làm hỏng (đo 2026-12-22,
+  // 2 bé ngồi: mặt gốc nhỏ + cúi, phóng lên dán vào nhoè, lệch hẳn so với mặt OpenAI vẽ sắc nét).
+  if (job.cloud) {
+    notes.push('Đổi tư thế: giữ khuôn mặt OpenAI vẽ theo ảnh kèm (không dán mặt thật — mặt gốc nhỏ dán lên sẽ nhoè)');
+    return { doc: gdoc.id, v: 0 };
+  }
   const { ver: gv, file: gfile } = await versionOf(gdoc.id, 0);
   job.stage = 'Tìm khuôn mặt trong người vừa vẽ';
   const gr = await runTask(job, await getBase(), { tool: 'select', doc: gdoc.id, v: 0, mask: null, prompt: '', options: { text: 'face' }, tag: `${tag}g` });
@@ -2723,11 +2729,23 @@ async function executeAuto(job: Job): Promise<void> {
               if (after) {
                 const before = await people(version.v, 'q');
                 if (before !== undefined) {
-                  let cn = 0, added = 0;
-                  for (let q = 0; q < core.length; q++) if (core[q] > 127) { cn++; if (after[q] > 127 && !(before && before[q] > 127)) added++; }
-                  if (cn && added / cn > 0.05) {
+                  // Mốc thứ hai: tổng phần NGƯỜI trong lõi bản vẽ lại (lõi nằm trong vùng xoá nên người
+                  // được chừa không chạm tới). Bản LaMa nhoè hay bị SAM gộp mảng nhoè vào người bên cạnh
+                  // → bản vẽ lại "kéo dài" người đó thành cả thân mới vẫn lọt mốc LaMa (đo 2026-12-22: bé
+                  // áo đỏ ở mép thành bé quỳ chiếm chỗ bé vừa xoá). Vẽ nốt phần bị che của người cạnh thì
+                  // nhỏ — chỉ chặn khi người chiếm > 25% lõi.
+                  let cn = 0, added = 0, grown = 0;
+                  for (let q = 0; q < core.length; q++) if (core[q] > 127) {
+                    cn++;
+                    if (after[q] > 127) {
+                      if (!(before && before[q] > 127)) added++;
+                      grown++;
+                    }
+                  }
+                  const pa = cn ? added / cn : 0, pg = cn ? grown / cn : 0;
+                  if (pa > 0.05 || pg > 0.25) {
                     fillOk = false;
-                    notes.push(`${name}: bản vẽ lại nền ${attempt ? 'lần 2 ' : ''}có người mới (${Math.round(added / cn * 100)}% chỗ xoá) — ${attempt ? 'giữ bản LaMa' : 'vẽ lại lần nữa'}`);
+                    notes.push(`${name}: bản vẽ lại nền ${attempt ? 'lần 2 ' : ''}có người mới (${Math.round(Math.max(pa, pg) * 100)}% chỗ xoá) — ${attempt ? 'giữ bản LaMa' : 'vẽ lại lần nữa'}`);
                   }
                 }
               }

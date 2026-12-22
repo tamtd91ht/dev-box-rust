@@ -237,6 +237,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Đổi tư thế qua OpenAI: giữ mặt OpenAI vẽ, không dán mặt thật; xoá người chặn "người kéo dài".**
+  Đo 2026-12-22 (2 bé ngồi, gpt-image-2): OpenAI vẽ dáng đứng tốt và giữ nét mặt theo ảnh kèm, nhưng
+  app dán thêm mặt gốc (nhỏ, đang cúi) phóng to lên → nhoè, méo. Giờ đường OpenAI trả luôn người OpenAI
+  vẽ; chạy lại: mặt hai bé sắc nét, giống. Cùng lượt: vẽ lại nền chỗ xoá bé áo xanh kéo dài bé áo đỏ ở
+  mép thành một bé quỳ — kiểm "người mới" so với bản LaMa không bắt (SAM gộp mảng nhoè vào bé áo đỏ).
+  Thêm mốc: người chiếm > 25% lõi vùng xoá cũng bị chặn → vẽ lại. Mốc mới CHƯA đo (đang chạy lại xoá).
 - **Ảnh › Hướng C (OpenAI) chạy được: tự chọn model ảnh có trong tài khoản.** App gắn cứng
   `gpt-image-1` → OpenAI trả 400 "The model 'gpt-image-1' does not exist" (2026-12-22), tưởng là khoá
   không có quyền tạo ảnh. Thật ra cả hai cấu hình đều có `gpt-image-2` (danh sách model của app chỉ
