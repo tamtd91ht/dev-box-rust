@@ -89,9 +89,10 @@ export async function imageModelOf(profileId: unknown): Promise<string | null> {
 const noFidelity = new Set<string>();
 
 /** `mask`: PNG RGBA cùng cỡ `png` — điểm TRONG SUỐT là chỗ được vẽ lại (theo API OpenAI).
+ *  `extra`: ảnh tham chiếu thêm đi kèm (không bị mặt nạ).
  *  `keepFaces`: vùng vẽ có mặt người thật cần GIỮ NGUYÊN NHẬN DẠNG → ưu tiên model nhận
  *  `input_fidelity` (gpt-image-1.5 / 1; gpt-image-2 không nhận — đo 2026-12-22: vẽ thành bé khác). */
-export async function imageEdit(profileId: unknown, png: Buffer, prompt: string, size: '1024x1536' | '1024x1024' | '1536x1024' = '1024x1536', mask?: Buffer, keepFaces = false): Promise<Buffer> {
+export async function imageEdit(profileId: unknown, png: Buffer, prompt: string, size: '1024x1536' | '1024x1024' | '1536x1024' = '1024x1536', mask?: Buffer, keepFaces = false, extra: Buffer[] = []): Promise<Buffer> {
   const c = pick(await readStore(), profileId);
   const img = keepFaces ? await imageModels(profileId) : [];
   const model = (keepFaces ? ['gpt-image-1.5', 'gpt-image-1'].find((m) => img.includes(m) && !noFidelity.has(m)) : undefined) ?? await imageModelOf(profileId);
@@ -105,7 +106,11 @@ export async function imageEdit(profileId: unknown, png: Buffer, prompt: string,
     form.append('prompt', prompt.slice(0, 4000));
     form.append('size', size);
     form.append('n', '1');
-    form.append('image', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'person.png');
+    // `extra`: ảnh tham chiếu thêm (quần áo / vóc dáng) — nhiều ảnh thì API nhận `image[]`, mặt nạ áp cho ảnh ĐẦU.
+    if (extra.length) {
+      form.append('image[]', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'main.png');
+      for (const [i, e] of extra.entries()) form.append('image[]', new Blob([new Uint8Array(e)], { type: 'image/png' }), `ref-${i + 1}.png`);
+    } else form.append('image', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'person.png');
     if (mask) form.append('mask', new Blob([new Uint8Array(mask)], { type: 'image/png' }), 'mask.png');
     form.append('quality', 'high');
     // Giữ sát mặt / chi tiết ảnh đầu vào (đo 2026-12-22: không có thì OpenAI vẽ lại thành một bé khác).

@@ -1159,17 +1159,20 @@ async function blendEdge(job: Job, getBase: GetBase, v: number, bin: Buffer, w: 
   return (await runTask(job, await getBase(), { tool: 'harmonize', v, mask, prompt, options: { strength: 0.3 }, tag })).version;
 }
 
-/** Gộp vào `maskPng` mọi khuôn mặt (SAM "face") CHẠM vùng đó, nới 4% cạnh mặt để phủ cả viền hàm. */
-async function withTouchedFaces(job: Job, getBase: GetBase, v: number, maskPng: Buffer, tag: string, notes: string[]): Promise<Buffer> {
+/** PHẦN MẶT THẬT ĐANG NHÌN THẤY của mọi khuôn mặt (SAM "face") chạm vùng `maskPng` = mặt trừ vùng cần vẽ.
+ *  Nguyên tắc giữ nhận dạng (người dùng yêu cầu 2026-12-22): điểm ảnh mặt thật nhìn thấy được thì KHÔNG
+ *  BAO GIỜ bị AI vẽ đè — AI chỉ vẽ phần bị che (mũ, kính…). Đã đo các cách cho AI vẽ lại mặt: gộp cả mặt
+ *  / nửa trên mặt vào vùng vẽ đều ra người khác (4–5/10), không gộp thì "hai mũi" vì vùng nới lấn vào mặt. */
+async function visibleFaces(job: Job, getBase: GetBase, v: number, maskPng: Buffer, tag: string): Promise<Buffer | null> {
   const { ver } = await versionOf(job.doc, v);
   const W = ver.w, H = ver.h;
   const mk = await sharp(maskPng).toColourspace('b-w').resize(W, H, { fit: 'fill' }).raw().toBuffer();
   job.stage = 'Tìm khuôn mặt chạm vùng cần vẽ';
   const fm = (await runTask(job, await getBase(), { tool: 'select', v, mask: null, prompt: '', options: { text: 'face', threshold: 0.3, maxDetections: 10 }, tag })).mask;
-  if (!fm || fm.length !== W * H) return maskPng;
-  const near = dilate(mk, W, H, Math.max(2, Math.round(Math.min(W, H) * 0.01)));
-  const seen = new Uint8Array(W * H), out = Buffer.from(mk);
-  let added = 0;
+  if (!fm || fm.length !== W * H) return null;
+  const near = dilate(mk, W, H, Math.max(2, Math.round(Math.min(W, H) * 0.03)));
+  const seen = new Uint8Array(W * H), vis = Buffer.alloc(W * H);
+  let n = 0;
   for (let s0 = 0; s0 < fm.length; s0++) {
     if (!fm[s0] || seen[s0]) continue;
     const comp: number[] = [s0]; seen[s0] = 1;
@@ -1179,20 +1182,103 @@ async function withTouchedFaces(job: Job, getBase: GetBase, v: number, maskPng: 
       if (near[p]) touch = true;
       for (const q of [x > 0 ? p - 1 : -1, x < W - 1 ? p + 1 : -1, y > 0 ? p - W : -1, y < H - 1 ? p + W : -1]) if (q >= 0 && fm[q] && !seen[q]) { seen[q] = 1; comp.push(q); }
     }
-    if (!touch) continue;
-    let x0 = W, x1 = 0, fy0 = H, fy1 = 0;
-    for (const p of comp) { const x = p % W, y = (p - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < fy0) fy0 = y; if (y > fy1) fy1 = y; }
-    // Chỉ PHẦN TRÊN mặt (trán → hết mũi, ~62% chiều cao): miệng, cằm, má dưới thật giữ nguyên — giữ nhận
-    // dạng. Gộp cả mặt thì OpenAI vẽ thành bé khác (đo 2026-12-22, 4–5/10 dù gpt-image-2.6).
-    const cutY = fy0 + Math.round((fy1 - fy0) * 0.62);
-    const face = Buffer.alloc(W * H); for (const p of comp) if ((p - (p % W)) / W <= cutY) face[p] = 255;
-    const g = dilate(face, W, H, Math.max(2, Math.round((x1 - x0 + 1) * 0.04)));
-    for (let k = 0; k < g.length; k++) if (g[k] && (k - (k % W)) / W <= cutY) out[k] = 255;
-    added++;
+    if (!touch || comp.length < 64) continue;
+    let kept = 0;
+    for (const p of comp) if (mk[p] <= 127) { vis[p] = 255; kept++; }
+    if (kept) n++;
   }
-  if (!added) return maskPng;
-  notes.push(`Vẽ lại vùng: gộp phần trên ${added} khuôn mặt chạm vùng vào vùng vẽ (giữ miệng, cằm thật)`);
-  return gray(out, W, H).png({ compressionLevel: 1 }).toBuffer();
+  if (process.env.DEVBOX_IMAGE_DEBUG_DIR) await gray(vis, W, H).png().toFile(path.join(process.env.DEVBOX_IMAGE_DEBUG_DIR, `${tag}-face-visible.png`)).catch(() => {});
+  return n ? vis : null;
+}
+
+/** Mặt THẬT sau khi bỏ vật che (mũ…): bóng vật cũ còn nằm trên mặt → vệt tối. Không vẽ lại mặt. TÁCH TẦN SỐ:
+ *  chi tiết (tần số cao — nét mặt, cấu trúc) lấy từ ảnh THẬT, ánh sáng / màu (tần số thấp) lấy từ bản OpenAI
+ *  đã bỏ bóng. Chỗ ảnh thật tối tới mức phải nhân > ~2× (sát vành mũ, hết chi tiết) mới dùng nét OpenAI.
+ *  Chỉ làm khi hai ảnh KHỚP hình học ở phần mặt không bị bóng (tương quan ≥ 0,5, có dò độ dời) — không khớp thì giữ
+ *  nguyên mặt thật (ngưỡng 0,5 sau khi dò độ dời: lệch cố ý 25 px đo được 0,3). Đã thử và bỏ 2026-12-22: nhân sáng theo hàng (vệt cam, đường ranh ngang mắt, 3/10).
+ *  `real` / `ai`: RGB cùng cỡ cw×ch (khung gửi đi); `f`: độ khoá mặt 0..255 cùng cỡ. Trộn kết quả vào `dst`
+ *  (ảnh đã dán bản vẽ) theo `f`; `real` không bị sửa. */
+export async function _relightRealFace(real: Buffer, ai: Buffer, f: Buffer, cw: number, ch: number, dst: Buffer, minCorr = 0.5): Promise<{ ok: boolean; corr: number; aiShare: number; shift: number[] }> {
+  let x0 = cw, x1 = -1, n = 0;
+  for (let p = 0; p < f.length; p++) if (f[p] > 127) { const x = p % cw; if (x < x0) x0 = x; if (x > x1) x1 = x; n++; }
+  if (n < 200) return { ok: false, corr: 0, aiShare: 0, shift: [0, 0] };
+  const sigma = Math.max(3, (x1 - x0 + 1) * 0.05);
+  const low = (b: Buffer) => sharp(b, { raw: { width: cw, height: ch, channels: 3 } }).blur(sigma).raw().toBuffer();
+  const [lr, la] = await Promise.all([low(real), low(ai)]);
+  // Làm mịn để đo độ khớp (nhiễu hạt hai ảnh khác nhau kéo tương quan xuống dù hình khớp).
+  const sm = (b: Buffer) => sharp(b, { raw: { width: cw, height: ch, channels: 3 } }).blur(Math.max(1, sigma * 0.25)).raw().toBuffer();
+  const [sr, sa2] = await Promise.all([sm(real), sm(ai)]);
+  const L = (b: Buffer, q: number) => 0.299 * b[q] + 0.587 * b[q + 1] + 0.114 * b[q + 2];
+  // Bản vẽ hay LỆCH vài điểm so với mặt thật (đo 2026-12-22: lệch ~6 px, tương quan 0,56 → 0,69 khi dời).
+  // Tìm độ dời (±12% bề ngang mặt) cho tương quan độ sáng cao nhất trên phần mặt KHÔNG bị bóng (tỉ lệ sáng
+  // 0,8–1,25); ánh sáng / nét vẽ lấy theo độ dời đó. Lệch hẳn (tương quan thấp) → không chỉnh.
+  const corrAt = (dx: number, dy: number): number => {
+    let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, m = 0;
+    for (let y = 0; y < ch; y += 2) for (let x = 0; x < cw; x += 2) {
+      const p = y * cw + x;
+      if (f[p] <= 127) continue;
+      const xs = x - dx, ys = y - dy;
+      if (xs < 0 || ys < 0 || xs >= cw || ys >= ch) continue;
+      const q = p * 3, qs = (ys * cw + xs) * 3;
+      const r = L(la, qs) / Math.max(8, L(lr, q));
+      if (r < 0.8 || r > 1.25) continue;
+      // Dải GIỮA (mịn nhẹ − mịn nhiều): nét mũi / miệng / cằm. Độ sáng thô thì chỗ nào trên da cũng tương
+      // quan cao (đo: lệch cố ý 45 px vẫn 0,69) nên không phân biệt được khớp hay lệch.
+      const a = L(sr, q) - L(lr, q), b = L(sa2, qs) - L(la, qs);
+      sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b; m++;
+    }
+    if (m < 60) return 0;
+    return (sab - sa * sb / m) / Math.sqrt(Math.max(1e-6, (saa - sa * sa / m) * (sbb - sb * sb / m)));
+  };
+  const reach = Math.max(4, Math.round((x1 - x0 + 1) * 0.12)), stp = Math.max(1, Math.round(reach / 6));
+  let corr = corrAt(0, 0), dx = 0, dy = 0;
+  for (let b = -reach; b <= reach; b += stp) for (let a = -reach; a <= reach; a += stp) {
+    const c = corrAt(a, b) - Math.hypot(a, b) / reach * 0.03; // ưu tiên nhẹ độ dời nhỏ
+    if (c > corr) { corr = c; dx = a; dy = b; }
+  }
+  if (corr < minCorr) return { ok: false, corr, aiShare: 0, shift: [dx, dy] };
+  let aiPx = 0;
+  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+    const p = y * cw + x;
+    if (!f[p]) continue;
+    const q = p * 3, qs = (Math.min(ch - 1, Math.max(0, y - dy)) * cw + Math.min(cw - 1, Math.max(0, x - dx))) * 3;
+    const rl = L(la, qs) / Math.max(8, L(lr, q));
+    // Bóng sâu sát vật che (ảnh thật tối hơn bản vẽ ≥ ~1,3×): chi tiết thật ở đó là bóng / mép vật, không
+    // phải nét mặt → chuyển dần sang nét OpenAI (1,3× → 1,75×). `real` phải là ảnh GỐC (còn vật che).
+    const t = Math.min(1, Math.max(0, (rl - 1.3) / 0.45)), wAi = t * t * (3 - 2 * t), w = f[p] / 255;
+    if (wAi > 0.5 && f[p] > 127) aiPx++;
+    for (let c = 0; c < 3; c++) {
+      const ratio = Math.min(2.6, Math.max(0.6, la[qs + c] / Math.max(8, lr[q + c])));
+      const fs2 = Math.min(255, real[q + c] * ratio);
+      const v = fs2 * (1 - wAi) + ai[qs + c] * wAi;
+      dst[q + c] = Math.round(dst[q + c] * (1 - w) + v * w);
+    }
+  }
+  return { ok: true, corr, aiShare: aiPx / n, shift: [dx, dy] };
+}
+
+/** Khâu trộn khi vẽ lại vùng CHẠM MẶT (bỏ mũ…), thuần tính toán — `scripts/_replay-face.ts` chạy lại được từ
+ *  ảnh debug mà không gọi OpenAI. `orig` / `back`: RGB khung gửi đi (gốc / bản vẽ); `grow`: vùng vẽ, `face`:
+ *  phần mặt thật bị khoá (nhị phân, cùng cỡ). Bản vẽ dán trên cả (vùng ∪ mặt) với mép mềm RA NGOÀI; mặt
+ *  thật (đã chỉnh sáng) đặt lên trên với mép mềm LÙI VÀO TRONG — hai lớp chồng nhau nên không hở ảnh gốc ở
+ *  ranh giới (cách cũ nhân hai độ mờ → còn 75% vành mũ thành một đường tối ngang mắt, đo 2026-12-22). */
+export async function _blendCloudFace(orig: Buffer, back: Buffer, grow: Buffer, face: Buffer, cw: number, ch: number, feather: number, minCorr = 0.5): Promise<{ rgb: Buffer; ok: boolean; corr: number; aiShare: number; shift: number[] }> {
+  const uni = Buffer.alloc(cw * ch);
+  for (let k = 0; k < uni.length; k++) uni[k] = grow[k] || face[k] ? 255 : 0;
+  const soft = await sharp(dilate(uni, cw, ch, feather), { raw: { width: cw, height: ch, channels: 1 } }).blur(feather).toColourspace('b-w').raw().toBuffer();
+  const rgb = Buffer.from(orig);
+  for (let p = 0, q = 0; p < soft.length; p++, q += 3) {
+    const a = soft[p] / 255;
+    if (a) for (let c = 0; c < 3; c++) rgb[q + c] = Math.round(orig[q + c] * (1 - a) + back[q + c] * a);
+  }
+  const e = Math.max(2, Math.round(feather * 0.8));
+  const fw = await sharp(erode(face, cw, ch, e), { raw: { width: cw, height: ch, channels: 1 } }).blur(Math.max(1, e * 0.6)).toColourspace('b-w').raw().toBuffer();
+  const r = await _relightRealFace(orig, back, fw, cw, ch, rgb, minCorr);
+  if (!r.ok) for (let p = 0, q = 0; p < fw.length; p++, q += 3) {
+    const w = fw[p] / 255;
+    if (w) for (let c = 0; c < 3; c++) rgb[q + c] = Math.round(rgb[q + c] * (1 - w) + orig[q + c] * w);
+  }
+  return { rgb, ...r };
 }
 
 /** Hoà người vừa ghép bằng OpenAI: chỉ vẽ lại DẢI VIỀN quanh người + dải sàn dưới chân (bóng tiếp
@@ -1899,7 +1985,7 @@ function boxNear(m: Buffer, w: number, h: number, cx: number, cy: number): { x0:
  *  kém (2026-12-22, người dùng: "không được điểm nào làm tôi hài lòng": bỏ mũ ra mắt hoạt hình, xoá
  *  vùng lớn ra đồ vật lạ). Chỉ gửi một KHUNG quanh vùng (vùng + ngữ cảnh, đúng tỉ lệ cỡ OpenAI nhận),
  *  kèm mặt nạ; ảnh trả về chỉ được dán lại TRONG vùng (mép mềm) — phần còn lại giữ nguyên điểm ảnh gốc. */
-async function cloudRegionEdit(job: Job, step: AutoStep, v: number, maskPng: Buffer, label: string, notes: string[], keep?: Buffer): Promise<VersionView> {
+async function cloudRegionEdit(job: Job, step: AutoStep, v: number, maskPng: Buffer, label: string, notes: string[], keep?: Buffer, face?: Buffer): Promise<VersionView> {
   const { ver, file } = await versionOf(job.doc, v);
   const W = ver.w, H = ver.h;
   const mk = await sharp(maskPng).toColourspace('b-w').resize(W, H, { fit: 'fill' }).raw().toBuffer();
@@ -1921,7 +2007,18 @@ async function cloudRegionEdit(job: Job, step: AutoStep, v: number, maskPng: Buf
   // Mặt nạ OpenAI: trong suốt = được vẽ. Nới vài điểm để phủ kín viền vật.
   // Vẽ lại vùng (bỏ mũ…): nới rộng hơn để phủ cả BÓNG vật trên da / nền quanh đó — nới ít thì bóng vành
   // mũ cũ trên mặt còn lại thành vệt tối cắt ngang mặt ngay mép vùng (đo 2026-12-22).
-  const grow = dilate(mk, W, H, Math.max(2, Math.round(Math.min(W, H) * (step.tool === 'inpaint' ? 0.025 : 0.006))));
+  // Có mặt thật bị khoá (`face`): nới ÍT — bóng vật trên mặt do `liftFaceShadow` lo, nới rộng chỉ làm đổi
+  // tai / khuyên tai / cổ quanh đó (đo 2026-12-22: khuyên tai bị vẽ thành kiểu khác).
+  const grow = dilate(mk, W, H, Math.max(2, Math.round(Math.min(W, H) * (face ? 0.008 : step.tool === 'inpaint' ? 0.025 : 0.006))));
+  if (face) {
+    // Mặt SÁT vật che (~6% bề ngang mặt) KHÔNG khoá: ở đó là viền vật / bóng đậm lẫn vào chứ không phải nét
+    // mặt — khoá thì còn một đường tối ngay mép vành mũ (đo bằng chạy lại khâu trộn 2026-12-22).
+    let fx0 = W, fx1 = -1;
+    for (let k = 0; k < face.length; k++) if (face[k]) { const x = k % W; if (x < fx0) fx0 = x; if (x > fx1) fx1 = x; }
+    const rim = dilate(mk, W, H, Math.max(3, Math.round((fx1 - fx0 + 1) * 0.06)));
+    for (let k = 0; k < face.length; k++) if (rim[k]) { if (face[k]) grow[k] = 255; face[k] = 0; }
+    for (let k = 0; k < grow.length; k++) if (face[k]) grow[k] = 0;
+  }
   // `keep`: điểm ảnh tuyệt đối không được vẽ lại (lõi người vừa ghép — mặt, quần áo).
   if (keep) for (let k = 0; k < grow.length; k++) if (keep[k]) grow[k] = 0;
   // toColourspace('b-w'): sharp đổi ảnh 1 kênh sang 3 kênh khi resize / blur — đọc theo 1 kênh thì mặt nạ
@@ -1936,14 +2033,36 @@ async function cloudRegionEdit(job: Job, step: AutoStep, v: number, maskPng: Buf
     : `${desc || 'Repaint the masked area naturally'}.${step.target && step.tool === 'inpaint' ? ` Remove every part of the ${step.target}, including any strap or string.` : ''} Change only the masked area; keep every person's face, eyes, identity, apparent gender, age and expression exactly the same as in the photo, and keep their earrings, jewelry and other small details. Any hair that becomes visible must suit this same person (length and style plausible for them, not a different haircut that changes how they look). Same lighting and camera. Photorealistic, no cartoon or painting style.`;
   // Đo 2026-12-22 (trợ lý kiểm có ảnh cận cảnh): bỏ mũ bằng OpenAI biến bé gái đeo khuyên tai thành bé trai
   // tóc húi cua, mất khuyên tai, quai mũ còn dưới cằm — câu cũ chỉ dặn "giữ mặt".
+  const facePrompt = face
+    ? ' IMPORTANT: the part of the face that is already visible outside the masked area (eyes, nose, mouth, cheeks, chin) is the real person and stays untouched at exactly the same position and size. Inside the masked area draw only what was hidden (hair, forehead, ears, background) so that it connects naturally to that existing face. Do not draw another pair of eyes, a nose or a mouth inside the masked area, and do not move or resize the head.'
+    : '';
   job.stage = 'Gửi vùng ảnh lên OpenAI để vẽ';
-  const out = await imageEdit('', crop, prompt, size, omask, step.tool === 'inpaint');
+  const out = await imageEdit('', crop, prompt + facePrompt, size, omask, step.tool === 'inpaint');
+  if (process.env.DEVBOX_IMAGE_DEBUG_DIR) {
+    const t = `cloud-${Date.now()}`;
+    await fs.writeFile(path.join(process.env.DEVBOX_IMAGE_DEBUG_DIR, `${t}-in.png`), crop).catch(() => {});
+    await fs.writeFile(path.join(process.env.DEVBOX_IMAGE_DEBUG_DIR, `${t}-mask.png`), omask).catch(() => {});
+    await fs.writeFile(path.join(process.env.DEVBOX_IMAGE_DEBUG_DIR, `${t}-out.png`), out).catch(() => {});
+  }
   // Dán lại chỉ trong vùng, mép mềm.
   const back = await sharp(out).removeAlpha().resize(cw, ch, { fit: 'fill' }).raw().toBuffer();
-  const feather = Math.max(2, Math.round(Math.min(cw, ch) * (step.tool === 'inpaint' ? 0.03 : 0.01)));
+  const feather = Math.max(2, Math.round(Math.min(cw, ch) * (face ? 0.012 : step.tool === 'inpaint' ? 0.03 : 0.01)));
   const soft = await sharp(dilate(grow, W, H, feather), { raw: { width: W, height: H, channels: 1 } }).extract(box).blur(feather).toColourspace('b-w').raw().toBuffer();
   if (keep) for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) if (keep[(cy + y) * W + cx + x]) soft[y * cw + x] = 0;
   const base = await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
+  if (face) {
+    // Có mặt thật: khâu trộn riêng (bản vẽ dán cả vùng ∪ mặt, rồi mặt thật đã chỉnh sáng đặt lên trên).
+    const cut1 = (b: Buffer) => { const o = Buffer.alloc(cw * ch); for (let y = 0; y < ch; y++) b.copy(o, y * cw, (cy + y) * W + cx, (cy + y) * W + cx + cw); return o; };
+    const origC = Buffer.alloc(cw * ch * 3);
+    for (let y = 0; y < ch; y++) base.copy(origC, y * cw * 3, ((cy + y) * W + cx) * 3, ((cy + y) * W + cx + cw) * 3);
+    const r = await _blendCloudFace(origC, back, cut1(grow), cut1(face), cw, ch, feather);
+    for (let y = 0; y < ch; y++) r.rgb.copy(base, ((cy + y) * W + cx) * 3, y * cw * 3, (y + 1) * cw * 3);
+    notes.push(r.ok
+      ? `${label}: mặt thật giữ nguyên nét, chỉ lấy ánh sáng từ bản vẽ (khớp ${r.corr.toFixed(2)}; ${Math.round(r.aiShare * 100)}% mặt quá tối phải dùng nét vẽ)`
+      : `${label}: giữ nguyên phần mặt thật đang nhìn thấy (bản vẽ lệch hình, khớp ${r.corr.toFixed(2)} — không chỉnh sáng)`);
+    notes.push(`${label}: do OpenAI vẽ (đã gửi khung ${cw}×${ch} quanh vùng ra ngoài)`);
+    return addVersion(job.doc, sharp(base, { raw: { width: W, height: H, channels: 3 } }), label);
+  }
   for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
     const a = soft[y * cw + x] / 255;
     if (!a) continue;
@@ -1952,6 +2071,51 @@ async function cloudRegionEdit(job: Job, step: AutoStep, v: number, maskPng: Buf
   }
   notes.push(`${label}: do OpenAI vẽ (đã gửi khung ${cw}×${ch} quanh vùng ra ngoài)`);
   return addVersion(job.doc, sharp(base, { raw: { width: W, height: H, channels: 3 } }), label);
+}
+
+/** Vẽ THÂN từ ĐẦU THẬT: cắt đầu (SAM "head" quanh khung mặt) đặt lên khung xám 1024×1536, khoá bằng mặt
+ *  nạ, OpenAI vẽ phần còn lại; xong dán lại điểm ảnh đầu thật đè lên. `refCrop` = ảnh quanh người đó làm
+ *  tham chiếu quần áo / vóc dáng. Ném lỗi khi không tìm được đầu hợp lệ. */
+async function bodyFromRealHead(
+  job: Job, getBase: GetBase, fRef: { doc: string; v: number }, rfile: string, rw: number, rh: number,
+  face: { x0: number; y0: number; x1: number; y1: number }, refCrop: Buffer, child: boolean, poseWords: string, wearWords: string, tag: string,
+): Promise<Buffer> {
+  job.stage = 'Tìm đầu (mặt + tóc) của người cần ghép';
+  const hr = await runTask(job, await getBase(), { tool: 'select', doc: fRef.doc, v: fRef.v, mask: null, prompt: '', options: { text: 'head', maxDetections: 10, threshold: 0.3, labels: true }, tag });
+  const fw = face.x1 - face.x0 + 1, fh = face.y1 - face.y0 + 1, fcx = (face.x0 + face.x1) / 2, fcy = (face.y0 + face.y1) / 2;
+  const head = hr.mask ? labelNear(hr.mask, rw, rh, fcx, fcy, [face.x0 - fw * 0.5, face.y0 - fh * 0.8, face.x1 + fw * 0.5, face.y1 + fh * 0.3]) : null;
+  if (!head) throw new Error('không tìm thấy đầu');
+  const hw = head.x1 - head.x0 + 1, hh = head.y1 - head.y0 + 1;
+  // Đầu phải chứa tâm mặt và không quá bé / quá to so với khung mặt (to quá = SAM lấy cả người).
+  if (fcx < head.x0 || fcx > head.x1 || fcy < head.y0 || fcy > head.y1) throw new Error('đầu tìm được không trùng khung mặt');
+  if (hw * hh < fw * fh * 0.8 || hw > fw * 3.2 || hh > fh * 3.2) throw new Error('vùng đầu không hợp lệ');
+  const dbg = process.env.DEVBOX_IMAGE_DEBUG_DIR;
+  // Đầu → RGBA (viền mềm 1,2 px), co giãn về cỡ đích: trẻ nhỏ đầu ≈ 1/4,6 người, người lớn ≈ 1/7.
+  const CW = 1024, CH = 1536, target = child ? 300 : 205;
+  const k = Math.min(1.6, target / hh), nw = Math.max(8, Math.round(hw * k)), nh = Math.max(8, Math.round(hh * k));
+  const region = { left: head.x0, top: head.y0, width: hw, height: hh };
+  const rgb = await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract(region).resize(nw, nh, { fit: 'fill', kernel: 'lanczos3' }).raw().toBuffer();
+  const al = await gray(head.mask, rw, rh).extract(region).blur(1.2).resize(nw, nh, { fit: 'fill' }).toColourspace('b-w').raw().toBuffer();
+  const rgba = Buffer.alloc(nw * nh * 4);
+  for (let p = 0, q = 0, o = 0; p < al.length; p++, q += 3, o += 4) { rgba[o] = rgb[q]; rgba[o + 1] = rgb[q + 1]; rgba[o + 2] = rgb[q + 2]; rgba[o + 3] = al[p]; }
+  const headPng = await rawPng(rgba, nw, nh, 4);
+  const left = Math.round((CW - nw) / 2), top = 64;
+  const canvas = await sharp({ create: { width: CW, height: CH, channels: 3, background: '#d6d6d6' } }).composite([{ input: headPng, left, top }]).png().toBuffer();
+  // Mặt nạ OpenAI: đục (giữ) ở LÕI đầu (co 3 px để mép tóc được hoà), trong suốt = vẽ.
+  const core = erode(Buffer.from(al.map((x: number) => (x > 128 ? 255 : 0))), nw, nh, 3);
+  const m = Buffer.alloc(CW * CH * 4);
+  for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) if (core[y * nw + x]) m[((top + y) * CW + left + x) * 4 + 3] = 255;
+  const omask = await sharp(m, { raw: { width: CW, height: CH, channels: 4 } }).png().toBuffer();
+  job.stage = 'Gửi đầu thật + ảnh tham chiếu lên OpenAI để vẽ thân';
+  const out = await imageEdit('', canvas,
+    `The first image shows the real head of a person on a plain grey background. This head is locked: keep it exactly as it is — same position, same size, same face, hair, expression and head tilt; do not redraw, beautify or move it. Draw the rest of this same person below it: the neck, shoulders and the whole body down to the feet, ${poseWords}. The body must be in natural proportion to the head (${child ? 'a small child with toddler proportions — the head is about one quarter of the total height' : 'adult proportions'}), the neck and hair must connect seamlessly to the head, and the body must follow the direction the head is facing. Whole body visible with both feet inside the frame, plain light grey studio background, soft even light that matches the light on the head. The second image is a photo of the same person: copy the clothes, their colours and the body type from it. ${wearWords}. Photorealistic, same camera look as the head.`.trim(),
+    '1024x1536', omask, false, [refCrop]);
+  if (dbg) {
+    await fs.writeFile(path.join(dbg, `${tag}-head-canvas.png`), canvas).catch(() => {});
+    await fs.writeFile(path.join(dbg, `${tag}-head-out.png`), out).catch(() => {});
+  }
+  // Dán lại ĐẦU THẬT đè lên (OpenAI không giữ đúng từng điểm ảnh vùng khoá): viền mềm sẵn trong alpha.
+  return sharp(await sharp(out).removeAlpha().resize(CW, CH, { fit: 'fill' }).png().toBuffer()).composite([{ input: headPng, left, top }]).png().toBuffer();
 }
 
 async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string, notes: string[]): Promise<{ doc: string; v: number }> {
@@ -2013,9 +2177,24 @@ async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string
     const crop = ownFace
       ? await sharp(rfile, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract({ left: cx0, top: cy0, width: cx1 - cx0, height: cy1 - cy0 }).png().toBuffer()
       : await sharp((await versionOf(ref.doc, ref.v)).file, { limitInputPixels: MAX_PIXELS }).removeAlpha().png().toBuffer();
-    body = await imageEdit('', crop,
-      `Full-body photo of this exact same person ${step.poseText ? `in this pose: ${step.poseText}, face towards the camera` : `standing upright on both feet, facing the camera, ${step.pose === 'wave' ? 'waving one hand' : step.pose === 'arms-up' ? 'both arms raised up happily' : 'arms relaxed at the sides'}`}, whole body visible from head to feet, on a plain light grey studio background, soft even light. Keep the same face, hair, age, body type and the same clothes and colours. ${step.look ?? ''}${step.wearTop ? `. Top: ${step.wearTop}` : ''}${step.wearBottom ? `. Bottom: ${step.wearBottom}` : ''}`.trim());
-    notes.push('Đổi tư thế: dáng đứng do OpenAI vẽ (đã gửi phần ảnh kèm quanh người đó ra ngoài)');
+    const poseWords = step.poseText ? `in this pose: ${step.poseText}` : `standing upright on both feet, ${step.pose === 'wave' ? 'waving one hand' : step.pose === 'arms-up' ? 'both arms raised up happily' : 'arms relaxed at the sides'}`;
+    const wearWords = `${step.look ?? ''}${step.wearTop ? `. Top: ${step.wearTop}` : ''}${step.wearBottom ? `. Bottom: ${step.wearBottom}` : ''}`;
+    // GIỮ NHẬN DẠNG: đầu thật (mặt + tóc) đặt sẵn lên khung trống và KHOÁ, OpenAI chỉ vẽ cổ / thân / tay
+    // chân bên dưới — mặt trong kết quả là điểm ảnh thật. Cách cũ (OpenAI vẽ lại cả người) ra mặt "giống
+    // giống" chứ không phải người đó (người dùng chê 2026-12-22). Không tìm được đầu → lùi về cách cũ.
+    const locked = await bodyFromRealHead(job, getBase, fRef, rfile, rv.w, rv.h, face, crop, child, poseWords, wearWords, `${tag}h`).catch((e: Error) => {
+      if (e.message === '__cancelled') throw e;
+      notes.push(`Đổi tư thế: không khoá được đầu thật (${e.message}) — OpenAI vẽ lại cả người`);
+      return null;
+    });
+    if (locked) {
+      body = locked;
+      notes.push('Đổi tư thế: ĐẦU THẬT (mặt, tóc) giữ nguyên điểm ảnh — OpenAI chỉ vẽ thân bên dưới (đã gửi đầu + phần ảnh kèm quanh người đó ra ngoài)');
+    } else {
+      body = await imageEdit('', crop,
+        `Full-body photo of this exact same person ${poseWords}, face towards the camera, whole body visible from head to feet, on a plain light grey studio background, soft even light. Keep the same face, hair, age, body type and the same clothes and colours. ${wearWords}`.trim());
+      notes.push('Đổi tư thế: dáng đứng do OpenAI vẽ (đã gửi phần ảnh kèm quanh người đó ra ngoài)');
+    }
   } else {
     const { device, gpu } = hardware();
     const [w, h] = gpuTier(device, gpu?.vramMb ?? 0) === 'big' ? (child ? [720, 960] : [640, 960]) : (child ? [576, 768] : [512, 768]);
@@ -2898,14 +3077,35 @@ async function executeAuto(job: Job): Promise<void> {
           if (on / rm.length >= 0.1) options.lamaTarget = 512;
         }
         const viaCloud = job.cloud && (step.tool === 'remove' || step.tool === 'inpaint');
-        // Vẽ lại vùng cắt ngang một khuôn mặt (bỏ mũ / kính…): OpenAI vẽ lại CẢ mặt ở chỗ hơi khác, dán
-        // phần trong vùng thì ra mặt chắp vá — mũi mới chồng mũi cũ, "hai miệng" (đo 2026-12-22). Gộp cả
-        // mặt chạm vùng vào vùng vẽ để mặt liền một khối.
-        if (viaCloud && step.tool === 'inpaint' && toolState('select').ready) {
-          region.mask = await withTouchedFaces(job, getBase, v, region.mask, `${tag}f`, notes).catch(() => region.mask);
+        // Vẽ lại vùng chạm một khuôn mặt (bỏ mũ / kính…): phần mặt thật đang nhìn thấy bị KHOÁ, OpenAI chỉ
+        // vẽ phần bị che — xem `visibleFaces`.
+        const face = viaCloud && step.tool === 'inpaint' && toolState('select').ready
+          ? await visibleFaces(job, getBase, v, region.mask, `${tag}f`).catch(() => null) : null;
+        // Bỏ mũ / nón: QUAI dưới cằm nằm ngoài vùng "mũ" SAM chọn nên còn nguyên (trợ lý kiểm chê ở mọi lượt
+        // 2026-12-22). Tìm "chin strap" quanh mặt: mảnh nhỏ (< 1,5% ảnh), nằm gần mặt → gộp vào vùng vẽ.
+        if (face && /\b(hat|cap|helmet|bonnet)\b/i.test(step.target ?? '')) {
+          const { ver: sv } = await versionOf(job.doc, v);
+          job.stage = 'Tìm quai mũ quanh khuôn mặt';
+          const sm = (await runTask(job, await getBase(), { tool: 'select', v, mask: null, prompt: '', options: { text: 'chin strap', threshold: 0.3, maxDetections: 3 }, tag: `${tag}q` }).catch(() => null))?.mask;
+          if (sm && sm.length === sv.w * sv.h) {
+            // Gần mặt HOẶC gần vùng mũ (quai vòng dưới cằm nằm cách phần mặt nhìn thấy một quãng).
+            const rmS = await sharp(region.mask).toColourspace('b-w').resize(sv.w, sv.h, { fit: 'fill' }).raw().toBuffer();
+            const both = Buffer.from(face); for (let k = 0; k < both.length; k++) if (rmS[k] > 127) both[k] = 255;
+            const nearFace = dilate(both, sv.w, sv.h, Math.round(Math.min(sv.w, sv.h) * 0.1));
+            let on = 0, close = 0;
+            for (let k = 0; k < sm.length; k++) if (sm[k]) { on++; if (nearFace[k]) close++; }
+            if (process.env.DEVBOX_IMAGE_DEBUG_DIR) await gray(sm, sv.w, sv.h).png().toFile(path.join(process.env.DEVBOX_IMAGE_DEBUG_DIR, `${tag}-strap.png`)).catch(() => {});
+            if (on > 20 && on < sm.length * 0.015 && close > on * 0.5) {
+              const rm0 = await sharp(region.mask).toColourspace('b-w').resize(sv.w, sv.h, { fit: 'fill' }).raw().toBuffer();
+              const wide = dilate(sm, sv.w, sv.h, Math.max(2, Math.round(Math.min(sv.w, sv.h) * 0.004)));
+              for (let k = 0; k < wide.length; k++) if (wide[k]) { rm0[k] = 255; face[k] = 0; }
+              region.mask = await gray(rm0, sv.w, sv.h).png({ compressionLevel: 1 }).toBuffer();
+              notes.push(`${name}: gộp quai mũ (${(on / sm.length * 100).toFixed(2)}% ảnh) vào vùng vẽ`);
+            }
+          }
         }
         version = viaCloud
-          ? await cloudRegionEdit(job, step, v, region.mask, `${def?.label ?? step.tool} (OpenAI)`, notes)
+          ? await cloudRegionEdit(job, step, v, region.mask, `${def?.label ?? step.tool} (OpenAI)`, notes, undefined, face ?? undefined)
           : (await runTask(job, await getBase(), { tool: step.tool, v, mask: region.mask, prompt: step.prompt ?? '', options, tag })).version;
         // Xoá vật LỚN (người…): LaMa lấp vùng rộng bằng một mảng nhoè nâu xám (đo 2026-12-18:
         // xoá bé trai sau kệ gỗ). Vẽ lại vừa phải bằng SD theo mô tả phần nền phía sau để

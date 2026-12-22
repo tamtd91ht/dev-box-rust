@@ -313,6 +313,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   trong app thật với cluster thật; cluster chặn quyền `_cat/aliases` thì chỉ mất gợi ý alias (gõ tay vẫn chạy).
 
 ### Fixed
+- **Ảnh · bỏ mũ / vật che mặt bằng OpenAI: mặt thật không còn bị vẽ lại** — trước đây vùng vẽ ăn vào mặt
+  nên bé ra thành người khác (trợ lý kiểm chấm 3–5/10 suốt 9 lượt). Nay phần mặt ĐANG NHÌN THẤY (mũi, miệng,
+  cằm, khuyên tai) được tìm bằng SAM và khoá: OpenAI chỉ vẽ phần bị che (tóc, trán, mắt dưới vành mũ). Bóng
+  vật cũ trên mặt được gỡ bằng tách tần số — nét lấy từ ảnh thật, ánh sáng lấy từ bản vẽ, có dò độ lệch
+  giữa hai ảnh và bỏ qua khi bản vẽ lệch hẳn. Sửa luôn đường tối ngang mắt ở ranh giới (hai lớp mép mềm
+  nhân vào nhau để sót 75% vành mũ). Đo lại ảnh bỏ mũ: **8/10, đạt ngay lượt đầu, 125 s**. Thêm
+  `scripts/replay-cloud-face.ts` chạy lại khâu trộn từ ảnh debug, không tốn lượt OpenAI.
 
 - **Ảnh › OpenAI: dùng model ảnh mới nhất; vẽ lại vùng cắt ngang mặt không còn "hai mũi".** App gắn
   cứng ưu tiên `gpt-image-2` nên khoá có `gpt-image-2.6-*` vẫn dùng bản cũ → giờ chọn bản số cao nhất
