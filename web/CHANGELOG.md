@@ -237,6 +237,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Ô "Đổi tư thế bằng OpenAI" hiện cả khi không có ảnh kèm.** Ca "tách 2 bạn ra và vẽ lại
+  dáng đứng" lấy người ngay trong ảnh đang sửa (không ảnh kèm) → ô tick bị ẩn và app luôn vẽ trên máy
+  (mặt méo). Giờ ô luôn hiện; ghi rõ phần ảnh nào sẽ gửi ra ngoài (quanh người cần đổi tư thế, từ ảnh
+  kèm hoặc ảnh đang sửa); chỉ gửi khi kế hoạch có bước đổi tư thế. Handoff ghi kết luận: đổi tư thế
+  dùng OpenAI. Chưa bấm thử trong app (tsc ổn; đường OpenAI + người trong ảnh đang sửa đã đo qua script).
 - **Ảnh › Xoá người: vẽ lại nền lần 3 nhẹ hơn trước khi lùi về bản LaMa.** Đo 2026-12-22 (2 bé ngồi):
   mốc "người > 25% lõi" chặn đúng bé quỳ ở cả 2 lần vẽ lại (26%, 32%), nhưng lùi về LaMa thì chỗ xoá
   là một mảng nhoè lớn. Giờ thêm lần 3: vẽ 0,45, câu tả thêm "empty floor, empty space, nobody".

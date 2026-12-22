@@ -192,6 +192,11 @@ Log engine: hộp thoại Engine › Nhật ký (có dòng `[devbox] LaMa WxH �
 chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người khác (đã từ chối, trợ lý được dặn).
 
 **Đổi tư thế (`repose`, ngồi → đứng):**
+- **KẾT LUẬN 2026-12-22: dùng OpenAI (gpt-image-2).** Ảnh 2 bé ngồi → 2 ảnh đứng: thân, quần áo,
+  tóc đúng; mặt sắc nét, giống — với điều kiện KHÔNG dán mặt thật lên (mặt gốc nhỏ / cúi → nhoè;
+  đường OpenAI giờ trả luôn người OpenAI vẽ). Bản trên máy (SD 1.5) mặt / chi tiết vẫn méo — card 3 GB
+  không gánh được. Ô tick OpenAI giờ hiện cả khi không có ảnh kèm (người lấy từ ảnh đang sửa).
+  Chưa bấm thử ô tick trong app. Mỗi lần gửi ảnh ra OpenAI vẫn phải người dùng đồng ý.
 - Hướng C (OpenAI `gpt-image-1`, ô tick dưới ảnh kèm): người dùng ĐỒNG Ý thử trên ảnh 2 bé
   (2026-12-22) nhưng khoá đang cấu hình không có model ảnh (HTTP 400 "gpt-image-1 does not exist",
   danh sách model chỉ có chat) → SAI: app gắn cứng tên cũ; khoá có `gpt-image-2`. Đã sửa (tự chọn
@@ -261,6 +266,9 @@ chưa gặp ca người hàng sau có sẵn chạm vai hàng trước.
   1 ảnh). Phần nền SAU chỗ chạm vẫn do SD đoán (ghế dựng lại hơi mờ, nhạt hơn ghế thật).
   Lỗ ≥ 10% ảnh: LaMa ở 512 + vẽ lại 0,6 + kiểm người mới (điểm thêm so với LaMa) + vẽ lại lần 2
   (2026-12-22, ảnh 2 bé ngồi: sạch, rõ kệ). SD có thể vẽ nốt người bị che / thêm đồ vật nhỏ.
+  Thêm 2026-12-22: chặn cả bản vẽ lại có người > 25% lõi (người cạnh bị "kéo dài" thành bé quỳ)
+  + lần 3 vẽ nhẹ 0,45 "empty floor". Đo: hết người lạ, nhưng vùng ~30% ảnh bị lấp bằng đồ vật lạ
+  (túi vải, hộp gỗ). Chưa thử: LaMa lấp dần từ mép vào (nhiều lượt, lỗ co dần).
 - Ảnh kèm chụp khác góc (từ trên xuống) không khớp được; ảnh kèm cắt ngang chân thì người ghép
   luôn dính mép dưới ảnh.
 - Nhiều ảnh kèm (tối đa 3, `refNo`) đã chạy qua script; giao diện chọn nhiều ảnh chưa bấm thử.

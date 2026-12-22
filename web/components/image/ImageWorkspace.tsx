@@ -644,7 +644,7 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
     if (!doc || !cur || !wish.trim() || locked) return;
     const ac = new AbortController();
     assistAbort.current = ac;
-    const from = { v: cur.v, wish: wish.trim(), refs: refImgs.map((r) => ({ doc: r.doc, v: 0 })), cloud: refImgs.length > 0 && cloud };
+    const from = { v: cur.v, wish: wish.trim(), refs: refImgs.map((r) => ({ doc: r.doc, v: 0 })), cloud };
     setErr(null); setNote(null);
     setAssist({ busy: 'auto', plan: null, auto: null, review: null, err: null });
     warmEngine();
@@ -872,12 +872,12 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
                   <button className="ghost sm" disabled={locked} onClick={() => setRefImgs((l) => l.filter((x) => x.doc !== r.doc))} title="Bỏ ảnh kèm này">✕</button>
                 </div>
               ))}
-              {refImgs.length > 0 && (
-                <label className="ie-cloud" title="Chỉ dùng khi người trong ảnh kèm cần đổi tư thế (vd đang ngồi → đứng). Bỏ tick = vẽ trên máy (SD 1.5, quần áo có thể khác đồ thật).">
-                  <input type="checkbox" checked={cloud} disabled={locked} onChange={(e) => setCloud(e.target.checked)} />
-                  Đổi tư thế bằng OpenAI (đẹp hơn) — <b>gửi phần ảnh kèm quanh người đó ra ngoài</b>; ảnh đang sửa không rời máy
-                </label>
-              )}
+              {/* Cả khi KHÔNG có ảnh kèm: "vẽ lại bạn đang ngồi thành đứng" lấy người ngay trong ảnh đang sửa
+                  (gặp 2026-12-22: ô này chỉ hiện khi có ảnh kèm → ca đó luôn vẽ trên máy, mặt méo). */}
+              <label className="ie-cloud" title="Chỉ dùng khi cần đổi tư thế một người (vd đang ngồi → đứng). OpenAI vẽ đẹp, giữ nét mặt; bỏ tick = vẽ trên máy (SD 1.5 trên card 3 GB: mặt / quần áo hay lệch). Chỉ gửi khi kế hoạch có bước đổi tư thế.">
+                <input type="checkbox" checked={cloud} disabled={locked} onChange={(e) => setCloud(e.target.checked)} />
+                Đổi tư thế bằng OpenAI (đẹp hơn nhiều) — <b>gửi phần ảnh quanh người cần đổi tư thế ra ngoài</b>{refImgs.length ? ' (từ ảnh kèm, hoặc ảnh đang sửa nếu người đó ở trong ảnh này)' : ' (từ ảnh đang sửa)'}
+              </label>
               {refImgs.length < MAX_REFS && (
                 <button className="ie-link" disabled={refBusy || locked} onClick={() => refInput.current?.click()}
                   title="Đưa thêm ảnh để lấy người / vật / nền từ đó (tối đa 3 — mỗi ảnh một người) — hoặc dán ảnh (Ctrl+V) vào ô trên">
