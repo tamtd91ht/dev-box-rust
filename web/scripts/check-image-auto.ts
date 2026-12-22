@@ -23,7 +23,7 @@ import sharp from 'sharp';
 import { ask, poll } from '../lib/aiChatServer';
 import type { AutoStep } from '../lib/image';
 import { autoPlanQuestion, autoReviewQuestion, parseAutoPlan, parseAutoVerdict, type AutoPlan } from '../lib/imageAssist';
-import { engineView, foreignEnginePid, isInstalled, stopEngine } from '../lib/imageEngine';
+import { engineBusy, engineView, foreignEnginePid, isInstalled, stopEngine } from '../lib/imageEngine';
 import { _readVersion, docOpen, runAutoStart, runPoll, versionImage } from '../lib/imageServer';
 
 const arg = (k: string): string | undefined => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
@@ -188,7 +188,12 @@ async function main(): Promise<void> {
     await fs.writeFile(path.join(keep, 'final.png'), await _readVersion(doc.id, final));
   }
   console.log(failed ? '\n✗ Hỏng.' : '\n✓ Xong.');
-  if (!flag('leave') && !foreign) await stopEngine();
+  // App có thể đã dùng chung engine này trong lúc đo (nó dùng lại engine đang chạy): còn việc của
+  // app thì để engine chạy — app tự tắt khi rảnh.
+  if (!flag('leave') && !foreign) {
+    if (await engineBusy()) console.log('Engine đang có việc của app / tiến trình khác — KHÔNG tắt (app tự tắt khi rảnh).');
+    else await stopEngine();
+  }
   await fs.rm(tmp, { recursive: true, force: true });
   process.exit(failed ? 1 : 0);
 }

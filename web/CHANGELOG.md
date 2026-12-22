@@ -232,6 +232,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › script đo không tắt engine khi app đang dùng chung.** Từ khi app dùng lại engine đang chạy
+  (thay vì bật cái thứ hai), lệnh của app và của script đo chạy xen nhau trong một engine (log
+  2026-12-22: hai "Prompt executed" liền nhau, mỗi lệnh 100–160 s) — và script xong thì TẮT engine giữa
+  chừng việc của app. Giờ trước khi tắt, script hỏi hàng đợi engine (`/queue`): còn việc thì để engine
+  chạy, app tự tắt khi rảnh. Chưa thử trên engine (logic hỏi hàng đợi; tsc ổn).
 - **Ảnh › Đổi tư thế: bỏ `faceDown` (đầu vẽ cúi theo mặt thật) — đo không có tác dụng.** Đo 2026-12-22
   (bé váy tím, 1016 s, máy thiếu RAM): thêm "head slightly bowed, looking down" vào câu vẽ, đầu vẽ vẫn
   nhìn thẳng (khung xương OpenPose ép mặt thẳng mạnh hơn chữ); mặt cúi dán lên vẫn nhoè. Đã gỡ trường,

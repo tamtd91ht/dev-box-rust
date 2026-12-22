@@ -491,6 +491,20 @@ export function foreignEnginePid(): number {
   } catch { return 0; }
 }
 
+/** Engine đang có việc trong hàng đợi (đang chạy / chờ). Script đo gọi khi việc của nó đã xong:
+ *  còn việc nghĩa là app (hay tiến trình khác) đang DÙNG CHUNG engine này — app giờ dùng lại engine
+ *  đang chạy thay vì bật cái thứ hai — thì không được tắt nó (gặp 2026-12-22: lệnh của app và của
+ *  script chạy xen nhau trong một engine). Không hỏi được → coi như rảnh. */
+export async function engineBusy(): Promise<boolean> {
+  const port = store().port;
+  if (!port) return false;
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/queue`, { signal: AbortSignal.timeout(3000) });
+    const j = await r.json() as { queue_running?: unknown[]; queue_pending?: unknown[] };
+    return (j.queue_running?.length ?? 0) + (j.queue_pending?.length ?? 0) > 0;
+  } catch { return false; }
+}
+
 /** Ghi một dòng chẩn đoán của server vào log engine (RAM + file). */
 export function engineNote(text: string): void { pushLog(`[devbox] ${text}`); }
 
