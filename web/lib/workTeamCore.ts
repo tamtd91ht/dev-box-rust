@@ -6,6 +6,9 @@
 // ĐƠN VỊ là CAM KẾT (người × dự án × mốc), không phải task hằng ngày:
 //   · 'task'   — việc có mốc: bắt đầu + số NGÀY CÔNG (bước 0,5) + hạn.
 //   · 'sprint' — chiếm một PHẦN thời gian (allocPct) suốt khoảng start..end.
+//   · 'due'    — CHỈ CÓ HẠN: phải xong trước một ngày, không ước số ngày công. Vì không
+//     biết khối lượng nên KHÔNG tính vào tải theo tuần / dự báo trễ; vẫn hiện trên
+//     trục thời gian, vẫn báo quá hạn và mốc dồn.
 // Cờ `firm` = cam kết cứng (đã hứa với bên ngoài), `interrupt` = việc chen ngang.
 //
 // HAI PHÉP TÍNH, hai câu hỏi khác nhau:
@@ -26,11 +29,15 @@ import { addDays, dstr, mondayOf, parseDate } from './workFocusCore';
 
 export { addDays, dstr, mondayOf, parseDate };
 
-export type TeamKind = 'task' | 'sprint';
+export type TeamKind = 'task' | 'sprint' | 'due';
+export const TEAM_KINDS: TeamKind[] = ['task', 'sprint', 'due'];
 export type TeamStatus = 'todo' | 'doing' | 'done' | 'dropped';
 export type TeamPriority = 'normal' | 'high' | 'urgent';
-/** Nguồn của cam kết — bước sau thêm 'jira' / 'zalo'. */
-export type TeamSource = 'manual';
+/**
+ * Nguồn của cam kết: nhập tay · 'ai' = trợ lý đọc đoạn chữ "Giao việc" · 'focus' = đồng
+ * bộ từ Nhiệm vụ trọng tâm. Bước sau thêm 'jira' / 'zalo'.
+ */
+export type TeamSource = 'manual' | 'ai' | 'focus';
 
 export const TEAM_STATUSES: TeamStatus[] = ['todo', 'doing', 'done', 'dropped'];
 export const TEAM_PRIORITIES: TeamPriority[] = ['normal', 'high', 'urgent'];
@@ -61,9 +68,9 @@ export interface TeamCommit {
   start: string;
   /** Hạn — ngày cuối (tính cả ngày này). */
   end: string;
-  /** Ngày công ('task'); 'sprint' = 0. */
+  /** Ngày công ('task'); 'sprint' / 'due' = 0. */
   effort: number;
-  /** % thời gian ('sprint'); 'task' = 0. */
+  /** % thời gian ('sprint'); 'task' / 'due' = 0. */
   allocPct: number;
   firm: boolean;
   interrupt: boolean;
@@ -71,6 +78,8 @@ export interface TeamCommit {
   status: TeamStatus;
   note: string;
   source: TeamSource;
+  /** id nhiệm vụ trọng tâm mà cam kết này được đồng bộ từ đó ('' = không). */
+  focusId: string;
   /** Hạn lúc tạo — không đổi khi dời. */
   origEnd: string;
   /** Số lần hạn bị dời ra sau. */
@@ -175,6 +184,7 @@ export function dayDemand(member: TeamMember, commits: TeamCommit[], today: stri
       for (const d of workdays(c.start > today ? c.start : today, c.end, dpw)) add(d, c.allocPct / 100, 0);
       continue;
     }
+    if (c.kind !== 'task') continue; // 'due': không biết khối lượng → không tính tải
     const w = demandWindow(c, today, dpw);
     const days = workdays(w.from, w.to, dpw);
     if (!days.length || w.rem <= 0) continue;
@@ -311,7 +321,7 @@ export function warnings(member: TeamMember, commits: TeamCommit[], today: strin
   }
 
   // Mốc dồn: gom các hạn cách nhau không quá một ngày làm việc thành cụm ≥ 2.
-  const ends = mine.filter((c) => c.kind === 'task' && c.end >= today).sort((a, b) => a.end.localeCompare(b.end));
+  const ends = mine.filter((c) => c.kind !== 'sprint' && c.end >= today).sort((a, b) => a.end.localeCompare(b.end));
   let cluster: TeamCommit[] = [];
   const flush = () => {
     if (cluster.length >= 2) out.push({ type: 'dense', commitIds: cluster.map((c) => c.id), from: cluster[0].end, to: cluster[cluster.length - 1].end });
@@ -455,6 +465,11 @@ function shape(kind: TeamKind, raw: Record<string, unknown>, dpw: number): Pick<
     if (end < start) throw new Error('Ngày kết thúc sprint phải từ ngày bắt đầu trở đi.');
     return { start, end, effort: 0, allocPct: Math.round(cleanNum(raw.allocPct, 5, 100, '% phân bổ')) };
   }
+  if (kind === 'due') {
+    const end = cleanDate(raw.end, 'Hạn');
+    if (end < start) throw new Error('Hạn phải từ ngày bắt đầu trở đi.');
+    return { start, end, effort: 0, allocPct: 0 };
+  }
   const effort = cleanEffort(raw.effort);
   // Không gửi hạn → tự tính từ ngày bắt đầu + số ngày công.
   const end = raw.end === undefined || raw.end === null || raw.end === '' ? addWorkdays(start, effort, dpw) : cleanDate(raw.end, 'Hạn');
@@ -464,7 +479,7 @@ function shape(kind: TeamKind, raw: Record<string, unknown>, dpw: number): Pick<
 
 /** Tạo cam kết mới. `dpw` = số ngày làm việc/tuần của người nhận (để tự tính hạn). */
 export function buildCommit(raw: Record<string, unknown>, dpw = DEFAULT_DAYS, now = Date.now()): TeamCommit {
-  const kind: TeamKind = raw.kind === 'sprint' ? 'sprint' : 'task';
+  const kind = pickEnum(raw.kind, TEAM_KINDS, 'task');
   const s = shape(kind, raw, dpw);
   return {
     id: globalThis.crypto.randomUUID(),
@@ -478,7 +493,8 @@ export function buildCommit(raw: Record<string, unknown>, dpw = DEFAULT_DAYS, no
     priority: pickEnum(raw.priority, TEAM_PRIORITIES, 'normal'),
     status: pickEnum(raw.status, TEAM_STATUSES, 'todo'),
     note: cleanText(raw.note, TEAM_LIMITS.note, 'Ghi chú'),
-    source: 'manual',
+    source: raw.source === 'ai' ? 'ai' : 'manual', // 'focus' chỉ do server gán khi đồng bộ
+    focusId: '',
     origEnd: s.end,
     moved: 0,
     createdAt: now,
@@ -492,7 +508,7 @@ export function patchCommit(cur: TeamCommit, raw: Record<string, unknown>, dpw =
   if ('memberId' in raw) next.memberId = cleanText(raw.memberId, 80, 'Người nhận', true);
   if ('title' in raw) next.title = cleanText(raw.title, TEAM_LIMITS.title, 'Tên việc', true);
   if ('project' in raw) next.project = cleanText(raw.project, TEAM_LIMITS.project, 'Dự án');
-  if ('kind' in raw) next.kind = raw.kind === 'sprint' ? 'sprint' : 'task';
+  if ('kind' in raw) next.kind = pickEnum(raw.kind, TEAM_KINDS, 'task');
   if (['kind', 'start', 'end', 'effort', 'allocPct'].some((k) => k in raw)) {
     Object.assign(next, shape(next.kind, {
       start: 'start' in raw ? raw.start : cur.start,
@@ -504,7 +520,7 @@ export function patchCommit(cur: TeamCommit, raw: Record<string, unknown>, dpw =
   }
   if ('firm' in raw) next.firm = raw.firm === true;
   if ('interrupt' in raw) next.interrupt = raw.interrupt === true;
-  if (next.kind === 'sprint') next.interrupt = false;
+  if (next.kind !== 'task') next.interrupt = false;
   if ('priority' in raw) next.priority = pickEnum(raw.priority, TEAM_PRIORITIES, cur.priority);
   if ('status' in raw) next.status = pickEnum(raw.status, TEAM_STATUSES, cur.status);
   if ('note' in raw) next.note = cleanText(raw.note, TEAM_LIMITS.note, 'Ghi chú');
@@ -533,7 +549,7 @@ export function normalizeCommit(x: Partial<TeamCommit>): TeamCommit | null {
   const id = String(x.id ?? '');
   const start = String(x.start ?? ''); const end = String(x.end ?? '');
   if (!id || !parseDate(start) || !parseDate(end) || end < start) return null;
-  const kind: TeamKind = x.kind === 'sprint' ? 'sprint' : 'task';
+  const kind = pickEnum(x.kind, TEAM_KINDS, 'task');
   const effort = typeof x.effort === 'number' && x.effort > 0 ? x.effort : 0;
   const alloc = typeof x.allocPct === 'number' && x.allocPct > 0 ? Math.min(100, x.allocPct) : 0;
   return {
@@ -549,7 +565,8 @@ export function normalizeCommit(x: Partial<TeamCommit>): TeamCommit | null {
     priority: pickEnum(x.priority, TEAM_PRIORITIES, 'normal'),
     status: pickEnum(x.status, TEAM_STATUSES, 'todo'),
     note: String(x.note ?? ''),
-    source: 'manual',
+    source: pickEnum(x.source, ['manual', 'ai', 'focus'] as const, 'manual'),
+    focusId: typeof x.focusId === 'string' ? x.focusId : '',
     origEnd: typeof x.origEnd === 'string' && parseDate(x.origEnd) ? x.origEnd : end,
     moved: typeof x.moved === 'number' ? x.moved : 0,
     createdAt: typeof x.createdAt === 'number' ? x.createdAt : 0,

@@ -48,6 +48,7 @@
 //     'team-commit-add'      { memberId, title, project, kind, start, end?, effort | allocPct, firm, interrupt, ... } → { commit }
 //     'team-commit-update'   { id, ...patch }         → { commit }
 //     'team-commit-remove'   { id }                   → { ok }
+//     'team-sync-focus'      { memberId }             → { added, updated, unchanged, errors }  (Trọng tâm → cam kết 'chỉ có hạn')
 //
 // DANH MỤC DỰ ÁN (lib/workProjects, tab con ⚙ Cấu hình) — LUÔN lưu Mongo. Đứng trước cổng Mongo
 // chỉ để 'project-list' trả `configured: false` (thay vì 403) cho các ô chọn dự án ở Trọng tâm /
@@ -71,7 +72,7 @@ import { ensureWorkWatch, getWorkWatchState, runWorkWatchNow } from '@/lib/workW
 import { listLunarReminders, addLunarReminder, updateLunarReminder, removeLunarReminder } from '@/lib/lunarReminders';
 import { listFocus, addFocus, updateFocus, removeFocus, importLocalFocus } from '@/lib/workFocus';
 import { listProjects, addProject, updateProject, removeProject, projectUsage } from '@/lib/workProjects';
-import { listTeam, addMember, updateMember, removeMember, addCommit, updateCommit, removeCommit } from '@/lib/workTeam';
+import { listTeam, addMember, updateMember, removeMember, addCommit, updateCommit, removeCommit, syncFocus } from '@/lib/workTeam';
 
 export const runtime = 'nodejs';
 
@@ -125,6 +126,7 @@ export async function POST(req: NextRequest) {
         case 'team-commit-add': result = { commit: await addCommit(body) }; break;
         case 'team-commit-update': result = { commit: await updateCommit(body.id, body) }; break;
         case 'team-commit-remove': await removeCommit(body.id); result = { ok: true }; break;
+        case 'team-sync-focus': result = await syncFocus(body.memberId); break;
         default: return NextResponse.json({ ok: false, error: `Unknown action: ${action}` }, { status: 400 });
       }
       return NextResponse.json({ ok: true, result });

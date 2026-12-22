@@ -17,6 +17,8 @@ import type { Document } from 'mongodb';
 import { configPath } from './configDir';
 import { MONGO_ENABLED } from './mongoClient';
 import { getWorkConfigView, workColl } from './workTasks';
+import { listFocus } from './workFocus';
+import { dstr, periodEnd, type FocusItem } from './workFocusCore';
 import {
   buildCommit, buildMember, patchCommit, patchMember, normalizeCommit, normalizeMember,
   DEFAULT_DAYS, type TeamCommit, type TeamMember,
@@ -240,4 +242,68 @@ export async function renameTeamProject(from: string, to: string): Promise<numbe
     await writeLocal(d);
     return hit.length;
   });
+}
+
+// ── Đồng bộ Nhiệm vụ trọng tâm → cam kết ────────────────────────────────────
+
+/** Hạn của một nhiệm vụ trọng tâm: deadline riêng, không có thì ngày cuối kỳ (tuần / tháng). */
+export const focusEnd = (it: Pick<FocusItem, 'deadline' | 'period' | 'periodKey'>): string =>
+  it.deadline ?? periodEnd(it.period, it.periodKey);
+
+export interface FocusSyncResult {
+  /** Nhiệm vụ còn mở chưa có cam kết → tạo cam kết "chỉ có hạn" cho người được chọn. */
+  added: number;
+  /** Cam kết đã liên kết có tên / dự án / hạn / ưu tiên / trạng thái khác với nhiệm vụ → sửa theo. */
+  updated: number;
+  unchanged: number;
+  /** Nhiệm vụ không đồng bộ được (dữ liệu sai) — "tên: lý do". */
+  errors: string[];
+}
+
+/**
+ * Đưa Nhiệm vụ trọng tâm sang Team, MỘT CHIỀU (Trọng tâm là gốc):
+ *   · Nhiệm vụ còn mở chưa liên kết → cam kết 'due' mới của `memberId`.
+ *   · Nhiệm vụ đã liên kết (theo focusId, dù cam kết đang ở người nào) → cập nhật tên, dự
+ *     án, hạn, ưu tiên, trạng thái. Người nhận / loại / số ngày công sửa ở Team được giữ.
+ *   · Nhiệm vụ đã xong / đã bỏ mà chưa từng liên kết thì bỏ qua. Nhiệm vụ bị xoá bên
+ *     Trọng tâm thì cam kết ở lại (xoá tay nếu muốn).
+ */
+export async function syncFocus(memberId: unknown): Promise<FocusSyncResult> {
+  const mid = need(memberId, 'người nhận');
+  const st = await pick();
+  const dpw = await dpwOf(st, mid);
+  const [items, commits, members] = await Promise.all([listFocus().then((r) => r.items), st.commits.list(), st.members.list()]);
+  const linked = new Map(commits.filter((c) => c.focusId).map((c) => [c.focusId, c]));
+  const out: FocusSyncResult = { added: 0, updated: 0, unchanged: 0, errors: [] };
+
+  for (const it of items) {
+    try {
+      const end = focusEnd(it);
+      const cur = linked.get(it.id);
+      if (cur) {
+        const patch: Record<string, unknown> = {};
+        if (cur.title !== it.title) patch.title = it.title;
+        if (cur.project !== it.project) patch.project = it.project;
+        if (cur.priority !== it.priority) patch.priority = it.priority;
+        if (cur.status !== it.status) patch.status = it.status;
+        if (cur.end !== end) { patch.end = end; if (end < cur.start) patch.start = end; }
+        if (Object.keys(patch).length === 0) { out.unchanged++; continue; }
+        const w = members.find((m) => m.id === cur.memberId)?.daysPerWeek ?? DEFAULT_DAYS;
+        await st.commits.replace(patchCommit(cur, patch, w));
+        out.updated++;
+        continue;
+      }
+      if (it.status !== 'todo' && it.status !== 'doing') continue;
+      const created = it.createdAt ? dstr(new Date(it.createdAt)) : end;
+      const c = buildCommit({
+        memberId: mid, title: it.title, project: it.project, kind: 'due',
+        start: created < end ? created : end, end, priority: it.priority, status: it.status,
+      }, dpw);
+      await st.commits.insert({ ...c, source: 'focus', focusId: it.id });
+      out.added++;
+    } catch (e) {
+      out.errors.push(`${it.title || it.id}: ${(e as Error).message}`);
+    }
+  }
+  return out;
 }

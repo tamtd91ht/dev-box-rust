@@ -106,7 +106,7 @@ export function CommitModal({ initial, editing, members, commits, today, busy, e
 
   const body = (): Record<string, unknown> => ({
     memberId: d.memberId, title: d.title, project: d.project, kind: d.kind, start: d.start, end: d.end,
-    ...(d.kind === 'task' ? { effort } : { allocPct: alloc }),
+    ...(d.kind === 'task' ? { effort } : d.kind === 'sprint' ? { allocPct: alloc } : {}),
     firm: d.firm, interrupt: d.kind === 'task' && d.interrupt, priority: d.priority, status: d.status, note: d.note,
   });
 
@@ -119,7 +119,7 @@ export function CommitModal({ initial, editing, members, commits, today, busy, e
       effort: d.kind === 'task' ? Math.round(effort * 2) / 2 : 0,
       allocPct: d.kind === 'sprint' ? Math.round(alloc) : 0,
       firm: d.firm, interrupt: d.kind === 'task' && d.interrupt, priority: d.priority, status: d.status, note: '',
-      source: 'manual', origEnd: editing?.origEnd ?? d.end, moved: editing?.moved ?? 0,
+      source: editing?.source ?? 'manual', focusId: editing?.focusId ?? '', origEnd: editing?.origEnd ?? d.end, moved: editing?.moved ?? 0,
       createdAt: editing?.createdAt ?? Date.now(), updatedAt: Date.now(),
     };
     return impact(member, commits, draft, today);
@@ -132,7 +132,7 @@ export function CommitModal({ initial, editing, members, commits, today, busy, e
     <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && !busy && onClose()}>
       <div className="modal fc-modal" onClick={(e) => e.stopPropagation()} style={{ width: 'min(680px, 96vw)' }}>
         <div className="status-line" style={{ marginBottom: 8 }}>
-          <h3 style={{ margin: 0, flex: 1 }}>{editing ? '👥 Sửa cam kết' : '👥 Cam kết mới'}</h3>
+          <h3 style={{ margin: 0, flex: 1 }}>{editing ? '👥 Sửa công việc' : '👥 Thêm công việc'}</h3>
           <button className="ghost sm" onClick={onClose} disabled={busy}>✕</button>
         </div>
 
@@ -158,7 +158,10 @@ export function CommitModal({ initial, editing, members, commits, today, busy, e
           <div className="fc-fld"><span>Loại</span>
             <div className="wk-subtabs" role="group" aria-label="Loại cam kết" style={{ alignSelf: 'flex-start' }}>
               <button type="button" className={`wk-subtab${d.kind === 'task' ? ' on' : ''}`} aria-pressed={d.kind === 'task'}
-                onClick={() => set({ kind: 'task' })} title="Có số ngày công và một hạn phải xong">◆ Việc có mốc</button>
+                onClick={() => set({ kind: 'task' })} title="Có số ngày công dự kiến và một hạn phải xong — tính vào tải theo tuần">◆ Có số ngày công</button>
+              <button type="button" className={`wk-subtab${d.kind === 'due' ? ' on' : ''}`} aria-pressed={d.kind === 'due'}
+                onClick={() => set({ kind: 'due', interrupt: false }, false)}
+                title="Chỉ cần xong trước một ngày, không ước số ngày công — không tính vào tải theo tuần">⏰ Chỉ có hạn</button>
               <button type="button" className={`wk-subtab${d.kind === 'sprint' ? ' on' : ''}`} aria-pressed={d.kind === 'sprint'}
                 onClick={() => set({ kind: 'sprint', interrupt: false })} title="Chiếm một phần thời gian suốt một khoảng">▤ Sprint</button>
             </div>
@@ -182,6 +185,15 @@ export function CommitModal({ initial, editing, members, commits, today, busy, e
                       onClick={() => { setEndAuto(true); set({}, true); }}>↺</button>
                   )}
                 </div>
+              </label>
+            </div>
+          ) : d.kind === 'due' ? (
+            <div className="tm-row2">
+              <label className="fc-fld"><span>Giao từ ngày</span>
+                <input className="input" type="date" value={d.start} onChange={(e) => set({ start: e.target.value }, false)} />
+              </label>
+              <label className="fc-fld"><span>Hạn (deadline)</span>
+                <input className="input" type="date" value={d.end} onChange={(e) => set({ end: e.target.value }, false)} />
               </label>
             </div>
           ) : (
@@ -237,7 +249,12 @@ export function CommitModal({ initial, editing, members, commits, today, busy, e
           {/* ── Ảnh hưởng: kiểm tra xung đột trước khi lưu ── */}
           <div className="tm-impact" aria-live="polite">
             <b>Ảnh hưởng nếu lưu</b>
-            {problem ? <span className="small">{problem}</span> : imp && member && (
+            {problem ? <span className="small">{problem}</span> : d.kind === 'due' ? (
+              <span className="small">
+                Việc chỉ có hạn không có số ngày công nên <b>không tính vào tải theo tuần</b> và không được dự báo trễ.
+                Vẫn hiện trên trục thời gian, vẫn báo khi quá hạn hoặc nhiều mốc dồn vào cùng ngày.
+              </span>
+            ) : imp && member && (
               <>
                 {clean && <span className="tm-flag ok">✓ Không xung đột với cam kết hiện có của {member.name}.</span>}
                 {imp.self && imp.self.days !== 0 && (
@@ -276,6 +293,11 @@ export function CommitModal({ initial, editing, members, commits, today, busy, e
           </button>
           <button className="ghost sm" onClick={onClose} disabled={busy}>Hủy</button>
           <span style={{ flex: 1 }} />
+          {editing && editing.source !== 'manual' && (
+            <span className="small" title={editing.source === 'focus' ? 'Lần đồng bộ sau sẽ cập nhật lại tên, dự án, hạn, ưu tiên và trạng thái theo Nhiệm vụ trọng tâm' : 'Trợ lý AI tách từ đoạn chữ ở "Giao việc"'}>
+              {editing.source === 'focus' ? '🎯 từ Trọng tâm' : '🤖 từ Giao việc'}
+            </span>
+          )}
           {editing && editing.moved > 0 && (
             <span className="small" title="Hạn lúc tạo và số lần hạn bị dời ra sau">↪ đã dời {editing.moved} lần · hạn gốc {dayLabel(editing.origEnd)}</span>
           )}

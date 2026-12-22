@@ -8,6 +8,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Công việc › Team: 🤖 Giao việc bằng câu chữ, việc ⏰ chỉ có hạn, 🎯 đồng bộ Trọng tâm.**
+  - Nút "＋ Thử nhận việc" đổi thành **＋ Thêm công việc** (hộp nhập: "Thêm công việc" / "Sửa công việc").
+  - **🤖 Giao việc**: gõ / dán nội dung giao việc bằng câu chữ, trợ lý AI của Dev Box (`/api/ai`) tách
+    thành từng việc cho từng người (khớp theo tên + tên gọi khác, dự án chỉ lấy trong danh mục). Trợ
+    lý chỉ ĐỀ XUẤT: danh sách hiện ra để sửa người nhận / tên / loại / ngày / dự án, bỏ tick việc không
+    muốn, có cờ khi việc trễ hạn, đẩy trễ việc khác hoặc làm tuần quá tải; bấm "Thêm N việc" mới lưu.
+    Không khớp được người thì để trống cho người dùng chọn. Dùng chung hàng đợi với khung chat trợ lý.
+  - **Loại ⏰ Chỉ có hạn** (`kind: 'due'`): chỉ cần xong trước một ngày, không nhập số ngày công. Không
+    tính vào tải theo tuần và dự báo trễ (không biết khối lượng); vẫn hiện trên trục thời gian (thanh
+    rỗng viền chấm), vẫn báo quá hạn và mốc dồn. Hai loại cũ (có số ngày công, sprint) giữ nguyên.
+  - **🎯 Đồng bộ Trọng tâm**: chọn người nhận, các Nhiệm vụ trọng tâm còn mở thành việc chỉ có hạn
+    (hạn = deadline, không có thì ngày cuối kỳ). Chạy lại không tạo trùng: việc đã liên kết được cập
+    nhật tên, dự án, hạn, ưu tiên, trạng thái theo Trọng tâm; người nhận / loại / ngày công đã sửa ở
+    Team được giữ. Một chiều — sửa ở Team không ghi ngược về Trọng tâm; nhiệm vụ bị xoá bên Trọng tâm
+    thì việc ở Team ở lại. Action `team-sync-focus`.
+  - Cam kết có thêm `source` (`manual` / `ai` / `focus`) và `focusId`; dữ liệu cũ đọc như `manual`.
+  `npm run check:team` (24 kiểm tra, thêm: loại chỉ có hạn, đọc câu trả lời của trợ lý, đồng bộ Trọng
+  tâm trên kho file). CHƯA thử trong app thật: chưa chạy "Giao việc" với trợ lý thật (chất lượng tách
+  việc / suy ngày chưa đo), chưa thử đồng bộ trên kho Mongo.
 - **Công việc › ⚙ Cấu hình: danh mục dự án, chọn thay cho gõ tự do.** Tab con mới ⚙ Cấu hình quản lý
   dự án: tên (bắt buộc, không trùng, không phân biệt hoa/thường), mô tả, màu hiển thị (bảng 12 màu
   của Trọng tâm). Sửa ngay trên dòng rồi Lưu.
@@ -48,7 +67,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Lưu như Nhiệm vụ trọng tâm: Mongo nếu tab Công việc đã cấu hình (`devbox_team_members`,
     `devbox_team_commits`), không thì `configs/workteam.json`. Action `team-*` trong `/api/work`.
   `npm run check:team` (21 kiểm tra: ngày làm việc, tải, dự báo trễ, cảnh báo, what-if, kho local).
-  CHƯA làm: đồng bộ Jira, nhập bằng câu chữ (LLM), quét nhóm Zalo, thống kê việc chen ngang, trùng
+  CHƯA làm: đồng bộ Jira, quét nhóm Zalo, thống kê việc chen ngang, trùng
   ngày nghỉ / sự kiện, đưa dữ liệu local lên Mongo, nút dời hạn ngay trong hộp ảnh hưởng. Công còn
   lại là ƯỚC (không có ô nhập tiến độ). CHƯA thử với kho Mongo thật (chỉ kho file).
 - **Ảnh › Đổi tư thế: lấy MẶT từ một ảnh kèm khác của cùng người (`faceRefNo`).** Ảnh lấy dáng

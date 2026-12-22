@@ -5,7 +5,8 @@
 // kết nào không.
 //
 //   · Đơn vị là CAM KẾT (người × dự án × mốc), không phải task hằng ngày: 'việc có
-//     mốc' (ngày công + hạn) hoặc 'sprint' (% thời gian suốt một khoảng).
+//     mốc' (ngày công + hạn), 'chỉ có hạn' (deadline, không ước ngày công — không tính
+//     tải) hoặc 'sprint' (% thời gian suốt một khoảng).
 //   · Mỗi hàng: dải TẢI THEO TUẦN ở trên (so với sức chứa đã trừ dự phòng cho việc
 //     chen ngang), bên dưới là các thanh cam kết; ◆ = hạn.
 //   · Cảnh báo tính ở lib/workTeamCore: quá hạn, dự báo trễ, tuần quá tải, mốc dồn.
@@ -13,8 +14,10 @@
 //     cũng là "bảng số liệu" của biểu đồ). Bấm thanh → sửa. Bấm đúp vào khoảng
 //     trống của một người → thêm cam kết bắt đầu từ ngày đó.
 //
-// Bước này chỉ NHẬP TAY. Đồng bộ Jira, nhập bằng câu chữ (LLM), quét nhóm Zalo là
-// các bước sau — xem CHANGELOG.
+// Ba đường đưa việc vào: "＋ Thêm công việc" (nhập tay), "🤖 Giao việc" (gõ đoạn chữ,
+// trợ lý AI tách thành việc cho từng người — xem TeamAssignModal) và "🎯 Đồng bộ Trọng
+// tâm" (Nhiệm vụ trọng tâm → việc chỉ có hạn). Đồng bộ Jira, quét nhóm Zalo là các
+// bước sau — xem CHANGELOG.
 //
 // Lưu: Mongo nếu tab Công việc đã cấu hình, không thì file local (lib/workTeam).
 
@@ -26,6 +29,7 @@ import {
 import { isoWeek } from '@/lib/workFocusCore';
 import { STATUS_META } from './FocusModal';
 import { CommitModal, MembersModal, blankCommit, draftOfCommit, dayLabel, fmtDays, slipText, type CommitDraft } from './TeamModals';
+import { AssignModal, FocusSyncModal, type FocusSyncResult } from './TeamAssignModal';
 import { confirmDialog } from '@/lib/dialog';
 import { projectVar, useProjectHex } from './projects';
 
@@ -44,9 +48,9 @@ const dDiff = (a: string, b: string): number => {
   return Math.round((y.getTime() - x.getTime()) / 86_400_000);
 };
 
-/** Chữ trên thanh: cờ + % sprint + dự án + tên việc. */
+/** Chữ trên thanh: cờ + ⏰ (chỉ có hạn) + % sprint + dự án + tên việc. */
 function barLabel(c: TeamCommit, bad: boolean): string {
-  return `${bad ? '⚠ ' : ''}${c.interrupt ? '⚡ ' : ''}${c.firm ? '🔒 ' : ''}${c.kind === 'sprint' ? `${c.allocPct}% · ` : ''}${c.project ? `${c.project} · ` : ''}${c.title}`;
+  return `${bad ? '⚠ ' : ''}${c.interrupt ? '⚡ ' : ''}${c.firm ? '🔒 ' : ''}${c.kind === 'due' ? '⏰ ' : ''}${c.kind === 'sprint' ? `${c.allocPct}% · ` : ''}${c.project ? `${c.project} · ` : ''}${c.title}`;
 }
 
 /** Ngày cuối để VẼ: việc mở đã quá hạn thì kéo tới hôm nay — không thì nó trôi khỏi màn hình trong khi vẫn chưa xong. */
@@ -126,6 +130,8 @@ export default function TeamPanel({ action, onConfigureMongo }: {
   const [modal, setModal] = useState<{ editing: TeamCommit | null; initial: CommitDraft } | null>(null);
   const [modalErr, setModalErr] = useState<string | null>(null);
   const [showMembers, setShowMembers] = useState(false);
+  const [showAssign, setShowAssign] = useState(false);
+  const [showSync, setShowSync] = useState(false);
 
   // Nhớ độ rộng trục thời gian — đọc SAU mount (đọc lúc render là hydration mismatch).
   useEffect(() => {
@@ -208,6 +214,17 @@ export default function TeamPanel({ action, onConfigureMongo }: {
     } catch (e) { setModalErr((e as Error).message); } finally { setBusy(false); }
   };
 
+  /** "Giao việc": lưu một việc trợ lý đề xuất (lỗi ném ra cho hộp thoại hiện ở đúng dòng). */
+  const addAssigned = async (body: Record<string, unknown>) => {
+    const r = await action<{ commit: TeamCommit }>('team-commit-add', body);
+    setCommits((xs) => [...xs, r.commit]);
+  };
+  const syncFocus = async (memberId: string) => {
+    const r = await action<FocusSyncResult>('team-sync-focus', { memberId });
+    await load();
+    return r;
+  };
+
   const removeCommit = async (c: TeamCommit) => {
     if (!(await confirmDialog(`Xóa cam kết "${c.title}"?`, { danger: true }))) return;
     setBusy(true);
@@ -260,9 +277,10 @@ export default function TeamPanel({ action, onConfigureMongo }: {
   // ── Hiển thị ──────────────────────────────────────────────────────────────
   const barTitle = (c: TeamCommit, m: TeamMember, badText?: string): string => [
     `${c.project ? `[${c.project}] ` : ''}${c.title}`,
-    `${dayLabel(c.start)} → ${dayLabel(c.end)}${c.kind === 'sprint' ? ` · sprint ${c.allocPct}% thời gian` : ` · ${fmtDays(c.effort)} công${isOpen(c) ? ` (còn ~${fmtDays(remaining(c, today, m.daysPerWeek))})` : ''}`}`,
+    `${dayLabel(c.start)} → ${dayLabel(c.end)}${c.kind === 'sprint' ? ` · sprint ${c.allocPct}% thời gian` : c.kind === 'due' ? ' · chỉ có hạn (không tính vào tải)' : ` · ${fmtDays(c.effort)} công${isOpen(c) ? ` (còn ~${fmtDays(remaining(c, today, m.daysPerWeek))})` : ''}`}`,
     `${STATUS_META[c.status].label}${c.firm ? ' · 🔒 cam kết cứng' : ' · dự kiến'}${c.interrupt ? ' · ⚡ chen ngang' : ''}`,
     c.moved > 0 ? `Đã dời hạn ${c.moved} lần — hạn gốc ${dayLabel(c.origEnd)}` : '',
+    c.source === 'focus' ? '🎯 Đồng bộ từ Nhiệm vụ trọng tâm' : c.source === 'ai' ? '🤖 Tạo từ Giao việc' : '',
     badText ? `⚠ ${badText}` : '',
     'Bấm để sửa',
   ].filter(Boolean).join('\n');
@@ -288,7 +306,7 @@ export default function TeamPanel({ action, onConfigureMongo }: {
     const visible = r.mine.filter((c) => (showDone || isOpen(c)) && (!projSel || c.project === projSel) && drawEnd(c, today) >= anchor && c.start <= lastDay);
     const laid = layLanes(visible, today, r.bad);
     const lanes = Math.max(1, ...laid.map((x) => x.lane + 1));
-    const next = r.open.filter((c) => c.kind === 'task' && c.end >= today).sort((a, b) => a.end.localeCompare(b.end))[0];
+    const next = r.open.filter((c) => c.kind !== 'sprint' && c.end >= today).sort((a, b) => a.end.localeCompare(b.end))[0];
     const nProj = new Set(r.open.map((c) => c.project).filter(Boolean)).size;
     return (
       <div key={r.m.id} className={`tm-row${sel === r.m.id ? ' sel' : ''}`}>
@@ -323,7 +341,7 @@ export default function TeamPanel({ action, onConfigureMongo }: {
               return (
                 <button key={c.id} className={cls} style={{ left: `${left}%`, width: `${width}%`, top: lane * LANE_H + 2, ...(hex ? projectVar(hex) : null) }}
                   title={barTitle(c, r.m, badText)} onClick={() => openEdit(c)}>
-                  {c.kind === 'task' && end === c.end && c.end <= lastDay && <i className="tm-dia" aria-hidden>◆</i>}
+                  {c.kind !== 'sprint' && end === c.end && c.end <= lastDay && <i className="tm-dia" aria-hidden>◆</i>}
                   <span className="tm-bar-txt">{label}</span>
                 </button>
               );
@@ -344,7 +362,7 @@ export default function TeamPanel({ action, onConfigureMongo }: {
       <aside className="tm-drawer" aria-label={`Chi tiết ${m.name}`}>
         <div className="tm-drawer-head">
           <b style={{ flex: 1 }}>{m.name}{m.role ? ` · ${m.role}` : ''}</b>
-          <button className="sm" onClick={() => openAdd(m.id)}>＋ Cam kết</button>
+          <button className="sm" onClick={() => openAdd(m.id)}>＋ Thêm việc</button>
           <button className="ghost sm" onClick={() => setSel(null)} aria-label="Đóng">✕</button>
         </div>
         <span className="small">{m.daysPerWeek} ngày/tuần · dự phòng {m.bufferPct}% cho việc chen ngang</span>
@@ -372,7 +390,11 @@ export default function TeamPanel({ action, onConfigureMongo }: {
                   <span className="tm-item-meta">
                     {c.kind === 'sprint'
                       ? <>▤ sprint {c.allocPct}% · {dm(c.start)} → {dm(c.end)}</>
-                      : <>◆ hạn <b>{dayLabel(c.end)}</b> · {fmtDays(c.effort)} công · từ {dm(c.start)}</>}
+                      : c.kind === 'due'
+                        ? <>⏰ hạn <b>{dayLabel(c.end)}</b> · chỉ có hạn · từ {dm(c.start)}</>
+                        : <>◆ hạn <b>{dayLabel(c.end)}</b> · {fmtDays(c.effort)} công · từ {dm(c.start)}</>}
+                    {c.source === 'focus' && <span title="Đồng bộ từ Nhiệm vụ trọng tâm"> · 🎯</span>}
+                    {c.source === 'ai' && <span title="Tạo từ Giao việc (trợ lý AI)"> · 🤖</span>}
                     {c.moved > 0 && <span title={`Hạn gốc ${dayLabel(c.origEnd)}`}> · ↪ dời {c.moved} lần</span>}
                   </span>
                   {badText && <span className="tm-flag err sm">⚠ {badText}{late && finish ? ` · xong ${dayLabel(finish)}` : ''}</span>}
@@ -413,8 +435,12 @@ export default function TeamPanel({ action, onConfigureMongo }: {
         {storage?.mode === 'local' && <button className="ghost sm" onClick={onConfigureMongo} title="Cấu hình cụm Mongo để lưu lên Mongo">⚙ Dùng Mongo</button>}
         <button className="ghost sm" onClick={() => void load()} title="Tải lại">↻</button>
         <button className="ghost sm" onClick={() => { setMemberErr(null); setShowMembers(true); }}>👥 Thành viên ({members.length})</button>
+        <button className="ghost sm" onClick={() => setShowSync(true)} disabled={members.length === 0}
+          title="Đưa Nhiệm vụ trọng tâm còn mở sang Team thành việc chỉ có hạn; nhiệm vụ đã đồng bộ thì cập nhật theo Trọng tâm">🎯 Đồng bộ Trọng tâm</button>
+        <button className="ghost sm" onClick={() => setShowAssign(true)} disabled={members.length === 0}
+          title="Gõ nội dung giao việc bằng câu chữ — trợ lý AI tách thành việc cho từng người, bạn xem lại rồi thêm">🤖 Giao việc</button>
         <button className="sm" onClick={() => openAdd()} disabled={members.length === 0}
-          title="Nhập một cam kết — hộp nhập hiện ngay nó đụng cam kết nào trước khi lưu">＋ Thử nhận việc</button>
+          title="Nhập một công việc — hộp nhập hiện ngay nó đụng cam kết nào trước khi lưu">＋ Thêm công việc</button>
       </div>
 
       {storage?.mode === 'mongo' && localPending > 0 && (
@@ -452,6 +478,7 @@ export default function TeamPanel({ action, onConfigureMongo }: {
             <span className="tm-legend" aria-label="Chú giải">
               <span><i className="tm-key firm" /> 🔒 cam kết cứng</span>
               <span><i className="tm-key soft" /> dự kiến</span>
+              <span><i className="tm-key due" /> ⏰ chỉ có hạn</span>
               <span><i className="tm-key sprint" /> sprint (% thời gian)</span>
               <span>⚡ chen ngang</span>
               <span>◆ hạn</span>
@@ -495,6 +522,12 @@ export default function TeamPanel({ action, onConfigureMongo }: {
           onRemove={() => modal.editing && void removeCommit(modal.editing)}
           onClose={() => setModal(null)}
         />
+      )}
+      {showAssign && (
+        <AssignModal members={members} commits={commits} today={today} onAdd={addAssigned} onClose={() => setShowAssign(false)} />
+      )}
+      {showSync && (
+        <FocusSyncModal members={members} defaultMemberId={sel ?? undefined} onSync={syncFocus} onClose={() => setShowSync(false)} />
       )}
       {showMembers && (
         <MembersModal

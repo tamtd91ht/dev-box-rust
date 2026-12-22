@@ -14156,3 +14156,19 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 }
 .tm-bar.pj-c.intr { border-left: 3px solid var(--warn); }
 .tm-bar.pj-c.bad { border-color: var(--err); }
+/* ── Team: việc CHỈ CÓ HẠN + hộp 🤖 Giao việc (components/work/TeamAssignModal.tsx) ── */
+/* Chỉ có hạn = không có khối lượng: thanh rỗng, viền chấm, để khác hẳn thanh đặc có ngày công. */
+.tm-bar.k-due { border-style: dotted; background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+.tm-bar.k-due.firm { border-style: solid; }
+.tm-bar.pj-c.k-due { background: color-mix(in srgb, var(--pj-c) 8%, var(--panel)); }
+.tm-key.due { border-style: dotted; background: transparent; }
+.tm-assign-text { resize: vertical; min-height: 150px; font: inherit; line-height: 1.5; }
+.tm-assign-list { display: flex; flex-direction: column; gap: 8px; max-height: 56vh; overflow: auto; padding-right: 2px; }
+.tm-assign-item { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--glass-brd); background: var(--glass-bg); }
+.tm-assign-item.off { opacity: .55; }
+.tm-assign-item.saved { border-color: color-mix(in srgb, var(--ok, #3c9) 55%, transparent); }
+.tm-assign-head { display: flex; align-items: center; gap: 8px; }
+.tm-assign-head > select { flex: none; width: 170px; }
+.tm-assign-title { flex: 1; min-width: 0; font-weight: 600; }
+.tm-assign-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.tm-assign-note { color: var(--muted); white-space: pre-wrap; }

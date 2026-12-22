@@ -9,6 +9,8 @@ import path from 'node:path';
 
 const tmp = path.join(os.tmpdir(), `workteam-${Date.now()}.json`);
 process.env.WORK_TEAM_PATH = tmp;
+const tmpFocus = path.join(os.tmpdir(), `workteam-focus-${Date.now()}.json`);
+process.env.WORK_FOCUS_PATH = tmpFocus;
 delete process.env.MONGO_TOOL_ENABLED;
 
 import {
@@ -16,6 +18,7 @@ import {
   warnings, impact, buildMember, patchMember, buildCommit, patchCommit, normalizeCommit, cleanAliases,
   type TeamCommit, type TeamMember,
 } from '../lib/workTeamCore';
+import { assignBody, assignQuestion, parseAssign } from '../lib/workTeamAssign';
 
 let n = 0;
 const ok = (name: string, fn: () => void | Promise<void>) => Promise.resolve(fn()).then(() => { n++; console.log('  ✓', name); });
@@ -232,6 +235,62 @@ async function main() {
   });
 
   // ── Kho local ──────────────────────────────────────────────────────────────
+  await ok("việc CHỈ CÓ HẠN ('due'): không cần ngày công, không tính tải / dự báo trễ, vẫn báo quá hạn + mốc dồn", () => {
+    const m = member();
+    const d = commit({ kind: 'due', end: '2027-01-20', effort: 9, interrupt: true });
+    assert.deepEqual([d.kind, d.effort, d.allocPct, d.interrupt, d.end], ['due', 0, 0, false, '2027-01-20']);
+    assert.throws(() => commit({ kind: 'due' }), /Hạn/);
+    assert.throws(() => commit({ kind: 'due', end: '2027-01-08' }), /Hạn/);
+    assert.equal(dayDemand(m, [d], MON).size, 0);
+    assert.equal(weekLoad(m, dayDemand(m, [d], MON), MON, MON)?.pct, 0);
+    assert.equal(simulate(m, [d], MON).size, 0);
+    assert.deepEqual(warnings(m, [d], MON), []);
+    assert.deepEqual(warnings(m, [d], '2027-01-22').map((w) => w.type), ['overdue']);
+    const t = commit({ effort: 1, start: '2027-01-19', end: '2027-01-20' });
+    assert.ok(warnings(m, [d, t], MON).some((w) => w.type === 'dense'), 'hạn của việc chỉ có hạn cũng tính là mốc');
+    // Đổi loại qua lại giữ đúng hình dạng.
+    const asTask = patchCommit(d, { kind: 'task', effort: 2 });
+    assert.deepEqual([asTask.kind, asTask.effort], ['task', 2]);
+    assert.equal(patchCommit(asTask, { kind: 'due' }).effort, 0);
+    assert.equal(normalizeCommit({ ...d })?.kind, 'due');
+    assert.equal(normalizeCommit({ ...d, source: 'xx' as never })?.source, 'manual');
+    assert.equal(commit({ source: 'ai' }).source, 'ai');
+    assert.equal(commit({ source: 'focus' }).source, 'manual', "client không tự gán được nguồn 'focus'");
+  });
+
+  await ok('Giao việc: câu hỏi có đủ thành viên / dự án / đoạn chữ; đọc câu trả lời chặt từng trường', () => {
+    const a: TeamMember = { ...buildMember({ name: 'Thức', role: 'BE', aliases: 'anh Thức' }), id: 'a' };
+    const b: TeamMember = { ...buildMember({ name: 'An' }), id: 'b' };
+    const q = assignQuestion('Thức làm API 3 ngày', [a, b], ['CRM'], MON);
+    assert.match(q, /1\. Thức \(vai trò BE; còn gọi là: anh Thức\)/);
+    assert.match(q, /2\. An\n/);
+    assert.match(q, /- CRM/);
+    assert.match(q, /Thứ 2 2027-01-11/);
+    assert.match(q, /<<<\nThức làm API 3 ngày\n>>>/);
+
+    const ans = `Đây là kết quả:\n${JSON.stringify({ notes: 'chưa rõ Bình là ai', items: [
+      { member: 1, title: ' API thanh toán ', project: 'crm', kind: 'task', start: '2027-01-11', end: null, effort: 2.7, priority: 'high', interrupt: true },
+      { member: 2, title: 'Màn báo cáo', kind: 'due', end: '2027-01-20', effort: null, project: 'Không có' },
+      { member: 0, who: 'Bình', title: 'Viết tài liệu', kind: 'task', effort: null, end: '2027-01-05' },
+      { member: 9, title: 'Sprint CRM', kind: 'sprint', start: '2027-01-11', end: '2027-01-29', allocPct: 50, interrupt: true },
+      { member: 1, title: '' }, 'rác', null,
+    ] })}`;
+    const plan = parseAssign(ans, [a, b], ['CRM'], MON);
+    assert.equal(plan.notes, 'chưa rõ Bình là ai');
+    assert.equal(plan.items.length, 4);
+    const [x, y, z, s] = plan.items;
+    assert.deepEqual([x.memberId, x.title, x.project, x.kind, x.effort, x.end, x.priority, x.interrupt], ['a', 'API thanh toán', 'CRM', 'task', '2.5', '', 'high', true]);
+    assert.deepEqual([y.memberId, y.kind, y.end, y.project], ['b', 'due', '2027-01-20', '']);
+    assert.deepEqual([z.memberId, z.who, z.kind, z.start, z.end], ['', 'Bình', 'due', MON, ''], 'không có ngày công → chỉ có hạn; hạn trước ngày bắt đầu bị bỏ');
+    assert.deepEqual([s.memberId, s.kind, s.allocPct, s.interrupt], ['', 'sprint', '50', false]);
+    // Thân request lưu được qua đúng validate của server.
+    assert.equal(buildCommit(assignBody(x)).end, '2027-01-13');
+    assert.equal(buildCommit(assignBody(x)).source, 'ai');
+    assert.equal(buildCommit(assignBody(y)).kind, 'due');
+    assert.throws(() => parseAssign('xin lỗi, tôi không làm được', [a], [], MON), /không đúng dạng/);
+    assert.deepEqual(parseAssign('{"items":"x"}', [a], [], MON).items, []);
+  });
+
   const store = await import('../lib/workTeam');
 
   await ok('kho local: thêm thành viên + cam kết, tự tính hạn theo ngày làm việc của người nhận', async () => {
@@ -268,12 +327,47 @@ async function main() {
     assert.equal((await store.listTeam()).commits.length, 12);
   });
 
+  await ok('đồng bộ Trọng tâm: việc còn mở → chỉ có hạn; lần sau cập nhật theo Trọng tâm, giữ người nhận / loại', async () => {
+    const focus = await import('../lib/workFocus');
+    const m = (await store.listTeam()).members[0];
+    const other = await store.addMember({ name: 'Bình' });
+    const before = (await store.listTeam()).commits.length;
+    const f1 = await focus.addFocus({ period: 'week', periodKey: '2027-01-11', title: 'Ra bản 2.0', project: 'CRM', priority: 'high', deadline: '2027-01-14' });
+    const f2 = await focus.addFocus({ period: 'month', periodKey: '2027-01', title: 'Tuyển 1 BE' });
+    await focus.addFocus({ period: 'week', periodKey: '2027-01-11', title: 'Đã xong từ trước', status: 'done' });
+    await assert.rejects(store.syncFocus('không-có'), /danh sách thành viên/);
+
+    assert.deepEqual(await store.syncFocus(m.id), { added: 2, updated: 0, unchanged: 0, errors: [] });
+    let cs = (await store.listTeam()).commits;
+    assert.equal(cs.length, before + 2);
+    const c1 = cs.find((c) => c.focusId === f1.id)!;
+    const c2 = cs.find((c) => c.focusId === f2.id)!;
+    assert.deepEqual([c1.kind, c1.source, c1.memberId, c1.title, c1.project, c1.priority, c1.end, c1.effort], ['due', 'focus', m.id, 'Ra bản 2.0', 'CRM', 'high', '2027-01-14', 0]);
+    assert.equal(c2.end, '2027-01-31', 'không có deadline → ngày cuối kỳ');
+    assert.ok(c1.start <= c1.end && c2.start <= c2.end);
+
+    assert.deepEqual(await store.syncFocus(m.id), { added: 0, updated: 0, unchanged: 2, errors: [] }, 'chạy lại không tạo trùng');
+
+    // Ở Team: chuyển người + đổi thành việc có ngày công. Ở Trọng tâm: đổi tên, dời hạn, xong việc kia.
+    await store.updateCommit(c1.id, { memberId: other.id, kind: 'task', start: '2027-01-11', effort: 2, end: '2027-01-14' });
+    await focus.updateFocus(f1.id, { title: 'Ra bản 2.1', deadline: '2027-01-18' });
+    await focus.updateFocus(f2.id, { status: 'done' });
+    assert.deepEqual(await store.syncFocus(m.id), { added: 0, updated: 2, unchanged: 0, errors: [] });
+    cs = (await store.listTeam()).commits;
+    const n1 = cs.find((c) => c.focusId === f1.id)!;
+    assert.deepEqual([n1.title, n1.end, n1.moved, n1.memberId, n1.kind, n1.effort], ['Ra bản 2.1', '2027-01-18', 1, other.id, 'task', 2]);
+    assert.equal(cs.find((c) => c.focusId === f2.id)!.status, 'done');
+    assert.equal(cs.length, before + 2);
+  });
+
   await fs.rm(tmp, { force: true });
+  await fs.rm(tmpFocus, { force: true });
   console.log(`\n${n} kiểm tra đạt.`);
 }
 
 main().catch(async (e) => {
   await fs.rm(tmp, { force: true }).catch(() => undefined);
+  await fs.rm(tmpFocus, { force: true }).catch(() => undefined);
   console.error(e);
   process.exit(1);
 });
