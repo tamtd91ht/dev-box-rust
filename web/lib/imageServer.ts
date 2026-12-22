@@ -2338,6 +2338,37 @@ async function autoInsert(job: Job, getBase: GetBase, step: AutoStep, v: number,
   for (let i = 0; i < a.length; i++) a[i] = Math.min(255, Math.max(0, Math.round((a[i] - 30) * 255 / 195)));
   fillTranslucent(a, nw, nh);
 
+  // Người ghép đứng TRƯỚC mà đè lên người có sẵn trông như dán đè (đo 2026-12-22: bé ghép che nửa
+  // bạn áo đỏ — khung trợ lý thô, dặn trong lời nhắc vẫn không tránh được). Không "behind": tìm
+  // người có sẵn, che > 8% thì trượt ngang (giữ nguyên đường chân) tới chỗ che ít nhất.
+  if (!step.behind && toolState('select').ready && !cut.left && !cut.right) {
+    job.stage = 'Kiểm chỗ đặt có đè người khác không';
+    const pm = (await runTask(job, await getBase(), { tool: 'select', v, mask: null, prompt: '', options: { text: 'person', threshold: 0.3, maxDetections: 20 }, tag: `${tag}o` }).catch(() => null))?.mask;
+    if (pm && pm.length === ver.w * ver.h) {
+      const st = Math.max(1, Math.round(nw / 60)), sy = Math.max(1, Math.round(nh / 80));
+      let tot = 0;
+      for (let y = 0; y < nh; y += sy) for (let x = 0; x < nw; x += st) if (a[y * nw + x] > 128) tot++;
+      const over = (l: number) => {
+        let n = 0;
+        for (let y = 0; y < nh; y += sy) for (let x = 0; x < nw; x += st) if (a[y * nw + x] > 128 && pm[(top + y) * ver.w + l + x]) n++;
+        return tot ? n / tot : 0;
+      };
+      const now = over(left);
+      if (now > 0.08) {
+        let best = left, bestO = now;
+        const reach = Math.round(nw * 1.2), dx = Math.max(1, Math.round(nw / 20));
+        for (let l = Math.max(0, left - reach); l <= Math.min(ver.w - nw, left + reach); l += dx) {
+          const o = over(l) + Math.abs(l - left) / ver.w * 0.3; // hơi ưu tiên chỗ gần khung trợ lý chọn
+          if (o < bestO - 0.02) { bestO = o; best = l; }
+        }
+        if (best !== left && over(best) < now * 0.6) {
+          notesOut?.push(`Ghép: chỗ trợ lý chọn đè ${Math.round(now * 100)}% lên người có sẵn → dời ngang ${Math.round((best - left) / ver.w * 100)}% ảnh (còn đè ${Math.round(over(best) * 100)}%)`);
+          left = best;
+        } else notesOut?.push(`Ghép: người ghép đè ${Math.round(now * 100)}% lên người có sẵn, không có chỗ trống gần hơn`);
+      }
+    }
+  }
+
   // Khớp tông theo vùng quanh chỗ đặt: trung bình + độ tương phản từng kênh (kiểu
   // Reinhard, trên RGB tuyến tính hoá gần đúng), có kẹp. Bản cũ chỉ nhân gain mũ 0,35
   // nên người chụp đèn flash ghép vào phòng tối vẫn sáng rực.

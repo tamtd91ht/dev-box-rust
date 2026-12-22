@@ -263,6 +263,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Ảnh › Ghép người: không còn đứng đè lên người có sẵn.** Khung trợ lý chọn thô nên người ghép
+  hay đứng trước che nửa người khác (ảnh 2 bé: che 26% bạn áo đỏ). Giờ (không "behind") engine tìm
+  người có sẵn; người ghép đè > 8% thì trượt ngang, giữ nguyên đường chân, tới chỗ đè ít nhất trong
+  khoảng 1,2 bề ngang người ghép. Đo: đè 26% → 3%, bé đứng ngay cạnh bạn áo đỏ. Lời nhắc trợ lý cũng
+  dặn không đặt khung đè mặt / thân người (riêng lời nhắc chưa đủ — 2 lần lập kế hoạch vẫn đè).
 - **Ảnh › Ô "Đổi tư thế bằng OpenAI" hiện cả khi không có ảnh kèm.** Ca "tách 2 bạn ra và vẽ lại
   dáng đứng" lấy người ngay trong ảnh đang sửa (không ảnh kèm) → ô tick bị ẩn và app luôn vẽ trên máy
   (mặt méo). Giờ ô luôn hiện; ghi rõ phần ảnh nào sẽ gửi ra ngoài (quanh người cần đổi tư thế, từ ảnh

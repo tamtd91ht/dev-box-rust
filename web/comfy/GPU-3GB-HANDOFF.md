@@ -195,7 +195,8 @@ chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người kh�
 chọn OpenAI cho MỌI bước vẽ (xoá, vẽ lại vùng, đổi tư thế; `cloudRegionEdit` trong lib/imageServer.ts).
 Đo 2 ảnh: bỏ mũ và bé giã cối → đứng đều đạt. Xoá vùng rất lớn (2 bé ngồi, 28% + 16% ảnh) bằng
 OpenAI đo 2026-12-22: sạch, kệ + sàn đúng, không người / đồ lạ; cả lượt tách 2 bé → 2 ảnh đứng 585 s
-(trên máy: 1555 s). Còn lại: bé 1 đứng che người bên cạnh (khung trợ lý chọn). Chưa đo: ghép người
+(trên máy: 1555 s). Bé 1 đứng che người bên cạnh (khung trợ lý chọn) → ĐÃ SỬA: người ghép đè > 8% người có sẵn thì
+trượt ngang (đo: 26% → 3%). Chưa đo: ghép người
 từ ảnh kèm khác + OpenAI, bấm ô tick trong app. Bản trên máy giữ làm đường khi không tick.
 
 **Đổi tư thế (`repose`, ngồi → đứng):**
