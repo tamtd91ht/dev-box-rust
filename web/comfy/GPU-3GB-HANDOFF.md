@@ -191,6 +191,11 @@ Log engine: hộp thoại Engine › Nhật ký (có dòng `[devbox] LaMa WxH �
 Ưu tiên của người dùng: **ghép người từ ảnh khác vào ảnh gia đình cho hài hoà**, xoá người,
 chỉnh vóc dáng. Không bao giờ ghép mặt người này lên người khác (đã từ chối, trợ lý được dặn).
 
+**HƯỚNG CHÍNH từ 2026-12-22 — "Vẽ bằng OpenAI":** người dùng không hài lòng với mọi bước vẽ trên máy và
+chọn OpenAI cho MỌI bước vẽ (xoá, vẽ lại vùng, đổi tư thế; `cloudRegionEdit` trong lib/imageServer.ts).
+Đo 2 ảnh: bỏ mũ và bé giã cối → đứng đều đạt. Chưa đo: xoá vùng rất lớn (2 bé ngồi) bằng OpenAI,
+ghép người từ ảnh kèm khác + OpenAI, bấm ô tick trong app. Bản trên máy giữ làm đường khi không tick.
+
 **Đổi tư thế (`repose`, ngồi → đứng):**
 - **KẾT LUẬN 2026-12-22: dùng OpenAI (gpt-image-2).** Ảnh 2 bé ngồi → 2 ảnh đứng: thân, quần áo,
   tóc đúng; mặt sắc nét, giống — với điều kiện KHÔNG dán mặt thật lên (mặt gốc nhỏ / cúi → nhoè;

@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ảnh › "Vẽ bằng OpenAI": xoá và vẽ lại vùng cũng do OpenAI (gpt-image) làm.** Người dùng 2026-12-22:
+  "không được điểm nào làm tôi hài lòng" — bỏ mũ ra mắt hoạt hình, bé vẽ lại đứng đè lên cối đá, xoá
+  vùng lớn ra đồ vật lạ (SD 1.5 trên card 3 GB). Khi tick ô OpenAI (đổi tên "Vẽ bằng OpenAI"): bước
+  `remove` / `inpaint` gửi MỘT KHUNG quanh vùng (vùng + ngữ cảnh, đúng tỉ lệ cỡ OpenAI nhận) kèm mặt
+  nạ, ảnh trả về chỉ dán lại trong vùng (mép mềm), phần còn lại giữ nguyên điểm ảnh gốc; bước
+  `harmonize` trên máy bị bỏ qua (vẽ đè làm xấu lại); trợ lý được báo. Vẽ lại vùng nới mặt nạ 2,5%
+  + mép mềm 3% (nới ít thì bóng vành mũ cũ thành vệt tối ngang mặt). Đo trên 2 ảnh người dùng vừa
+  làm: bỏ mũ — tóc, mặt thật tự nhiên, không vệt (128 s); bé giã cối → xoá sạch, nền gạch vẽ đúng,
+  bé đứng (OpenAI vẽ) trên nền gạch phía sau cối (349 s). Lỗi gặp khi đo: sharp đổi mặt nạ 1 kênh
+  sang 3 kênh khi resize / blur → mặt nạ lệch (mũ còn, bé chỉ mờ đi) — đã ép `b-w`.
 - **Ảnh › Đổi tư thế qua OpenAI: tư thế tự do (`poseText`).** Bản trên máy chỉ có khung xương đứng /
   vẫy / giơ hai tay; OpenAI vẽ theo chữ nên giờ trợ lý ghi được tư thế bất kỳ bằng tiếng Anh (ngồi xếp
   bằng, ngồi ghế, chạy…) khi người dùng tick ô OpenAI. Kiểm (chỉ lập kế hoạch, không gửi ảnh): "bạn váy

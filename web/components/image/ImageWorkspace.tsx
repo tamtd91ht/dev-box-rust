@@ -874,9 +874,9 @@ export default function ImageWorkspace({ visible, onReady }: { visible: boolean;
               ))}
               {/* Cả khi KHÔNG có ảnh kèm: "vẽ lại bạn đang ngồi thành đứng" lấy người ngay trong ảnh đang sửa
                   (gặp 2026-12-22: ô này chỉ hiện khi có ảnh kèm → ca đó luôn vẽ trên máy, mặt méo). */}
-              <label className="ie-cloud" title="Chỉ dùng khi cần đổi tư thế một người (vd đang ngồi → đứng). OpenAI vẽ đẹp, giữ nét mặt; bỏ tick = vẽ trên máy (SD 1.5 trên card 3 GB: mặt / quần áo hay lệch). Chỉ gửi khi kế hoạch có bước đổi tư thế.">
+              <label className="ie-cloud" title="Các bước cần VẼ (xoá người / vật, vẽ lại vùng như bỏ mũ, đổi tư thế) do OpenAI gpt-image vẽ — đẹp hơn nhiều so với model trên máy (card 3 GB). Mỗi bước gửi MỘT KHUNG quanh vùng cần vẽ ra OpenAI (tính phí); phần ảnh còn lại giữ nguyên điểm ảnh gốc. Bỏ tick = mọi thứ chạy trên máy.">
                 <input type="checkbox" checked={cloud} disabled={locked} onChange={(e) => setCloud(e.target.checked)} />
-                Đổi tư thế bằng OpenAI (đẹp hơn nhiều) — <b>gửi phần ảnh quanh người cần đổi tư thế ra ngoài</b>{refImgs.length ? ' (từ ảnh kèm, hoặc ảnh đang sửa nếu người đó ở trong ảnh này)' : ' (từ ảnh đang sửa)'}
+                Vẽ bằng OpenAI (đẹp hơn nhiều) — <b>gửi khung ảnh quanh chỗ cần vẽ ra ngoài</b> (xoá, vẽ lại vùng, đổi tư thế; tính phí mỗi bước)
               </label>
               {refImgs.length < MAX_REFS && (
                 <button className="ie-link" disabled={refBusy || locked} onClick={() => refInput.current?.click()}

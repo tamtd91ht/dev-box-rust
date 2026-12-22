@@ -1776,6 +1776,60 @@ function boxNear(m: Buffer, w: number, h: number, cx: number, cy: number): { x0:
  *  `look` (A: SD 1.5 + ControlNet OpenPose trên máy) hoặc theo chính ảnh kèm (C: OpenAI —
  *  CHỈ khi người dùng tick cho phép; chỉ gửi phần ảnh kèm quanh người đó, ảnh đang sửa không
  *  rời máy). Mặt là pixel thật từ ảnh kèm — không vẽ lại. */
+/** Bước VẼ trong vùng (xoá / vẽ lại vùng) bằng OpenAI khi người dùng tick ô OpenAI. Card 3 GB vẽ
+ *  kém (2026-12-22, người dùng: "không được điểm nào làm tôi hài lòng": bỏ mũ ra mắt hoạt hình, xoá
+ *  vùng lớn ra đồ vật lạ). Chỉ gửi một KHUNG quanh vùng (vùng + ngữ cảnh, đúng tỉ lệ cỡ OpenAI nhận),
+ *  kèm mặt nạ; ảnh trả về chỉ được dán lại TRONG vùng (mép mềm) — phần còn lại giữ nguyên điểm ảnh gốc. */
+async function cloudRegionEdit(job: Job, step: AutoStep, v: number, maskPng: Buffer, label: string, notes: string[]): Promise<VersionView> {
+  const { ver, file } = await versionOf(job.doc, v);
+  const W = ver.w, H = ver.h;
+  const mk = await sharp(maskPng).toColourspace('b-w').resize(W, H, { fit: 'fill' }).raw().toBuffer();
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (mk[y * W + x] > 127) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) throw new Error('Vùng chọn trống.');
+  // Khung gửi đi: vùng + ngữ cảnh (≥ 60% cạnh vùng, ≥ 35% cạnh ngắn ảnh), rồi nới cho đúng tỉ lệ cỡ ra.
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  let cw = Math.max(bw * 1.6, Math.min(W, H) * 0.35), ch = Math.max(bh * 1.6, Math.min(W, H) * 0.35);
+  const ar = cw / ch;
+  const [size, tw, th]: ['1024x1024' | '1536x1024' | '1024x1536', number, number] = ar > 1.25 ? ['1536x1024', 1536, 1024] : ar < 0.8 ? ['1024x1536', 1024, 1536] : ['1024x1024', 1024, 1024];
+  if (cw / ch < tw / th) cw = ch * tw / th; else ch = cw * th / tw;
+  if (cw > W) { ch *= W / cw; cw = W; }
+  if (ch > H) { cw *= H / ch; ch = H; }
+  cw = Math.max(16, Math.round(cw)); ch = Math.max(16, Math.round(ch));
+  const cx = Math.min(Math.max(0, Math.round((x0 + x1) / 2 - cw / 2)), W - cw), cy = Math.min(Math.max(0, Math.round((y0 + y1) / 2 - ch / 2)), H - ch);
+  const box = { left: cx, top: cy, width: cw, height: ch };
+  const crop = await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha().extract(box).resize(tw, th, { fit: 'fill' }).png().toBuffer();
+  // Mặt nạ OpenAI: trong suốt = được vẽ. Nới vài điểm để phủ kín viền vật.
+  // Vẽ lại vùng (bỏ mũ…): nới rộng hơn để phủ cả BÓNG vật trên da / nền quanh đó — nới ít thì bóng vành
+  // mũ cũ trên mặt còn lại thành vệt tối cắt ngang mặt ngay mép vùng (đo 2026-12-22).
+  const grow = dilate(mk, W, H, Math.max(2, Math.round(Math.min(W, H) * (step.tool === 'inpaint' ? 0.025 : 0.006))));
+  // toColourspace('b-w'): sharp đổi ảnh 1 kênh sang 3 kênh khi resize / blur — đọc theo 1 kênh thì mặt nạ
+  // lệch hẳn (đo 2026-12-22: mũ vẫn còn, bé bị xoá chỉ mờ đi như bóng ma).
+  const mc = await sharp(grow, { raw: { width: W, height: H, channels: 1 } }).extract(box).resize(tw, th, { fit: 'fill' }).toColourspace('b-w').raw().toBuffer();
+  const rgba = Buffer.alloc(tw * th * 4);
+  for (let k = 0; k < tw * th; k++) { rgba[k * 4 + 3] = mc[k] > 127 ? 0 : 255; }
+  const omask = await sharp(rgba, { raw: { width: tw, height: th, channels: 4 } }).png().toBuffer();
+  const desc = (step.prompt ?? '').trim();
+  const prompt = step.tool === 'remove'
+    ? `Remove ${step.target ? `the ${step.target}` : 'the object'} in the masked area completely. Fill that area with exactly what would naturally be behind it${desc ? ` (${desc})` : ''}, continuing the surrounding lines, textures and lighting. Do not add any person, animal or new object. Keep everything outside the masked area exactly the same. Photorealistic.`
+    : `${desc || 'Repaint the masked area naturally'}. Change only the masked area; keep every person's face, eyes, identity, age and expression exactly the same as in the photo, same lighting and camera. Photorealistic, no cartoon or painting style.`;
+  job.stage = 'Gửi vùng ảnh lên OpenAI để vẽ';
+  const out = await imageEdit('', crop, prompt, size, omask);
+  // Dán lại chỉ trong vùng, mép mềm.
+  const back = await sharp(out).removeAlpha().resize(cw, ch, { fit: 'fill' }).raw().toBuffer();
+  const feather = Math.max(2, Math.round(Math.min(cw, ch) * (step.tool === 'inpaint' ? 0.03 : 0.01)));
+  const soft = await sharp(dilate(grow, W, H, feather), { raw: { width: W, height: H, channels: 1 } }).extract(box).blur(feather).toColourspace('b-w').raw().toBuffer();
+  const base = await sharp(file, { limitInputPixels: MAX_PIXELS }).removeAlpha().raw().toBuffer();
+  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+    const a = soft[y * cw + x] / 255;
+    if (!a) continue;
+    const q = ((cy + y) * W + cx + x) * 3, p = (y * cw + x) * 3;
+    for (let c = 0; c < 3; c++) base[q + c] = Math.round(base[q + c] * (1 - a) + back[p + c] * a);
+  }
+  notes.push(`${label}: do OpenAI vẽ (đã gửi khung ${cw}×${ch} quanh vùng ra ngoài)`);
+  return addVersion(job.doc, sharp(base, { raw: { width: W, height: H, channels: 3 } }), label);
+}
+
 async function reposeRef(job: Job, getBase: GetBase, step: AutoStep, tag: string, notes: string[]): Promise<{ doc: string; v: number }> {
   const ref = job.ref!;
   // Mặt có thể lấy từ ẢNH KÈM KHÁC của cùng người (`faceRefNo`: ảnh rõ mặt / nhìn thẳng hơn ảnh lấy
@@ -2645,6 +2699,9 @@ async function executeAuto(job: Job): Promise<void> {
           : { scale: step.scale ?? 2, quality: hardware().device === 'cuda' ? 'best' : 'fast' };
         version = (await runTask(job, await getBase(), { tool: step.tool, v, mask: null, prompt: '', options, tag })).version;
       } else {
+        // Có OpenAI: bước "hài hoà" chạy SD 1.5 trên máy sẽ vẽ đè làm xấu lại vùng OpenAI vừa vẽ
+        // (mặt người thành mặt hoạt hình — 2026-12-22). OpenAI tự khớp ánh sáng với quanh vùng.
+        if (job.cloud && step.tool === 'harmonize') { notes.push(`${name}: bỏ qua — đã dùng OpenAI, không vẽ đè bằng model trên máy`); continue; }
         const region = await autoRegion(job, getBase, step, v, tag);
         {
           const { data: mk, info } = await sharp(region.mask).toColourspace('b-w').raw().toBuffer({ resolveWithObject: true });
@@ -2685,11 +2742,14 @@ async function executeAuto(job: Job): Promise<void> {
           // Lỗ ≥ 10% ảnh: LaMa ở 512 thay vì 1024 (1024 ra mảng sương nhoè, đo 2026-12-22).
           if (on / rm.length >= 0.1) options.lamaTarget = 512;
         }
-        version = (await runTask(job, await getBase(), { tool: step.tool, v, mask: region.mask, prompt: step.prompt ?? '', options, tag })).version;
+        const viaCloud = job.cloud && (step.tool === 'remove' || step.tool === 'inpaint');
+        version = viaCloud
+          ? await cloudRegionEdit(job, step, v, region.mask, `${def?.label ?? step.tool} (OpenAI)`, notes)
+          : (await runTask(job, await getBase(), { tool: step.tool, v, mask: region.mask, prompt: step.prompt ?? '', options, tag })).version;
         // Xoá vật LỚN (người…): LaMa lấp vùng rộng bằng một mảng nhoè nâu xám (đo 2026-12-18:
         // xoá bé trai sau kệ gỗ). Vẽ lại vừa phải bằng SD theo mô tả phần nền phía sau để
         // có vân / cạnh kệ thật. Vùng nhỏ thì LaMa đã tốt, bỏ qua (thêm ~35 s).
-        if (version && step.tool === 'remove' && toolState('harmonize').ready) {
+        if (version && !viaCloud && step.tool === 'remove' && toolState('harmonize').ready) {
           const mk = await sharp(region.mask).toColourspace('b-w').raw().toBuffer();
           let on = 0;
           for (let k = 0; k < mk.length; k++) if (mk[k] > 127) on++;
@@ -2709,7 +2769,9 @@ async function executeAuto(job: Job): Promise<void> {
               // bóng tối hình đồ chơi trên kệ sau khi xoá bé trai).
               // Đã thử 2026-12-22: vùng ≥ 10% ảnh vẽ lại ở 0,85 → một lần SD vẽ thêm người (bị chặn),
               // lần kia vẫn nhoè. Giữ 0,6; vùng lớn được LaMa chạy ở ~512 (xem lệnh remove).
-              options: { strength: attempt === TRIES - 1 ? 0.45 : 0.6, avoid: 'person, people, child, figure, silhouette, toy, object, dark shape, shadow, blurry, smudge, fog' }, tag: `${tag}f${attempt}`,
+              options: { strength: attempt === TRIES - 1 ? 0.45 : 0.6, // Tên đồ vật cụ thể: SD 1.5 hiểu "object" chung chung kém (đo 2026-12-22: lấp vùng ~30% ảnh bằng
+              // túi vải nâu, hộp gỗ).
+              avoid: 'person, people, child, figure, silhouette, toy, object, bag, sack, cushion, pillow, blanket, cloth, box, crate, cabinet, furniture, chair, dark shape, shadow, blurry, smudge, fog' }, tag: `${tag}f${attempt}`,
             })).version;
             // SD đôi khi VẼ THÊM người mới vào chỗ vừa xoá dù đã dặn tránh (gặp 2026-12-21: xoá bé
             // ngồi → hiện một em bé tóc vàng lạ). Kiểm bằng SAM "person" trong lõi vùng xoá (co mép

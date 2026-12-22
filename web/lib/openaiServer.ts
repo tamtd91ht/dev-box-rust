@@ -77,7 +77,8 @@ export async function imageModelOf(profileId: unknown): Promise<string | null> {
   return id;
 }
 
-export async function imageEdit(profileId: unknown, png: Buffer, prompt: string, size: '1024x1536' | '1024x1024' | '1536x1024' = '1024x1536'): Promise<Buffer> {
+/** `mask`: PNG RGBA cùng cỡ `png` — điểm TRONG SUỐT là chỗ được vẽ lại (theo API OpenAI). */
+export async function imageEdit(profileId: unknown, png: Buffer, prompt: string, size: '1024x1536' | '1024x1024' | '1536x1024' = '1024x1536', mask?: Buffer): Promise<Buffer> {
   const c = pick(await readStore(), profileId);
   const model = await imageModelOf(profileId);
   if (!model) throw new Error('Khoá OpenAI này không có model tạo ảnh (gpt-image-*) — bật quyền tạo ảnh cho tài khoản (xác minh tổ chức trên platform.openai.com) hoặc dùng khoá khác.');
@@ -89,6 +90,8 @@ export async function imageEdit(profileId: unknown, png: Buffer, prompt: string,
   form.append('size', size);
   form.append('n', '1');
   form.append('image', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'person.png');
+  if (mask) form.append('mask', new Blob([new Uint8Array(mask)], { type: 'image/png' }), 'mask.png');
+  form.append('quality', 'high');
   const r = await fetch(`${(c.baseUrl || OPENAI_DEFAULT_BASE).replace(/\/+$/, '')}/images/edits`, {
     method: 'POST', headers: h, body: form, signal: AbortSignal.timeout(RUN_TIMEOUT_MS),
   });
