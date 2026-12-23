@@ -32,7 +32,7 @@ async function load(file: string) {
   univer.createUnit(UniverInstanceType.UNIVER_SHEET, doc.workbook as never);
   const api = FUniver.newAPI(univer);
   const book = api.getActiveWorkbook()!;
-  return { doc, book, base: JSON.parse(JSON.stringify(book.save())) as Snapshot, close: () => univer.dispose() };
+  return { api, doc, book, base: JSON.parse(JSON.stringify(book.save())) as Snapshot, close: () => univer.dispose() };
 }
 
 async function main() {
@@ -161,6 +161,50 @@ async function main() {
     assert.equal((sx.getCell('A5').value as { formula?: string }).formula, 'SUM(A2:A4)');
   });
   L2.close();
+
+  // ── Wrap text: cờ wrap + chiều cao dòng tự giãn phải vào file ─────────────
+  const f4 = path.join(dir, 'w.xlsx');
+  const w4 = new ExcelJS.Workbook();
+  const s4 = w4.addWorksheet('S');
+  s4.getCell('A1').value = 'đang wrap, sẽ tắt'; s4.getCell('A1').alignment = { wrapText: true, vertical: 'top' };
+  s4.getRow(1).height = 45; // 60px
+  s4.getCell('A2').value = 'chưa wrap, sẽ bật — chữ dài dài dài dài dài';
+  s4.getCell('A3').value = 'dòng cao sẵn, không đụng'; s4.getRow(3).height = 30;
+  await w4.xlsx.writeFile(f4);
+  const L4 = await load(f4);
+  const sh4 = L4.book.getActiveSheet();
+  const wrapCmd = (a1: string, value: number) => { sh4.getRange(a1).activate(); return L4.api.executeCommand('sheet.command.set-text-wrap', { value }); };
+  await wrapCmd('A1', 1); await wrapCmd('A2', 3);
+  // Headless không có lớp vẽ nên Univer không tự đo chiều cao — chạy đúng mutation mà giao diện
+  // thật phát ra sau khi bật/tắt wrap (AutoHeightController): chỉ đổi `ah`, KHÔNG đổi `h`.
+  const sid4 = sh4.getSheetId();
+  await L4.api.executeCommand('sheet.mutation.set-worksheet-row-auto-height', {
+    unitId: L4.book.getId(), subUnitId: sid4, rowsAutoHeightInfo: [{ row: 0, autoHeight: 20 }, { row: 1, autoHeight: 57 }],
+  });
+  const cur4 = JSON.parse(JSON.stringify(L4.book.save())) as Snapshot;
+  const d4 = diffSnapshots(L4.base, cur4);
+  await ok('wrap: bản vá có cờ wrap và chiều cao dòng tự giãn (ah), dòng không đụng thì không có', () => {
+    const rows = (d4.patch.sheets[0].rows ?? []).slice().sort((x, y) => x.r - y.r);
+    assert.deepEqual(rows, [{ r: 0, h: null, hd: false }, { r: 1, h: 57, hd: false }]);
+    assert.equal(d4.patch.sheets[0].cells.find((c) => c.r === 1)?.style?.tb, 3);
+  });
+  await saveUniverFile({ path: f4, mtimeMs: L4.doc.mtimeMs, patch: d4.patch });
+  await ok('wrap: lưu → mở lại vẫn đúng wrap + chiều cao (không quay về tình trạng cũ)', async () => {
+    const x = new ExcelJS.Workbook(); await x.xlsx.readFile(f4);
+    const sx = x.getWorksheet('S')!;
+    assert.ok(!sx.getCell('A1').alignment?.wrapText); assert.equal(sx.getCell('A1').alignment?.vertical, 'top');
+    assert.equal(sx.getRow(1).height, undefined);
+    assert.equal(sx.getCell('A2').alignment?.wrapText, true);
+    assert.ok(Math.abs(sx.getRow(2).height! - 57 * 0.75) < 0.01);
+    assert.equal(sx.getRow(3).height, 30);
+    const re = await load(f4);
+    const rs = Object.values(re.base.sheets)[0];
+    assert.equal(rs.rowData?.['1']?.h, 57);
+    assert.equal(rs.rowData?.['0']?.h, undefined);
+    assert.equal(diffSnapshots(re.base, re.base).otherChanges, 0);
+    re.close();
+  });
+  L4.close();
 
   // ── An toàn ──────────────────────────────────────────────────────────────
   await ok('file bị sửa ngoài app (mtime lệch) → từ chối, không ghi đè', async () => {

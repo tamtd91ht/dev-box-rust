@@ -313,6 +313,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   trong app thật với cluster thật; cluster chặn quyền `_cat/aliases` thì chỉ mất gợi ý alias (gõ tay vẫn chạy).
 
 ### Fixed
+
+- **Office › Excel: bật / tắt Wrap Text rồi lưu, mở lại file thì dòng vẫn cao như cũ (chữ bị che, trông như wrap chưa lưu).**
+  Cờ wrap vẫn vào file, nhưng chiều cao dòng thì không: khi wrap, Univer giãn dòng bằng chiều cao tự động (`ah`), còn
+  bước so bản chụp (`lib/sheetUniverDiff`) chỉ nhìn chiều cao đặt tay (`h`). Giờ so và ghi đúng chiều cao đang hiển thị.
+  Hệ quả kèm theo: dòng nào Univer tự co / giãn sau khi sửa ô thì file cũng lưu theo đúng như đang thấy trên màn hình.
+  Kiểm: `npm run check:univer-save` (thêm 2 ca wrap, chạy Univer headless). CHƯA bấm thử trong app thật. File đã lưu
+  trước bản sửa này (có wrap nhưng thiếu chiều cao dòng) phải tắt / bật Wrap Text lại một lần rồi lưu.
 - **Ảnh · bỏ mũ / vật che mặt bằng OpenAI: mặt thật không còn bị vẽ lại** — trước đây vùng vẽ ăn vào mặt
   nên bé ra thành người khác (trợ lý kiểm chấm 3–5/10 suốt 9 lượt). Nay phần mặt ĐANG NHÌN THẤY (mũi, miệng,
   cằm, khuyên tai) được tìm bằng SAM và khoá: OpenAI chỉ vẽ phần bị che (tóc, trán, mắt dưới vành mũ). Bóng

@@ -31,7 +31,9 @@ export interface SnapSheet {
   name: string;
   cellData?: Record<string, Record<string, SnapCell | null | undefined> | undefined>;
   mergeData?: { startRow: number; endRow: number; startColumn: number; endColumn: number }[];
-  rowData?: Record<string, { h?: number; hd?: number } | undefined>;
+  defaultRowHeight?: number;
+  /** ia/ah: chiều cao TỰ GIÃN của Univer (wrap text, đổi cỡ chữ…) — xem rowHeightOf. */
+  rowData?: Record<string, { h?: number; ia?: number; ah?: number; hd?: number } | undefined>;
   columnData?: Record<string, { w?: number; hd?: number } | undefined>;
   freeze?: { xSplit?: number; ySplit?: number } | null;
 }
@@ -143,6 +145,20 @@ function cellsOf(sheet: SnapSheet): Map<string, SnapCell> {
   return m;
 }
 
+/**
+ * Chiều cao dòng mà Univer ĐANG VẼ (px; null = mặc định). Cùng quy tắc với getRowHeight của
+ * Univer: dòng tự giãn (ia trống hoặc 1) có `ah` thì dùng `ah`, không thì `h`.
+ * Phải so theo số này chứ không riêng `h`: bật Wrap Text / gõ thêm chữ vào ô đang wrap thì
+ * Univer chỉ đổi `ah` — bỏ qua nó là file lưu ra vẫn giữ chiều cao cũ, mở lại chữ bị che
+ * còn một dòng, trông như wrap chưa được lưu.
+ */
+function rowHeightOf(row: { h?: number; ia?: number; ah?: number } | undefined, def: number | undefined): number | null {
+  if (!row) return null;
+  const auto = (row.ia === undefined || row.ia === null || row.ia === 1) && typeof row.ah === 'number' && row.ah > 0;
+  const h = auto ? row.ah : row.h;
+  return typeof h === 'number' && h !== def ? h : null;
+}
+
 const mergeKey = (m: Rect) => `${m.startRow},${m.startColumn},${m.endRow},${m.endColumn}`;
 
 /** Tên thân thiện cho resource của Univer (cảnh báo "KHÔNG được lưu"). */
@@ -224,8 +240,9 @@ export function diffSnapshots(base: Snapshot, cur: Snapshot): DiffResult {
     const rowKeys = new Set([...Object.keys(bs.rowData ?? {}), ...Object.keys(cs.rowData ?? {})]);
     for (const k of rowKeys) {
       const b = bs.rowData?.[k]; const c = cs.rowData?.[k];
-      if ((b?.h ?? null) !== (c?.h ?? null) || !!b?.hd !== !!c?.hd) {
-        (sp.rows ??= []).push({ r: Number(k), h: c?.h ?? null, hd: !!c?.hd });
+      const bh = rowHeightOf(b, bs.defaultRowHeight); const ch = rowHeightOf(c, cs.defaultRowHeight);
+      if (bh !== ch || !!b?.hd !== !!c?.hd) {
+        (sp.rows ??= []).push({ r: Number(k), h: ch, hd: !!c?.hd });
         otherChanges++;
       }
     }
