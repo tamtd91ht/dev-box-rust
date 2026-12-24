@@ -47,9 +47,9 @@ import { useSplit } from '@/lib/useSplit';
 import Splitter from '../Splitter';
 import QueryTabBar from '../QueryTabBar';
 import { MAX_TABS, useQueryTabs } from '@/lib/queryTabs';
-import AiAskBar from '../AiAskBar';
+import AiQueryButton, { sampleTexts } from '../AiQueryChat';
 import { sampleValuesText } from '@/lib/mongoAi';
-import { buildPgQuestion, extractJson, onAiDraft, parsePgSql, pgIdent } from '@/lib/queryAi';
+import { buildPgQuestion, onAiDraft, parsePgSql, pgIdent, type PgAiQuery } from '@/lib/queryAi';
 import ResultBox, { ExpandButton, FilterBar, FindButton, Hl, useResultExpand, useResultFilter } from '../ResultBox';
 import { alertDialog, confirmDialog } from '@/lib/dialog';
 
@@ -574,28 +574,32 @@ function BrowserViewInner({
             {tab === 'rows' && (
               <ColSplit storageKey="devbox-pg-query-split">
                 <div className="pg-querybar">
-                  <AiAskBar
-                    key={activeId}
+                  <AiQueryButton<PgAiQuery>
+                    key={`${activeId}/${selected.db}/${selected.schema}.${selected.table}`}
+                    stack="pg"
+                    connId={connectionId}
+                    target={`${selected.db}/${selected.schema}.${selected.table}`}
+                    title={`PostgreSQL · ${selected.db} · ${selected.schema}.${selected.table}`}
                     screen="PostgreSQL › Dữ liệu — gợi ý query"
                     placeholder="Mô tả điều cần tìm — vd: đơn hàng 7 ngày qua chưa thanh toán, đếm theo trạng thái"
-                    thing="cột"
-                    sampleSource="20 dòng đầu của bảng"
-                    suggest={async (ask, { samples, askModel }) => {
+                    examples={['Các dòng tạo trong 7 ngày qua, mới nhất trước', 'Đếm số dòng theo một cột trạng thái', '20 dòng cập nhật gần đây nhất, chỉ lấy vài cột chính']}
+                    texts={sampleTexts('cột', '20 dòng đầu của bảng')}
+                    after="Câu SQL được điền vào ô, bạn bấm ▶ Run để chạy."
+                    applyLabel="Dùng câu SQL này"
+                    buildQuestion={async (ask, samples) => {
                       const sel = selected;
-                      const prev = sql;
                       let sampleText = '';
                       if (samples) {
                         try { sampleText = sampleValuesText((await queryPg(connectionId, sel.db, `SELECT * FROM ${pgIdent(sel.schema)}.${pgIdent(sel.table)} LIMIT 20`)).rows); }
                         catch { /* không lấy được mẫu → vẫn gợi ý được bằng tên cột */ }
                       }
-                      const raw = await askModel(buildPgQuestion(ask, {
-                        db: sel.db, schema: sel.schema, table: sel.table, columns, samples: sampleText, current: prev,
+                      return buildPgQuestion(ask, {
+                        db: sel.db, schema: sel.schema, table: sel.table, columns, samples: sampleText, current: sql,
                         otherTables: tables.filter((t) => !(t.schema === sel.schema && t.name === sel.table)).map((t) => `${t.schema}.${t.name}`),
-                      }));
-                      const q = parsePgSql(extractJson(raw));
-                      patch({ sql: q.sql });
-                      return { what: 'câu SQL', note: q.note, undo: () => patch({ sql: prev }) };
+                      });
                     }}
+                    parse={(o) => { const q = parsePgSql(o); return { code: q.sql, note: q.note, payload: q }; }}
+                    apply={(q) => { const prev = sql; patch({ sql: q.sql }); return { what: 'câu SQL', undo: () => patch({ sql: prev }) }; }}
                   />
                   {/* <div> chứ KHÔNG phải <label> như các ô khác: label chuyển
                       mọi cú bấm bên trong nó sang control của nó, nên bấm chuột

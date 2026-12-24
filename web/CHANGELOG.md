@@ -8,6 +8,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Gợi ý query (MongoDB · Elasticsearch · PostgreSQL · Redis): đổi từ ô nhập nằm trong thanh query sang HỘP THOẠI CHAT.**
+  Thanh query giờ chỉ còn nút **✨ Gợi ý query**; bấm mở hộp thoại (`components/AiQueryChat.tsx`):
+  - **Trò chuyện liên tục**: mỗi câu trả lời là một thẻ query (đã qua kiểm) + lời giải thích + nút **Dùng query này** — bấm
+    mới điền vào ô query và đóng hộp thoại (vẫn không tự chạy; Redis tự quét như cũ), cạnh nút có **↶ Hoàn tác**. Hỏi tiếp
+    "thêm điều kiện…", "bỏ sort" là sửa trên query trước: các lượt cũ được gửi lại cho model. Yêu cầu chưa rõ thì trợ lý hỏi
+    lại bằng chữ thay vì đoán. Có ⧉ Sao chép, Thử lại khi lỗi, ■ Dừng.
+  - **Chọn model** ngay trên đầu hộp thoại (Fable / Sonnet / Opus / Haiku — mặc định Haiku), nhớ chung cho bốn màn.
+  - **Lịch sử** (🕘): lưu theo KẾT NỐI + ĐỐI TƯỢNG (collection / index / bảng / DB Redis), không theo tab query — tab đổi
+    collection thì ngữ cảnh cũ sai, còn đóng tab không nên mất query đã nhờ viết (`lib/queryChat.ts`). Mở hộp thoại là tiếp
+    tục cuộc gần nhất của đúng đối tượng đang mở; danh sách Lịch sử có mọi cuộc của kết nối (tối đa 20, xoá từng cuộc được);
+    cuộc của đối tượng khác chỉ xem / sao chép. **＋ Cuộc mới** để bắt đầu lại. Chỉ lưu câu hỏi + query + lời giải thích
+    (localStorage), không có dữ liệu trả về.
+  - Công tắc "Gửi kèm giá trị mẫu" chuyển vào chân hộp thoại, vẫn tắt sẵn và dùng chung.
+  - Kiểm: `npm run check:mongo-ai` + tsc + build production; mở hộp thoại trong app thật để soát bố cục (xem phần đã / chưa
+    kiểm ở cuối entry bên dưới).
+- **Redis: mô tả bằng lời → trợ lý viết mẫu tên key và điền vào ô tìm**, cùng hai nơi như MongoDB / ES / PostgreSQL.
+  - **Ô ✨ trong Redis › Dữ liệu**: gõ "session của tenant acme" → trợ lý viết mẫu glob (`session:acme:*`) hoặc đúng tên một
+    key, điền vào ô tìm (đổi DB nếu bạn nêu), có **↶ Hoàn tác**. **Trợ lý AI**: `redis_schema` / `redis_query` — khớp tên kết
+    nối, chuyển sang Redis › đúng kết nối › Dữ liệu và điền mẫu.
+  - **Khác ba loại kia: điền xong màn hình TỰ QUÉT.** Màn Redis vốn không có nút chạy — ô tìm đổi là SCAN (cursor, chỉ đọc);
+    mẫu trợ lý điền đi đúng đường đó. Không wildcard thì tra thẳng đúng key như "Đúng key". Trợ lý không chạy lệnh Redis nào.
+  - **Riêng tư**: "schema" của Redis là cách đặt tên key, mà tên key hay chứa id / số điện thoại / token. Mặc định chỉ gửi
+    DẠNG key lấy mẫu bằng SCAN (tối đa ~1.200 key đầu) với phần trông như id / hash / token / email — và đoạn chữ có quá
+    nhiều giá trị khác nhau (tên tenant…) — đã thay bằng `*`. Bật "Gửi kèm giá trị mẫu" mới gửi thêm một tên key thật mỗi
+    dạng. GIÁ TRỊ của key không bao giờ được gửi.
+  - Giới hạn: chỉ tìm theo TÊN key — không lọc được theo giá trị, TTL, kiểu. Dạng key chỉ gom từ mẫu đầu keyspace nên DB
+    lớn có thể thiếu dạng hiếm gặp.
+  - Kiểm: `npm run check:mongo-ai` (kiểm mẫu, gom dạng key + che dữ liệu, khối hành động) + tsc + build production. CHƯA
+    chạy thử trong app thật với Redis và model thật.
 - **MongoDB: mô tả bằng lời → trợ lý viết query và điền sẵn (Find / Aggregate), ở hai nơi.**
   - **Ô ✨ trong MongoDB › Dữ liệu** (trên ô Filter / Pipeline): gõ "tenant đang hoạt động, mới nhất trước" → trợ lý viết
     filter / sort / projection / limit hoặc pipeline và điền vào tab đang xem, kèm một câu giải thích giả định và nút

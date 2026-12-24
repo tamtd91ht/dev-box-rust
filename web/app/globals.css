@@ -2640,6 +2640,34 @@ pre.kafka-drawer-body {
 .mongo-ai-sub { flex-wrap: wrap; row-gap: 2px; }
 .mongo-ai-check { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .mongo-ai-done { font-size: 12px; color: var(--ok); justify-content: space-between; }
+/* Nút ✨ Gợi ý query + hộp thoại chat (components/AiQueryChat.tsx) */
+.qchat-entry { flex-wrap: wrap; }
+.qchat-open { font-weight: 600; }
+.qchat-applied { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.modal.qchat { width: min(780px, 94vw); height: min(80vh, 760px); max-height: 88vh; padding: 0; overflow: hidden; }
+.qchat-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--glass-brd); }
+.qchat-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.qchat-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); font-family: var(--mono); }
+.qchat-list { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.qchat-empty { margin: auto; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; max-width: 420px; }
+.qchat-empty-title { margin: 0; font-size: 16px; font-weight: 600; }
+.qchat-empty-sub { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.qchat-text { max-width: 92%; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+.qchat-card { width: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--glass-brd); border-radius: 12px; background: var(--glass-bg); }
+.qchat-card.used { border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.qchat-note { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.qchat-code { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.qchat-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.qchat-used { font-size: 12px; color: var(--ok); }
+.qchat-foreign { font-size: 12.5px; color: var(--muted); padding: 8px 10px; border: 1px dashed var(--glass-brd); border-radius: 10px; }
+.qchat-foot { flex: none; padding: 10px 14px 12px; border-top: 1px solid var(--glass-brd); display: flex; flex-direction: column; gap: 6px; }
+.qchat-hint { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+.qchat-hist { display: flex; align-items: center; gap: 6px; border: 1px solid var(--glass-brd); border-radius: 10px; padding: 2px 6px 2px 2px; }
+.qchat-hist.on { border-color: var(--accent); }
+.qchat-hist-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; text-align: left; padding: 8px 10px; background: transparent; border: 0; box-shadow: none; color: var(--text); cursor: pointer; font-weight: 400; }
+.qchat-hist-main:hover:not(:disabled) { background: var(--glass-2); transform: none; box-shadow: none; }
+.qchat-hist-title { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.qchat-hist-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--muted); }
 
 /* ── Results: collapsible document cards ───────────────────────────────── */
 .mongo-results { display: flex; flex-direction: column; gap: 6px; overflow: auto; min-height: 0; max-height: 58vh; }

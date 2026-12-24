@@ -1,6 +1,6 @@
 // lib/mongoAi.ts — "mô tả bằng lời → query Mongo điền sẵn". Lõi dùng chung cho HAI lối vào:
-//   · ô ✨ ngay trong màn MongoDB › Dữ liệu (components/mongo/AiQueryBar.tsx): ngữ cảnh có sẵn (cụm, db,
-//     collection, field) → hỏi trợ lý MỘT lượt, điền vào tab đang xem, có Hoàn tác;
+//   · nút ✨ Gợi ý query trong màn MongoDB › Dữ liệu (components/AiQueryChat.tsx): hộp thoại chat, ngữ cảnh có
+//     sẵn (cụm, db, collection, field) → trợ lý viết query, bấm "Dùng" mới điền vào tab đang xem, có Hoàn tác;
 //   · Trợ lý AI (lib/aiScreen.ts — hành động mongo_schema / mongo_query): tự khớp tên cụm / db / collection
 //     người hỏi nói, rồi chuyển sang màn MongoDB và mở một TAB QUERY MỚI điền sẵn.
 //
@@ -125,6 +125,12 @@ export function parseAiQuery(input: unknown): MongoAiQuery {
   };
 }
 
+/** Query để HIỆN cho người dùng đọc (thẻ trong hộp thoại gợi ý query). */
+export function aiQueryCode(q: MongoAiQuery): string {
+  if (q.mode === 'aggregate') return `// Aggregate — pipeline\n${q.pipeline}`;
+  return [`// Find — filter\n${q.filter}`, q.sort && `// sort\n${q.sort}`, q.projection && `// projection\n${q.projection}`, `// limit\n${q.limit}`].filter(Boolean).join('\n');
+}
+
 /** Một dòng tả query — cho nhật ký của trợ lý và thông báo trên màn hình. */
 export function describeAiQuery(q: MongoAiQuery): string {
   if (q.mode === 'aggregate') return `aggregate ${q.pipeline.replace(/\s+/g, ' ')}`;
@@ -229,6 +235,9 @@ export const QUERY_RULES = `- Query viết bằng JSON chuẩn (EJSON): ObjectId
 - Lọc / xem document → mode "find" (filter, và nếu cần: projection, sort, limit ≤ 200). Đếm theo nhóm, thống kê, join, biến đổi → mode "aggregate" (pipeline là mảng stage).
 - Chỉ đọc: không $out, $merge, $where, $function, $accumulator.`;
 
+/** Hộp thoại gợi ý query là một CUỘC TRÒ CHUYỆN (components/AiQueryChat.tsx) — dùng chung cho mọi loại database. */
+export const CHAT_RULE = 'Đây là một cuộc trò chuyện: thẻ <hoi_thoai_truoc> (nếu có) là các lượt trước của CHÍNH cuộc gợi ý query này — dòng "Trợ lý:" là query bạn đã viết. Yêu cầu nối tiếp ("thêm…", "bỏ…", "đổi…", "còn … thì sao") là SỬA TRÊN query gần nhất, giữ các điều kiện cũ còn hợp lệ. Nếu yêu cầu chưa đủ rõ để viết (thiếu thông tin không đoán hợp lý được), hoặc người dùng chỉ hỏi / nhờ giải thích chứ không cần query mới: trả {"reply":"câu hỏi lại hoặc câu trả lời ngắn, tiếng Việt"} thay cho query.';
+
 export interface SuggestContext {
   db: string;
   coll: string;
@@ -254,6 +263,7 @@ export function buildSuggestQuestion(ask: string, ctx: SuggestContext): string {
     cur ? `Query đang có trong ô (yêu cầu kiểu "thêm…", "bỏ…", "đổi…" là sửa tiếp query này):\n${cur}` : '',
     `Quy ước:\n${QUERY_RULES}`,
     'Trả lời CHỈ bằng một object JSON, không viết gì khác, không bọc code block:\n{"mode":"find","filter":{},"projection":{},"sort":{},"limit":50,"note":"một câu ngắn: query làm gì, giả định gì"}\nhoặc\n{"mode":"aggregate","pipeline":[{"$match":{}}],"note":"…"}',
+    CHAT_RULE,
     `Yêu cầu của người dùng: ${ask.trim()}`,
   ].filter(Boolean).join('\n\n');
 }

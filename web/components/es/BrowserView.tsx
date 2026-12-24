@@ -46,9 +46,9 @@ import QueryVarsModal from './QueryVarsModal';
 import { loadQueryVars, saveQueryVars, resolveVars, hasRefs, describeStats, prettyResolved, type QueryVar, type VarStat } from '@/lib/esQueryVars';
 import { useTabRefs, listTabRefs, tabQueryVars, tabAliasOf, tabVarNames } from '@/lib/tabVars';
 import { publishTabs, unpublishTabs, MAX_TABS } from '@/lib/queryTabs';
-import AiAskBar from '../AiAskBar';
+import AiQueryButton, { sampleTexts } from '../AiQueryChat';
 import { sampleValuesText } from '@/lib/mongoAi';
-import { buildEsQuestion, extractJson, onAiDraft, parseEsBody } from '@/lib/queryAi';
+import { buildEsQuestion, onAiDraft, parseEsBody, type EsAiQuery } from '@/lib/queryAi';
 import { readLocal, writeLocal } from '@/lib/localKeys';
 import TabVarsButton from '../TabVarsButton';
 import { usePresetSync } from '@/lib/presetSync';
@@ -759,23 +759,28 @@ function BrowserSession({
             {idxTab === 'docs' && (
               <ColSplit storageKey="devbox-es-query-split">
                 <div className="es-querybar">
-                  <AiAskBar
+                  <AiQueryButton<EsAiQuery>
+                    key={selected}
+                    stack="es"
+                    connId={connectionId}
+                    target={selected}
+                    title={`Elasticsearch · ${selected}`}
                     screen="Elastic › Dữ liệu — gợi ý query"
                     placeholder="Mô tả điều cần tìm — vd: log lỗi 1 giờ qua của service payment, đếm theo status"
-                    thing="field"
-                    sampleSource="20 document đầu"
-                    suggest={async (ask, { samples, askModel }) => {
-                      const prev = body;
+                    examples={['Document trong 24 giờ qua, mới nhất trước', 'Đếm số document theo một field trạng thái', 'Tìm document có chứa một từ khoá trong field nội dung']}
+                    texts={sampleTexts('field', '20 document đầu')}
+                    after="Body được điền vào ô, bạn bấm ▶ Search để chạy."
+                    applyLabel="Dùng body này"
+                    buildQuestion={async (ask, samples) => {
                       let sampleText = '';
                       if (samples) {
                         try { sampleText = sampleValuesText((await searchEs(connectionId, selected, { body: '{"size":20}' })).docs); }
                         catch { /* không lấy được mẫu → vẫn gợi ý được bằng mapping */ }
                       }
-                      const raw = await askModel(buildEsQuestion(ask, { index: selected, fields, samples: sampleText, current: prev }));
-                      const q = parseEsBody(extractJson(raw));
-                      setBody(q.body);
-                      return { what: 'body _search', note: q.note, undo: () => setBody(prev) };
+                      return buildEsQuestion(ask, { index: selected, fields, samples: sampleText, current: body });
                     }}
+                    parse={(o) => { const q = parseEsBody(o); return { code: q.body, note: q.note, payload: q }; }}
+                    apply={(q) => { const prev = body; setBody(q.body); return { what: 'body _search', undo: () => setBody(prev) }; }}
                   />
                   <QueryEditor
                     mode="body"

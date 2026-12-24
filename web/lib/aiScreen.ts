@@ -52,7 +52,8 @@ import { getPlugin } from './workspace/plugins';
 import { fetchMongoConnections, findMongo, listMongoCollections, listMongoDatabases, sampleMongoFields } from './mongo';
 import { emitInfraFocus } from './infraFocus';
 import { aiSamplesOn, describeAiQuery, emitMongoDraft, fieldsText, matchName, normName as normDataName, parseAiQuery, sampleValuesText } from './mongoAi';
-import { emitAiDraft, parseEsBody, parsePgSql, pgColumnsText, pgIdent } from './queryAi';
+import { emitAiDraft, parseEsBody, parsePgSql, parseRedisPattern, pgColumnsText, pgIdent, redisKeyShapes, redisShapesText, sampleRedisKeys } from './queryAi';
+import { fetchRedisConnections } from './redis';
 import { esMapping, fetchEsConnections, listEsAliases, listEsIndices, searchEs } from './es';
 import { flattenEsMapping } from './esDsl';
 import { normalizeTarget } from './esTarget';
@@ -75,10 +76,13 @@ export type AiAction =
   | { type: 'es_schema'; conn?: string; index?: string }
   | { type: 'es_query'; conn: string; index: string; query: Record<string, unknown> }
   | { type: 'pg_schema'; conn?: string; db?: string; table?: string }
-  | { type: 'pg_query'; conn: string; db: string; table: string; query: Record<string, unknown> };
+  | { type: 'pg_query'; conn: string; db: string; table: string; query: Record<string, unknown> }
+  /** Redis: xem các DẠNG tên key của một DB, rồi điền một mẫu key vào ô tìm của màn Redis › Dữ liệu. */
+  | { type: 'redis_schema'; conn?: string; db?: number }
+  | { type: 'redis_query'; conn: string; query: Record<string, unknown> };
 
-type DataAction = Extract<AiAction, { type: 'mongo_schema' | 'mongo_query' | 'es_schema' | 'es_query' | 'pg_schema' | 'pg_query' }>;
-const DATA_TYPES = ['mongo_schema', 'mongo_query', 'es_schema', 'es_query', 'pg_schema', 'pg_query'];
+type DataAction = Extract<AiAction, { type: 'mongo_schema' | 'mongo_query' | 'es_schema' | 'es_query' | 'pg_schema' | 'pg_query' | 'redis_schema' | 'redis_query' }>;
+const DATA_TYPES = ['mongo_schema', 'mongo_query', 'es_schema', 'es_query', 'pg_schema', 'pg_query', 'redis_schema', 'redis_query'];
 const isDataAction = (a: AiAction): a is DataAction => DATA_TYPES.includes(a.type);
 
 export type ScrollDir = 'down' | 'up' | 'right' | 'left';
@@ -153,6 +157,15 @@ export function parseAction(raw: string): AiAction | null {
       }
       const { type: _t, conn: _c, db: _d, coll: _k, ...query } = o;
       return { type: 'mongo_query', conn: s(o.conn), db: s(o.db), coll: s(o.coll), query };
+    }
+    if (o.type === 'redis_schema' || o.type === 'redis_query') {
+      const conn = typeof o.conn === 'string' ? o.conn.trim().slice(0, 200) : '';
+      if (o.type === 'redis_schema') {
+        const db = Number(o.db);
+        return { type: 'redis_schema', ...(conn ? { conn } : {}), ...(o.db !== undefined && Number.isInteger(db) && db >= 0 && db <= 15 ? { db } : {}) };
+      }
+      const { type: _t, conn: _c, ...query } = o;
+      return { type: 'redis_query', conn, query };
     }
     if (o.type === 'es_schema' || o.type === 'es_query' || o.type === 'pg_schema' || o.type === 'pg_query') {
       const s = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 300) : '');
@@ -1836,6 +1849,8 @@ export function describeAction(a: AiAction, tabs: AiTab[]): string {
   if (a.type === 'es_query') return `Mở Elastic ${a.conn} › ${a.index} và điền sẵn body _search (chưa chạy)`;
   if (a.type === 'pg_schema') return a.table ? `Xem cột của bảng ${a.table}${a.conn ? ` (PostgreSQL ${a.conn})` : ''}` : `Xem danh sách ${a.conn ? `bảng (PostgreSQL ${a.conn})` : 'kết nối PostgreSQL'}`;
   if (a.type === 'pg_query') return `Mở PostgreSQL ${a.conn} › ${a.table} và điền sẵn câu SQL (chưa chạy)`;
+  if (a.type === 'redis_schema') return a.conn ? `Xem các dạng tên key (Redis ${a.conn}${a.db !== undefined ? `, DB ${a.db}` : ''})` : 'Xem danh sách kết nối Redis';
+  if (a.type === 'redis_query') return `Mở Redis ${a.conn} và tìm key theo mẫu ${typeof a.query.pattern === 'string' ? a.query.pattern.slice(0, 80) : '…'}`;
   if (a.type === 'scroll') {
     const dir = { down: 'xuống', up: 'lên', right: 'sang phải', left: 'sang trái' }[a.direction];
     return `Cuộn ${dir}${a.pages >= 1000 ? ' tới cuối' : a.pages !== 1 ? ` ${a.pages} màn hình` : ''} — ${lastScroll[a.area - 1]?.info.label ?? `vùng #${a.area}`}`;
@@ -2051,9 +2066,38 @@ async function runPgAction(a: Extract<DataAction, { type: 'pg_schema' | 'pg_quer
   return `Đã CHUYỂN màn hình người dùng sang PostgreSQL › ${conn.name} › Dữ liệu và mở một tab query mới cho ${full(t)} (database ${db}), điền sẵn: ${q.sql.replace(/\s+/g, ' ').slice(0, 3000)}\n${afterFill('Run')}`;
 }
 
+async function runRedisAction(a: Extract<DataAction, { type: 'redis_schema' | 'redis_query' }>, host: ActionHost): Promise<string> {
+  const { connections } = await fetchRedisConnections();
+  if (!connections.length) return 'App chưa có kết nối Redis nào (hoặc tab Redis đang tắt). Nói người dùng thêm kết nối ở tab Redis.';
+  const connNames = connections.map((c) => c.name);
+  const connName = a.conn ? matchName(a.conn, connNames) : connections.length === 1 ? connNames[0] : null;
+  const conn = connections.find((c) => c.name === connName);
+  if (!conn) {
+    return `${a.conn ? `Không có (hoặc không rõ) kết nối Redis "${a.conn}".` : 'Chưa nêu kết nối Redis.'} Các kết nối trong app: ${list(connNames)}. Gọi lại với "conn" là ĐÚNG một tên trong danh sách; không rõ người hỏi muốn kết nối nào thì hỏi lại họ.`;
+  }
+  const cluster = conn.mode === 'cluster';
+  if (a.type === 'redis_schema') {
+    const db = cluster ? 0 : a.db ?? 0;
+    const sample = await sampleRedisKeys(conn.id, db);
+    return [
+      `Redis "${conn.name}"${cluster ? ' (cluster — chỉ có DB 0)' : `, DB ${db} (DB 0–15; xem DB khác thì gọi lại với "db")`} — tên thật để dùng trong redis_query: "conn":"${conn.name}".`,
+      // Tên key thật chỉ gửi khi người dùng đã bật "Gửi kèm giá trị mẫu"; giá trị của key không bao giờ gửi.
+      `Các dạng tên key (dạng — kiểu, số key gặp):\n${redisShapesText(redisKeyShapes(sample), sample.length, aiSamplesOn())}`,
+    ].join('\n\n');
+  }
+  let q;
+  try { q = parseRedisPattern(a.query); }
+  catch (e) { return `Mẫu key không hợp lệ: ${(e as Error).message} Sửa rồi gọi lại redis_query.`; }
+  if (!host.tabs.some((t) => t.key === 'redis')) return 'Tab Redis không có trong app này — đưa mẫu key cho người dùng dưới dạng code block.';
+  emitAiDraft('redis', { connId: conn.id, query: q });
+  window.dispatchEvent(new CustomEvent('devbox:open-tab', { detail: 'redis' }));
+  return `Đã CHUYỂN màn hình người dùng sang Redis › ${conn.name} › Dữ liệu${q.db !== null && !cluster ? `, DB ${q.db}` : ''} và điền ${q.exact ? `đúng tên key ${q.pattern} (tra thẳng)` : `mẫu ${q.pattern}`} vào ô tìm; màn hình đang tự quét (SCAN) và liệt kê key khớp — bạn KHÔNG thấy kết quả đó. Giờ viết câu trả lời cuối: mẫu này tìm gì, giả định nào cần họ kiểm; bấm một key trong danh sách để xem giá trị. Đừng nói có bao nhiêu key hay giá trị là gì.`;
+}
+
 async function runDataAction(a: DataAction, host: ActionHost): Promise<string> {
   if (a.type === 'mongo_schema' || a.type === 'mongo_query') return runMongoAction(a, host);
   try {
+    if (a.type === 'redis_schema' || a.type === 'redis_query') return await runRedisAction(a, host);
     return a.type === 'es_schema' || a.type === 'es_query' ? await runEsAction(a, host) : await runPgAction(a, host);
   } catch (e) {
     return `Hành động lỗi: ${(e as Error).message}`;

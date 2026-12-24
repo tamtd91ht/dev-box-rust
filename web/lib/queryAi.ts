@@ -4,10 +4,11 @@
 // phải qua parseEsBody / parsePgSql · mặc định chỉ gửi tên field / cột + kiểu, giá trị mẫu chỉ khi người dùng bật
 // công tắc (dùng CHUNG một công tắc với Mongo — aiSamplesOn).
 //
-// Hai lối vào như Mongo: ô ✨ trong màn Dữ liệu (components/AiAskBar.tsx) và Trợ lý AI (lib/aiScreen.ts — hành
+// Hai lối vào như Mongo: nút ✨ Gợi ý query trong màn Dữ liệu (components/AiQueryChat.tsx) và Trợ lý AI (lib/aiScreen.ts — hành
 // động es_schema / es_query / pg_schema / pg_query).
 
-import { extractJson } from './mongoAi';
+import { CHAT_RULE, extractJson } from './mongoAi';
+import { scanRedis } from './redis';
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const noteOf = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 400) : '');
@@ -87,6 +88,7 @@ export function buildEsQuestion(ask: string, ctx: { index: string; fields: AiFie
     cur ? `Body đang có trong ô (yêu cầu kiểu "thêm…", "bỏ…", "đổi…" là sửa tiếp body này):\n${cur.slice(0, 4000)}` : '',
     `Quy ước:\n${ES_RULES}`,
     'Trả lời CHỈ bằng một object JSON, không viết gì khác, không bọc code block:\n{"body":{"query":{"bool":{"filter":[]}},"sort":[],"size":50},"note":"một câu ngắn: query làm gì, giả định gì"}',
+    CHAT_RULE,
     `Yêu cầu của người dùng: ${ask.trim()}`,
   ].filter(Boolean).join('\n\n');
 }
@@ -162,17 +164,143 @@ export function buildPgQuestion(ask: string, ctx: {
     cur && !isDefault ? `Câu SQL đang có trong ô (yêu cầu kiểu "thêm…", "bỏ…", "đổi…" là sửa tiếp câu này):\n${cur.slice(0, 4000)}` : '',
     `Quy ước:\n${PG_RULES}`,
     'Trả lời CHỈ bằng một object JSON, không viết gì khác, không bọc code block:\n{"sql":"SELECT … FROM \\"schema\\".\\"bang\\" WHERE … LIMIT 50","note":"một câu ngắn: câu SQL làm gì, giả định gì"}',
+    CHAT_RULE,
     `Yêu cầu của người dùng: ${ask.trim()}`,
   ].filter(Boolean).join('\n\n');
 }
 
 export { extractJson };
 
+// ── Redis ────────────────────────────────────────────────────────────────────
+//
+// Redis không có ngôn ngữ truy vấn: màn Dữ liệu tìm key theo MẪU TÊN (SCAN MATCH) và TỰ QUÉT mỗi khi ô tìm đổi
+// (không có nút chạy). Nên ở đây model viết một mẫu key, app điền vào ô tìm và màn hình quét như khi người dùng
+// tự gõ — SCAN theo cursor, chỉ đọc. Không có đường nào cho model chạy lệnh Redis.
+//
+// "Schema" của Redis là CÁCH ĐẶT TÊN KEY. Tên key thật hay chứa id người dùng, số điện thoại, cả token phiên, nên
+// mặc định chỉ gửi DẠNG key đã che phần biến đổi (`session:*:data`); bật "Gửi kèm giá trị mẫu" mới gửi thêm một
+// tên key thật cho mỗi dạng. GIÁ TRỊ của key không bao giờ được gửi.
+
+export interface RedisAiQuery {
+  /** Mẫu glob của SCAN MATCH, hoặc đúng tên một key (exact). */
+  pattern: string;
+  /** Không có wildcard → tra thẳng đúng key (TYPE + TTL), không quét keyspace. */
+  exact: boolean;
+  /** DB cần chuyển sang (0–15); null = giữ DB đang xem. */
+  db: number | null;
+  note: string;
+}
+
+/** Có wildcard glob THẬT không (`*` `?` `[`) — ký tự sau `\` là literal. Cùng luật với RedisWorkspace. */
+export function hasGlob(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '\\') { i++; continue; }
+    if (ch === '*' || ch === '?' || ch === '[') return true;
+  }
+  return false;
+}
+
+export function parseRedisPattern(input: unknown): RedisAiQuery {
+  if (!isObj(input) || typeof input.pattern !== 'string') throw new Error('Thiếu "pattern" (chuỗi).');
+  const pattern = input.pattern.trim();
+  if (!pattern) throw new Error('"pattern" đang trống.');
+  if (pattern.length > 512) throw new Error('Mẫu key quá dài.');
+  if (/[\u0000-\u001f]/.test(pattern)) throw new Error('Mẫu key không được chứa ký tự điều khiển / xuống dòng.');
+  if (/^(keys|scan|get|del|flushdb|flushall|unlink)\s/i.test(pattern)) throw new Error('"pattern" là MẪU TÊN KEY (vd session:*), không phải lệnh Redis.');
+  const n = Number(input.db);
+  const db = input.db !== undefined && input.db !== null && input.db !== '' && Number.isInteger(n) && n >= 0 && n <= 15 ? n : null;
+  return { pattern, exact: !hasGlob(pattern), db, note: noteOf(input.note) };
+}
+
+export interface RedisKeyLike { key: string; type: string; ttl: number }
+export interface RedisKeyShape { shape: string; count: number; types: string[]; ttl: boolean; example: string }
+
+/** Đoạn tên key trông như phần BIẾN ĐỔI (id, uuid, hash, token, email, số điện thoại). */
+const isVarSeg = (s: string) => /^\d+$/.test(s)
+  || /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(s)
+  || /^[0-9a-f]{12,}$/i.test(s)
+  || s.length > 24
+  || (/\d/.test(s) && s.length >= 8)
+  || s.includes('@');
+
+/**
+ * Gom tên key thành các DẠNG: tách theo `:` `|` `/`, đoạn trông như id → `*`; ở một vị trí mà có quá nhiều giá trị
+ * chữ khác nhau (tên tenant, tên người…) thì cũng gộp thành `*`. Vừa là cách che dữ liệu, vừa để danh sách đủ ngắn
+ * cho model đọc.
+ */
+export function redisKeyShapes(keys: RedisKeyLike[]): RedisKeyShape[] {
+  const rows = keys.map((k) => ({ k, segs: k.key.split(/([:|/])/).map((s, i) => (i % 2 === 0 && isVarSeg(s) ? '*' : s)) }));
+  const walk = (group: typeof rows, idx: number) => {
+    const literals = new Set(group.map((r) => r.segs[idx]).filter((s) => s !== undefined && s !== '*'));
+    // Đoạn đầu là không gian tên (namespace) — chính nó là "schema" nên cho phép nhiều hơn.
+    if (literals.size > (idx === 0 ? 40 : 6)) for (const r of group) if (r.segs[idx] !== undefined) r.segs[idx] = '*';
+    const by = new Map<string, typeof rows>();
+    for (const r of group) {
+      if (r.segs.length <= idx + 2) continue;
+      const key = r.segs[idx] ?? '';
+      by.set(key, [...(by.get(key) ?? []), r]);
+    }
+    for (const sub of by.values()) walk(sub, idx + 2);
+  };
+  walk(rows, 0);
+  const out = new Map<string, RedisKeyShape>();
+  for (const r of rows) {
+    const shape = r.segs.join('');
+    const cur = out.get(shape) ?? { shape, count: 0, types: [], ttl: false, example: r.k.key };
+    cur.count += 1;
+    if (!cur.types.includes(r.k.type)) cur.types.push(r.k.type);
+    if (r.k.ttl >= 0) cur.ttl = true;
+    out.set(shape, cur);
+  }
+  return [...out.values()].sort((a, b) => b.count - a.count).slice(0, 80);
+}
+
+/** `withExamples` = người dùng đã bật "Gửi kèm giá trị mẫu" → kèm MỘT tên key thật cho mỗi dạng. */
+export function redisShapesText(shapes: RedisKeyShape[], sampled: number, withExamples: boolean): string {
+  if (!shapes.length) return '(DB này không có key nào trong mẫu quét — đừng bịa tên key, hỏi lại người dùng)';
+  const lines = shapes.map((s) => `${s.shape} — ${s.types.join('/')}${s.ttl ? ', có TTL' : ''}, ×${s.count}${withExamples ? ` (vd: ${s.example.slice(0, 120)})` : ''}`);
+  return `${lines.join('\n')}\n(gom từ ${sampled} key lấy mẫu — có thể còn dạng khác chưa gặp; "*" là phần biến đổi đã che)`;
+}
+
+/** Lấy mẫu tên key của một DB bằng SCAN (không KEYS): vài vòng đầu, đủ để thấy cách đặt tên. */
+export async function sampleRedisKeys(connId: string, db: number): Promise<RedisKeyLike[]> {
+  const out: RedisKeyLike[] = [];
+  let cursor = '0';
+  for (let i = 0; i < 5; i++) {
+    const r = await scanRedis(connId, db, '*', cursor, 300);
+    out.push(...r.keys);
+    cursor = r.cursor;
+    if (cursor === '0' || out.length >= 1200) break;
+  }
+  return out;
+}
+
+export const REDIS_RULES = `- Redis không có ngôn ngữ truy vấn: màn Dữ liệu chỉ TÌM KEY THEO MẪU TÊN (glob của SCAN MATCH): "*" = nhiều ký tự, "?" = một ký tự, "[abc]" = một trong các ký tự; ký tự đặc biệt cần hiểu nguyên văn thì thêm "\\" phía trước. "pattern" là mẫu tên key — KHÔNG phải lệnh (không KEYS, SCAN, GET…).
+- Dựa vào các dạng key bên trên: "*" trong dạng key là phần biến đổi (id, tên tenant…). Người hỏi nêu giá trị cụ thể (id, tên) thì đặt nó vào đúng vị trí; không nêu thì để "*".
+- Biết CHÍNH XÁC tên một key thì trả nguyên tên, không wildcard — app tra thẳng key đó, không quét keyspace.
+- Không lọc được theo GIÁ TRỊ, TTL hay kiểu của key: yêu cầu cần những thứ đó thì viết mẫu tên gần nhất và nói rõ trong "note" phần nào người dùng phải tự xem.
+- Không có dạng key nào khớp điều người hỏi mô tả thì chọn dạng gần nhất và NÓI RÕ giả định trong "note".`;
+
+export function buildRedisQuestion(ask: string, ctx: { db: number; cluster: boolean; shapes: string; current: string }): string {
+  return [
+    'Việc của bạn lúc này: viết MỘT mẫu tên key Redis theo yêu cầu bên dưới. App sẽ điền mẫu vào ô tìm của màn Redis › Dữ liệu; màn hình tự quét (SCAN) và liệt kê các key khớp.',
+    ctx.cluster ? 'Kết nối là Redis Cluster (chỉ có DB 0).' : `Đang xem DB ${ctx.db} (DB 0–15; chỉ đổi DB khi người hỏi nói rõ).`,
+    `Các dạng tên key trong DB này (dạng — kiểu, số key gặp):\n${ctx.shapes}`,
+    ctx.current && ctx.current !== '*' ? `Mẫu đang tìm: ${ctx.current.slice(0, 300)}` : '',
+    `Quy ước:\n${REDIS_RULES}`,
+    `Trả lời CHỈ bằng một object JSON, không viết gì khác, không bọc code block:\n{"pattern":"session:*","note":"một câu ngắn: mẫu này tìm gì, giả định gì"}${ctx.cluster ? '' : '\n(thêm "db": <số> chỉ khi cần chuyển DB)'}`,
+    CHAT_RULE,
+    `Yêu cầu của người dùng: ${ask.trim()}`,
+  ].filter(Boolean).join('\n\n');
+}
+
 // ── Trợ lý → màn Dữ liệu: bản nháp chờ (như emitMongoDraft của lib/mongoAi.ts) ─
 
 export type EsAiDraft = { connId: string; index: string; query: EsAiQuery };
 export type PgAiDraft = { connId: string; db: string; schema: string; table: string; query: PgAiQuery };
-interface DraftMap { es: EsAiDraft; pg: PgAiDraft }
+export type RedisAiDraft = { connId: string; query: RedisAiQuery };
+interface DraftMap { es: EsAiDraft; pg: PgAiDraft; redis: RedisAiDraft }
 
 const DRAFT_EVENT = 'devbox:query-ai-draft';
 const pending: { [K in keyof DraftMap]?: DraftMap[K] } = {};
@@ -183,12 +311,13 @@ export function emitAiDraft<K extends keyof DraftMap>(stack: K, d: DraftMap[K]):
   window.dispatchEvent(new CustomEvent(DRAFT_EVENT));
 }
 
-/** Màn Dữ liệu của một kết nối nghe bản nháp gửi tới ĐÚNG kết nối đó; bản đang chờ được giao ngay lúc đăng ký. */
-export function onAiDraft<K extends keyof DraftMap>(stack: K, connId: string, cb: (d: DraftMap[K]) => void): () => void {
+/** Màn Dữ liệu của một kết nối nghe bản nháp gửi tới ĐÚNG kết nối đó; bản đang chờ được giao ngay lúc đăng ký.
+ *  `connId` null = nhận của mọi kết nối (Redis: một workspace cho mọi cụm, tự chuyển cụm khi nhận). */
+export function onAiDraft<K extends keyof DraftMap>(stack: K, connId: string | null, cb: (d: DraftMap[K]) => void): () => void {
   if (typeof window === 'undefined') return () => {};
   const take = () => {
     const d = pending[stack];
-    if (!d || d.connId !== connId) return;
+    if (!d || (connId !== null && d.connId !== connId)) return;
     delete pending[stack];
     cb(d);
   };

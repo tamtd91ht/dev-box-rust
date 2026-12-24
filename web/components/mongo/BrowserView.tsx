@@ -70,8 +70,8 @@ import SessionHistory from '../SessionHistory';
 import { recordSession, short, type MongoSession } from '@/lib/sessionHistory';
 import QueryTabBar from '../QueryTabBar';
 import { MAX_TABS, useQueryTabs } from '@/lib/queryTabs';
-import AiQueryBar from './AiQueryBar';
-import { onMongoDraft, type MongoAiQuery } from '@/lib/mongoAi';
+import AiQueryButton, { sampleTexts } from '../AiQueryChat';
+import { aiQueryCode, buildSuggestQuestion, onMongoDraft, parseAiQuery, sampleValuesText, type MongoAiQuery } from '@/lib/mongoAi';
 import { useTextareaTimeInsert } from '@/components/TimeInsert';
 import ResultBox, { ExpandButton, useResultExpand } from '../ResultBox';
 import { alertDialog, confirmDialog, promptDialog } from '@/lib/dialog';
@@ -931,17 +931,34 @@ function BrowserViewInner({
                     <button className={queryMode === 'aggregate' ? 'on' : ''} onClick={() => setQueryMode('aggregate')}>Aggregate</button>
                   </div>
 
-                  <AiQueryBar
-                    key={activeId}
-                    connectionId={connectionId}
-                    db={selected.db}
-                    coll={selected.coll}
-                    fields={fields}
-                    current={{ mode: queryMode, filter, projection, sort, limit, pipeline }}
-                    onApply={(q) => { patch(aiSeed(q)); setJsonError(null); }}
-                    onRestore={(prev) => {
-                      patch({ queryMode: prev.mode, filter: prev.filter, projection: prev.projection, sort: prev.sort, limit: prev.limit, pipeline: prev.pipeline });
-                      setJsonError(null);
+                  <AiQueryButton<MongoAiQuery>
+                    key={`${activeId}/${selected.db}.${selected.coll}`}
+                    stack="mongo"
+                    connId={connectionId}
+                    target={`${selected.db}.${selected.coll}`}
+                    title={`MongoDB · ${selected.db}.${selected.coll}`}
+                    screen="MongoDB › Dữ liệu — gợi ý query"
+                    placeholder="Mô tả điều cần tìm — vd: tenant đang hoạt động, tạo trong 30 ngày qua, mới nhất trước"
+                    examples={['Các document tạo trong 7 ngày qua, mới nhất trước', 'Đếm số document theo trạng thái', '10 document cập nhật gần đây nhất, chỉ lấy vài field chính']}
+                    texts={sampleTexts('field', '20 document đầu')}
+                    after="Query được điền vào ô, bạn bấm ▶ để chạy."
+                    applyLabel="Dùng query này"
+                    buildQuestion={async (ask, samples) => {
+                      let sampleText = '';
+                      if (samples) {
+                        try { sampleText = sampleValuesText((await findMongo(connectionId, selected.db, selected.coll, { filter: '{}', projection: '', sort: '', limit: 20, skip: 0 })).docs); }
+                        catch { /* không lấy được mẫu → vẫn gợi ý được bằng tên field */ }
+                      }
+                      return buildSuggestQuestion(ask, {
+                        db: selected.db, coll: selected.coll, fields: fields.map((f) => ({ path: f.path, type: f.type })), samples: sampleText,
+                        current: { mode: queryMode, filter, projection, sort, pipeline },
+                      });
+                    }}
+                    parse={(o) => { const q = parseAiQuery(o); return { code: aiQueryCode(q), note: q.note, payload: q }; }}
+                    apply={(q) => {
+                      const prev = { queryMode, filter, projection, sort, limit, pipeline };
+                      patch(aiSeed(q)); setJsonError(null);
+                      return { what: q.mode === 'aggregate' ? 'pipeline (Aggregate)' : 'filter (Find)', undo: () => { patch(prev); setJsonError(null); } };
                     }}
                   />
 

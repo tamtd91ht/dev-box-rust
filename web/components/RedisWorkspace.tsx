@@ -37,6 +37,10 @@ import { useSplit } from '@/lib/useSplit';
 import Splitter from './Splitter';
 import { useConnRailCollapse, CollapsedConnRail, RailHideButton } from './ConnRailCollapse';
 import { confirmDialog } from '@/lib/dialog';
+import AiQueryButton from './AiQueryChat';
+import {
+  buildRedisQuestion, onAiDraft, parseRedisPattern, redisKeyShapes, redisShapesText, sampleRedisKeys, type RedisAiQuery,
+} from '@/lib/queryAi';
 
 const LAST_CONN_KEY = 'redis.lastConn';
 /** Keys fetched per SCAN round. */
@@ -353,6 +357,42 @@ export default function RedisWorkspace() {
     }
     setDb(0);
     // The DB reset below (db → 0) also clears the browsing panel, so nothing else here.
+  }, [activeId]);
+
+  // ── Mẫu key do trợ lý viết (lib/queryAi.ts) ─────────────────────────────────
+  /** Điền mẫu vào ô tìm (+ đổi DB nếu trợ lý nêu). Ô tìm đổi → effect auto-scan bên dưới tự quét, như khi gõ tay. */
+  const applyAi = useCallback((q: RedisAiQuery, cluster: boolean) => {
+    setView('data');
+    if (q.db !== null && !cluster) setDb(q.db);
+    const all = q.pattern === '*'; // "tất cả key" = ô tìm trống
+    setExact(!all && q.exact);
+    setRawPattern(!all && !q.exact);
+    setQuery(all ? '' : q.pattern);
+    setSelectedKey(null);
+  }, []);
+  /** Mẫu trợ lý gửi tới một cụm KHÁC cụm đang xem: chờ đổi cụm xong (effect reset DB ở trên chạy trước) rồi mới điền. */
+  const pendingAi = useRef<RedisAiQuery | null>(null);
+  useEffect(() => {
+    if (!connections.length) return;
+    return onAiDraft('redis', null, (d) => {
+      const c = connections.find((x) => x.id === d.connId);
+      if (!c) return;
+      if (activeIdRef.current === d.connId) {
+        applyAi(d.query, c.mode === 'cluster');
+        flash(`✨ Trợ lý đã điền mẫu key ${d.query.pattern}`);
+      } else {
+        pendingAi.current = d.query;
+        setActiveId(d.connId);
+      }
+    });
+  }, [connections, applyAi, flash]);
+  useEffect(() => {
+    const q = pendingAi.current;
+    if (!q || !activeId) return;
+    pendingAi.current = null;
+    applyAi(q, connections.find((c) => c.id === activeId)?.mode === 'cluster');
+    flash(`✨ Trợ lý đã điền mẫu key ${q.pattern}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId]);
 
   // Monitor bấm "↗ Mở …" → chọn ĐÚNG CỤM đang báo (lib/infraFocus).
@@ -864,6 +904,47 @@ export default function RedisWorkspace() {
             <div style={{ display: view === 'data' ? 'contents' : 'none' }}>
             {/* Live monitor (INFO 30s) — collapsed by default, per-node when cluster. */}
             <MonitorStrip connectionId={activeConn.id} />
+
+            {/* ✨ Mô tả → mẫu key (lib/queryAi.ts). Điền vào ô tìm bên dưới; màn hình tự quét như khi gõ tay. */}
+            <div style={{ marginTop: 12 }}>
+              <AiQueryButton<RedisAiQuery>
+                key={`${activeConn.id}/${db}`}
+                stack="redis"
+                connId={activeConn.id}
+                target={`db${db}`}
+                title={`Redis · ${activeConn.name} · DB ${db}`}
+                screen="Redis › Dữ liệu — gợi ý mẫu key"
+                placeholder="Mô tả key cần tìm — vd: session của tenant acme, cache profile của user 123"
+                examples={['Các key session', 'Key cache của một user cụ thể (nêu id)', 'Các key cấu hình']}
+                texts={{
+                  off: 'Chỉ gửi DẠNG tên key đã che phần id (vd session:*:data) — không gửi tên key thật, không gửi giá trị.',
+                  on: 'Đang gửi: dạng tên key + một tên key thật cho mỗi dạng (không gửi giá trị).',
+                  title: 'TẮT (mặc định): trợ lý chỉ nhận các DẠNG tên key của DB này, phần trông như id / token / email đã thay bằng "*".\nBẬT: gửi thêm MỘT tên key thật cho mỗi dạng (tên key có thể chứa id, số điện thoại, token).\nGiá trị của key không bao giờ được gửi. Công tắc dùng chung cho MongoDB, Elasticsearch, PostgreSQL, Redis và cả Trợ lý AI.',
+                }}
+                after="Mẫu được điền vào ô tìm và màn hình tự quét (SCAN)."
+                applyLabel="Tìm theo mẫu này"
+                buildQuestion={async (ask, samples) => {
+                  const sample = await sampleRedisKeys(activeConn.id, db);
+                  return buildRedisQuestion(ask, {
+                    db, cluster: isClusterActive, current: match,
+                    shapes: redisShapesText(redisKeyShapes(sample), sample.length, samples),
+                  });
+                }}
+                parse={(o) => {
+                  const q = parseRedisPattern(o);
+                  return { code: `${q.pattern}${q.db !== null && !isClusterActive ? `\n// DB ${q.db}` : ''}`, note: q.note, payload: q };
+                }}
+                apply={(q) => {
+                  const prev = { query, exact, rawPattern, db };
+                  applyAi(q, isClusterActive);
+                  return {
+                    what: `mẫu key ${q.pattern}`,
+                    state: q.exact ? 'đang tra đúng key này' : 'màn hình đang quét theo mẫu này',
+                    undo: () => { setDb(prev.db); setQuery(prev.query); setExact(prev.exact); setRawPattern(prev.rawPattern); setSelectedKey(null); },
+                  };
+                }}
+              />
+            </div>
 
             {/* Search bar — pattern + DB; SCAN runs automatically (debounced), no button. */}
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 12 }}>
