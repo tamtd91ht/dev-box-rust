@@ -163,5 +163,56 @@ const fetch = async (jn: AggJoin, keys: unknown[], ctx: { tops: string[] }) => {
   assert.deepEqual(await roundOf('"a-b-c".replaceFirst("-", "+") + "x".repeat(2) + "Ab".compareToIgnoreCase("aB")'), ['a+b-cxx0', 'a+b-cxx0']);
   assert.deepEqual(await roundOf('Boolean.parseBoolean("TRUE") && Integer.parseInt("12") == 12 && Double.isNaN(Double.parseDouble("x"))'), [true, true]);
 
+  // ── Dòng tổng ──
+  {
+    const { aggColumnSum, aggTotals, buildAggsXlsx, TOTAL_LABEL } = await import('../lib/esAggsXlsx');
+    // 2 tháng × 2 tenant: cột "month_total" là của cấp cha (lặp trên 2 dòng con) → chỉ cộng một lần mỗi tháng.
+    const st = {
+      name: 'byTime', levels: 3, notes: [],
+      columns: [
+        { id: 'm', header: 'Tháng', kind: 'key' as const, level: 1 },
+        { id: 'mt', header: 'Tổng tháng', kind: 'metric' as const, level: 1 },
+        { id: 't', header: 'Tenant', kind: 'key' as const, level: 2 },
+        { id: 'c', header: 'Cước', kind: 'metric' as const, level: 2 },
+        { id: 'mix', header: 'Lẫn', kind: 'metric' as const, level: 2 },
+      ],
+      rows: [
+        { cells: { m: '09/2026', mt: 300, t: 'a', c: 100.1, mix: 1 }, groups: [0, 1, 11] },
+        { cells: { m: '09/2026', mt: 300, t: 'b', c: 200.2, mix: 'x' }, groups: [0, 1, 12] },
+        { cells: { m: '10/2026', mt: 50, t: 'a', c: null, mix: 2 }, groups: [0, 2, 21] },
+        { cells: { m: '10/2026', mt: 50, t: 'c', c: 50, mix: 3 }, groups: [0, 2, 22] },
+      ],
+    };
+    assert.equal(aggColumnSum(st, st.columns[1]), 350, 'cột cấp cha: mỗi nhóm cộng một lần (300 + 50), không phải 700');
+    assert.equal(aggColumnSum(st, st.columns[3]), 350.3, 'ô rỗng bỏ qua, không có đuôi sai số');
+    assert.equal(aggColumnSum(st, st.columns[4]), null, 'có ô chữ → không phải cột số');
+    assert.equal(aggColumnSum(st, st.columns[0]), null, 'cột chữ');
+    assert.deepEqual(aggTotals(st, ['m', 'mt', 'c', 'mix']), { mt: 350, c: 350.3 }, 'cột không phải số bị bỏ qua');
+
+    const cols = st.columns.map((c) => ({ id: c.id, header: c.header }));
+    const ExcelJS = (await import('exceljs')).default;
+    const read = async (totals?: Record<string, number>) => {
+      const blob = await buildAggsXlsx({ title: 'T', target: 'idx', merge: true }, [{ table: st, columns: cols, totals }]);
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(await blob.arrayBuffer());
+      return wb.worksheets[0];
+    };
+    const ws = await read({ c: 350.3 });
+    const last = ws.getRow(ws.rowCount); // tiêu đề 1-2, trống 3, header 4, dữ liệu 5-8, tổng 9
+    assert.equal(ws.rowCount, 9);
+    assert.equal(last.getCell(1).value, TOTAL_LABEL);
+    assert.equal(last.getCell(4).value, 350.3);
+    assert.equal(last.getCell(1).isMerged && last.getCell(3).isMerged, true, 'nhãn gộp các ô trước cột tổng đầu tiên');
+    assert.equal(last.getCell(5).value ?? '', '', 'cột không cộng để trống');
+    for (const k of [1, 4, 5]) {
+      const cell = last.getCell(k);
+      assert.equal(cell.font?.bold, true);
+      assert.equal(cell.font?.color?.argb, 'FFC00000', 'chữ đỏ');
+      assert.equal((cell.fill as { fgColor?: { argb?: string } }).fgColor?.argb, 'FFD9D9D9', 'nền xám');
+    }
+    assert.equal((await read()).rowCount, 8, 'không bật → không có dòng tổng');
+    assert.equal((await read({})).rowCount, 8, 'không cột nào cộng được → không có dòng tổng');
+  }
+
   console.log('check-es-aggs-join: OK');
 })().catch((e) => { console.error(e); process.exit(1); });

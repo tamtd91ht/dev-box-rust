@@ -3,12 +3,48 @@
 // như một bảng phân cấp; tắt thì lặp lại giá trị trên từng dòng — tiện lọc / pivot.
 // Kiểu dáng (màu, font, khổ in) theo buildReportXlsx của lib/mongoReport để các file xuất trông như một bộ.
 
-import { mergeRuns, type AggTable } from './esAggsFlatten';
+import { mergeRuns, type AggColumn, type AggTable } from './esAggsFlatten';
 
 export interface AggExportBlock {
   table: AggTable;
   /** Cột được chọn, theo thứ tự hiển thị, kèm tên cột đã sửa. */
   columns: Array<{ id: string; header: string }>;
+  /** Dòng tổng cuối bảng: id cột → tổng. Không có / rỗng = không thêm dòng tổng. */
+  totals?: Record<string, number>;
+}
+
+export const TOTAL_LABEL = 'Tổng cộng';
+
+/**
+ * Tổng của một cột, hoặc null nếu cột KHÔNG phải dạng số (có ô nào khác rỗng mà không phải số, hoặc toàn ô rỗng).
+ * Giá trị của cột cấp cha lặp lại trên mọi dòng con của cùng một nhóm — chỉ cộng MỘT lần cho mỗi nhóm, nếu không tổng
+ * của "Sản lượng tháng" sẽ bị nhân theo số dòng con.
+ */
+export function aggColumnSum(table: AggTable, col: Pick<AggColumn, 'id' | 'level'>): number | null {
+  let sum = 0;
+  let n = 0;
+  table.rows.forEach((row, i) => {
+    const g = row.groups[col.level];
+    if (i > 0 && g !== undefined && table.rows[i - 1].groups[col.level] === g) return;
+    const v = row.cells[col.id];
+    if (v === null || v === undefined || v === '') return;
+    if (typeof v !== 'number' || !Number.isFinite(v)) { n = Number.NaN; return; }
+    sum += v;
+    n += 1;
+  });
+  if (!(n > 0)) return null;
+  return Math.round(sum * 1e6) / 1e6; // bỏ đuôi sai số dấu phẩy động (0.1 + 0.2)
+}
+
+/** Tổng cho các cột được chọn — cột không phải số thì bỏ qua (không có trong kết quả). */
+export function aggTotals(table: AggTable, colIds: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const id of colIds) {
+    const col = table.columns.find((c) => c.id === id);
+    const t = col ? aggColumnSum(table, col) : null;
+    if (t !== null) out[id] = t;
+  }
+  return out;
 }
 
 export interface AggXlsxMeta {
@@ -26,6 +62,9 @@ const C_BLOCK_FONT = 'FF1F6F8B';
 const C_BAND_FILL = 'FFF3F7F9';
 const C_BORDER = 'FFD5DEE2';
 const C_NOTE_FONT = 'FF8A6D3B';
+const C_TOTAL_FONT = 'FFC00000';
+const C_TOTAL_FILL = 'FFD9D9D9';
+const C_TOTAL_LINE = 'FF7F7F7F';
 
 const NUMFMT_INT = '#,##0';
 const NUMFMT_DEC = '#,##0.00##';
@@ -147,6 +186,32 @@ export async function buildAggsXlsx(meta: AggXlsxMeta, blocks: AggExportBlock[])
 
     r += table.rows.length;
     if (table.rows.length) lastDataRow = r - 1;
+    // Dòng tổng: đậm, chữ đỏ, nền xám, kẻ đậm phía trên; nhãn "Tổng cộng" gộp các ô đứng trước cột tổng đầu tiên.
+    const totals = block.totals ?? {};
+    const firstSum = columns.findIndex((c) => totals[c.id] !== undefined);
+    if (table.rows.length && firstSum >= 0) {
+      const xr = ws.getRow(r);
+      columns.forEach((c, i) => {
+        const cell = xr.getCell(i + 1);
+        const t = totals[c.id];
+        if (t !== undefined) {
+          cell.value = t;
+          cell.numFmt = Number.isInteger(t) ? NUMFMT_INT : NUMFMT_DEC;
+          cell.alignment = { vertical: 'middle', horizontal: 'right' };
+          track(i, t.toLocaleString('en-US').length + 1);
+        } else {
+          cell.value = i === 0 ? TOTAL_LABEL : '';
+          cell.alignment = { vertical: 'middle', horizontal: i === 0 ? 'left' : 'center' };
+        }
+        cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: C_TOTAL_FONT } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: C_TOTAL_FILL } };
+        cell.border = { ...border, top: { style: 'medium' as const, color: { argb: C_TOTAL_LINE } }, bottom: { style: 'medium' as const, color: { argb: C_TOTAL_LINE } } };
+      });
+      if (firstSum > 1) ws.mergeCells(r, 1, r, firstSum);
+      if (firstSum > 0) track(0, TOTAL_LABEL.length);
+      xr.height = 20;
+      r += 1;
+    }
     if (!table.rows.length) {
       ws.getCell(r, 1).value = '(không có bucket nào)';
       ws.getCell(r, 1).font = { name: 'Calibri', size: 10, italic: true, color: { argb: C_SUB_FONT } };

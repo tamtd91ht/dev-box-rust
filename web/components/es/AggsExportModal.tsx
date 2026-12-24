@@ -15,7 +15,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { bucketIdOf, flattenAggs, mergeRuns, underBucket, type AggColumn, type AggTable } from '@/lib/esAggsFlatten';
-import { buildAggsXlsx, type AggExportBlock } from '@/lib/esAggsXlsx';
+import { aggColumnSum, aggTotals, buildAggsXlsx, TOTAL_LABEL, type AggExportBlock } from '@/lib/esAggsXlsx';
 import { reportFilename } from '@/lib/mongoReport';
 import { pickSaveTarget } from '@/lib/saveFile';
 import { fmtCount } from '@/lib/es';
@@ -50,8 +50,10 @@ interface ColPref {
   time?: TimeOpts;
   /** Hàm kiểu Java chạy trên giá trị đang có của ô (sau đổi thời gian) — lib/cellFnCore. */
   fn?: AggColFn;
+  /** Có cộng cột này ở dòng tổng không — bỏ trống = mặc định theo loại cột (chỉ số / doc_count: có). */
+  sum?: boolean;
 }
-interface Prefs { merge?: boolean; cols?: Record<string, Record<string, ColPref>>; joins?: AggJoin[] }
+interface Prefs { merge?: boolean; /** Thêm dòng tổng ở cuối mỗi bảng. */ sum?: boolean; cols?: Record<string, Record<string, ColPref>>; joins?: AggJoin[] }
 
 const PREF_KEY = (target: string) => `es-aggs-export:${target}`;
 function loadPrefs(target: string): Prefs {
@@ -62,6 +64,9 @@ function savePrefs(target: string, p: Prefs) {
 }
 
 const PREVIEW_ROWS = 12;
+
+/** Cột này có được cộng ở dòng tổng không: người dùng chọn thì theo đó, chưa chọn thì cột số liệu có, cột nhóm / nối không. */
+const sumWanted = (c: Pick<AggColumn, 'kind'>, p?: ColPref) => p?.sum ?? (c.kind === 'metric' || c.kind === 'count');
 
 const KIND_LABEL: Record<AggColumn['kind'], string> = { key: 'nhóm', count: 'doc_count', metric: 'chỉ số', join: 'nối bảng' };
 
@@ -210,12 +215,14 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
     : timed;
 
   const blocks = useMemo<AggExportBlock[]>(() => finalTables
-    .map((t) => ({
-      table: t,
-      columns: t.columns
-        .filter((c) => !(prefs.cols?.[t.name]?.[c.id]?.off))
-        .map((c) => ({ id: c.id, header: prefs.cols?.[t.name]?.[c.id]?.header?.trim() || c.header })),
-    })), [finalTables, prefs]);
+    .map((t) => {
+      const shown = t.columns.filter((c) => !(prefs.cols?.[t.name]?.[c.id]?.off));
+      return {
+        table: t,
+        columns: shown.map((c) => ({ id: c.id, header: prefs.cols?.[t.name]?.[c.id]?.header?.trim() || c.header })),
+        totals: prefs.sum ? aggTotals(t, shown.filter((c) => sumWanted(c, prefs.cols?.[t.name]?.[c.id])).map((c) => c.id)) : undefined,
+      };
+    }), [finalTables, prefs]);
 
   const totalRows = blocks.reduce((n, b) => n + b.table.rows.length, 0);
   const emptyBlock = blocks.find((b) => b.columns.length === 0);
@@ -288,6 +295,15 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                 </button>
               </div>
             </div>
+
+            <label className="xchk" title={'Thêm MỘT dòng ở cuối mỗi bảng, cộng các cột dạng số: in đậm, chữ đỏ, nền xám.\n'
+              + 'Chọn cột cần cộng bằng nút Σ ở từng cột (mục "Cột"). Cột không phải số thì tự bỏ qua.\n'
+              + 'Cột của nhóm cha (giá trị lặp lại trên các dòng con) chỉ được cộng một lần cho mỗi nhóm.'}>
+              <input type="checkbox" checked={!!prefs.sum} disabled={busy}
+                onChange={(e) => updatePrefs((p) => ({ ...p, sum: e.target.checked }))} />
+              <b>Σ Thêm dòng tổng ở cuối bảng</b>
+              <span className="xhint">{prefs.sum ? '— mặc định cộng các cột chỉ số / doc_count; đổi bằng nút Σ ở từng cột' : '— cộng các cột dạng số, in đậm · đỏ · nền xám'}</span>
+            </label>
 
             <AggJoinEditor joins={shownJoins} keyOptions={keyOptions} disabled={busy}
               setJoins={(next) => setJoins([...joins.filter((j) => !sel.has(aggOf(j))), ...next])}
@@ -387,6 +403,17 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                             <button className={`chip-btn export-fillbtn${p.fn?.code.trim() ? ' on' : ''}`} disabled={busy || p.off || gone} aria-expanded={fOpen}
                               title={p.fn?.code.trim() ? 'Cột đang có hàm — bấm để sửa' : 'Viết hàm (kiểu Java) nhận giá trị đang có của ô và trả giá trị mới, vd. v.toUpperCase() hoặc date(v, "MM/yyyy")'}
                               onClick={() => setFnOpen(fOpen ? null : tKey)}>ƒ</button>
+                            {prefs.sum && (() => {
+                              const fc = table.columns.find((tc) => tc.id === c.id);
+                              const numeric = !!fc && aggColumnSum(table, fc) !== null;
+                              const on = numeric && sumWanted(c, p);
+                              return (
+                                <button className={`chip-btn${on ? ' on' : ''}`} disabled={busy || p.off || gone || !numeric} aria-pressed={on}
+                                  title={!numeric ? 'Cột này không phải dạng số — không cộng được, bỏ qua ở dòng tổng'
+                                    : on ? 'Đang cộng cột này ở dòng tổng — bấm để bỏ' : 'Cộng cột này ở dòng tổng'}
+                                  onClick={() => setColPref(table.name, c.id, { sum: !on })}>Σ</button>
+                              );
+                            })()}
                             <span className={`aggx-kind ${c.kind}`}>{KIND_LABEL[c.kind]}{c.level > 0 ? ` · cấp ${c.level}` : ''}</span>
                           </div>
                           {fOpen && (
@@ -439,7 +466,7 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                     </div>
                   )}
 
-                  <Preview table={table} columns={columns} merge={merge} />
+                  <Preview table={table} columns={columns} merge={merge} totals={blocks.find((b) => b.table.name === table.name)?.totals} />
                   {table.notes.map((n) => <p key={n} className="xhint">ⓘ {n}</p>)}
                 </div>
               );
@@ -467,7 +494,7 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
 }
 
 /** Xem trước vài dòng đầu — gộp ô bằng rowSpan y như file Excel sẽ ra. */
-function Preview({ table, columns, merge }: { table: AggTable; columns: AggExportBlock['columns']; merge: boolean }) {
+function Preview({ table, columns, merge, totals }: { table: AggTable; columns: AggExportBlock['columns']; merge: boolean; totals?: Record<string, number> }) {
   const rows = table.rows.slice(0, PREVIEW_ROWS);
   const info = columns.map((c) => table.columns.find((tc) => tc.id === c.id)!);
 
@@ -507,6 +534,19 @@ function Preview({ table, columns, merge }: { table: AggTable; columns: AggExpor
             </tr>
           ))}
         </tbody>
+        {(() => {
+          // Dòng tổng như trong file: nhãn gộp các ô đứng trước cột tổng đầu tiên. Tổng là của TOÀN BỘ dòng, không chỉ phần xem trước.
+          const first = totals ? columns.findIndex((c) => totals[c.id] !== undefined) : -1;
+          if (!totals || first < 0 || !table.rows.length) return null;
+          return (
+            <tfoot>
+              <tr className="aggx-total">
+                {first > 0 && <td colSpan={first}>{TOTAL_LABEL}</td>}
+                {columns.slice(first).map((c) => <td key={c.id} style={{ textAlign: 'right' }}>{totals[c.id] !== undefined ? fmtCell(totals[c.id]) : ''}</td>)}
+              </tr>
+            </tfoot>
+          );
+        })()}
       </table>
       {table.rows.length > PREVIEW_ROWS && (
         <p className="xhint" style={{ padding: '4px 8px' }}>Xem trước {PREVIEW_ROWS}/{fmtCount(table.rows.length)} dòng — file sẽ có đủ.</p>

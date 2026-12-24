@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Xuất aggregations (Elasticsearch): tuỳ chọn "Σ Thêm dòng tổng ở cuối bảng".** Bật thì mỗi bảng có thêm MỘT dòng
+  cuối cộng các cột dạng số.
+  - **Chọn cột**: nút **Σ** ở từng cột (mục "Cột"). Mặc định cộng cột chỉ số / doc_count, không cộng cột nhóm và cột
+    nối; bấm Σ để thêm / bỏ. Cột **không phải dạng số** (có ô nào là chữ, hoặc đã đổi sang thời gian) thì nút Σ khoá
+    và cột bị bỏ qua. Ô rỗng không tính.
+  - **Cột của nhóm cha** (giá trị lặp lại / gộp ô trên các dòng con) chỉ cộng **một lần cho mỗi nhóm** — không bị nhân
+    theo số dòng con.
+  - **Định dạng**: in đậm, chữ đỏ (`C00000`), nền xám (`D9D9D9`), kẻ đậm trên và dưới, cỡ 11; số theo định dạng
+    `#,##0` / `#,##0.00##` như các ô dữ liệu; nhãn "Tổng cộng" ở đầu dòng, gộp các ô đứng trước cột tổng đầu tiên.
+    Dòng tổng nằm ngoài vùng auto-filter. Bản xem trước hiện dòng tổng của TOÀN BỘ dữ liệu (không chỉ 12 dòng đầu).
+  - Tổng tính trên giá trị SAU nối bảng / 🕒 / hàm ƒ. Kiểm: `npm run check:es-aggs-join` (tính tổng + đọc lại file
+    .xlsx soát vị trí, gộp ô, màu), tsc, build. **Chưa kiểm trong app thật**; hộp xuất Excel của Mongo / PG chưa có.
 - **Tab query (Mongo · ES · PG): nút ✎ đặt tên tab ngay trên tab.** Đặt tên tab vốn đã có (bấm đúp) và tên tab vốn đã
   là tên biến `@tên` khi dùng kết quả tab đó ở tab khác (`{{@tên.field}}`); mặc định là tên bảng / index / danh sách
   index. Giờ có nút ✎ cạnh ✕ để thấy ngay, tooltip của tab ghi rõ cách viết biến hiện tại. ES: để trống tên = quay về
