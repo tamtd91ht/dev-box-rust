@@ -19,9 +19,12 @@ import { buildAggsXlsx, type AggExportBlock } from '@/lib/esAggsXlsx';
 import { reportFilename } from '@/lib/mongoReport';
 import { pickSaveTarget } from '@/lib/saveFile';
 import { fmtCount } from '@/lib/es';
-import { aggJoinProblem, applyAggJoins, applyTimeCols, joinRoot, timeCell, type AggJoin, type AggJoinCache, type AggJoinResult } from '@/lib/esAggsJoin';
+import { aggJoinProblem, applyAggJoins, applyFnCols, applyTimeCols, joinRoot, timeCell, type AggColFn, type AggJoin, type AggJoinCache, type AggJoinResult } from '@/lib/esAggsJoin';
 import AggJoinEditor, { type AggKeyOption } from './AggJoinEditor';
 import SuggestInput from '../SuggestInput';
+import CellFnEditor from '../export/CellFnEditor';
+import HelpTip from '../HelpTip';
+import { runCellFns } from '@/lib/cellFn';
 import { PATTERN_OPTIONS, TZ_OPTIONS } from '../export/ColumnMapper';
 import { DEFAULT_TIME_PATTERN, TIME_UNITS, isValidTimeZone, type TimeOpts, type TimeUnit } from '@/lib/mongoReport';
 
@@ -45,6 +48,8 @@ interface ColPref {
   off?: boolean;
   /** Đổi giá trị cột sang chuỗi thời gian theo pattern (epoch giây / ms / … hoặc ISO). */
   time?: TimeOpts;
+  /** Hàm kiểu Java chạy trên giá trị đang có của ô (sau đổi thời gian) — lib/cellFnCore. */
+  fn?: AggColFn;
 }
 interface Prefs { merge?: boolean; cols?: Record<string, Record<string, ColPref>>; joins?: AggJoin[] }
 
@@ -164,20 +169,54 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
 
   /** Cột đang mở khung "đổi sang thời gian": `agg\u0000colId`. */
   const [timeOpen, setTimeOpen] = useState<string | null>(null);
-  const blocks = useMemo<AggExportBlock[]>(() => outTables
+  /** Cột đang mở khung "hàm": `agg\u0000colId`. */
+  const [fnOpen, setFnOpen] = useState<string | null>(null);
+  const headerOf = (agg: string, c: AggColumn) => prefs.cols?.[agg]?.[c.id]?.header?.trim() || c.header;
+  /** Bảng sau nối + đổi thời gian — đầu vào của các hàm. */
+  const timed = useMemo(() => outTables
     .filter((t) => sel.has(t.name))
-    .map((t) => applyTimeCols(t, Object.fromEntries(Object.entries(prefs.cols?.[t.name] ?? {}).map(([id, p]) => [id, p.time]))))
+    .map((t) => applyTimeCols(t, Object.fromEntries(Object.entries(prefs.cols?.[t.name] ?? {}).map(([id, p]) => [id, p.time])))),
+  [outTables, sel, prefs.cols]);
+  const hasFn = useMemo(() => timed.some((t) => t.columns.some((c) => { const p = prefs.cols?.[t.name]?.[c.id]; return !p?.off && !!p?.fn?.code.trim(); })), [timed, prefs.cols]);
+  /** Kết quả chạy hàm của ĐÚNG `timed` hiện tại (`base` để nhận ra kết quả đã cũ). */
+  const [fnRes, setFnRes] = useState<{ base: AggTable[]; tables: AggTable[] } | null>(null);
+  const [fnError, setFnError] = useState<string | null>(null);
+  useEffect(() => {
+    setFnError(null);
+    if (!hasFn) { setFnRes(null); return; }
+    let alive = true;
+    // Chờ ngừng gõ rồi mới chạy (hàm chạy trong Web Worker, có hạn giờ — vòng lặp vô hạn không treo app).
+    const timer = setTimeout(() => {
+      Promise.all(timed.map((t) => applyFnCols(
+        t,
+        Object.fromEntries(t.columns.map((c) => [c.id, prefs.cols?.[t.name]?.[c.id]?.header?.trim() || c.header])),
+        Object.fromEntries(t.columns.map((c) => { const p = prefs.cols?.[t.name]?.[c.id]; return [c.id, p?.off ? undefined : p?.fn]; })),
+        (job) => runCellFns(job),
+      )))
+        .then((tables) => { if (alive) setFnRes({ base: timed, tables }); })
+        .catch((e) => { if (alive) setFnError((e as Error).message); });
+    }, 400);
+    return () => { alive = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timed, hasFn]);
+  const fnReady = !hasFn || fnRes?.base === timed;
+  // Đang chạy lại (vừa gõ thêm) thì vẫn hiện kết quả trước đó nếu cùng bộ bảng — khỏi nháy; nút Xuất chờ `fnReady`.
+  const finalTables = hasFn && fnRes && fnRes.tables.length === timed.length && fnRes.tables.every((t, i) => t.name === timed[i].name && t.rows.length === timed[i].rows.length)
+    ? (fnReady ? fnRes.tables : fnRes.tables.map((t, i) => ({ ...timed[i], rows: t.rows })))
+    : timed;
+
+  const blocks = useMemo<AggExportBlock[]>(() => finalTables
     .map((t) => ({
       table: t,
       columns: t.columns
         .filter((c) => !(prefs.cols?.[t.name]?.[c.id]?.off))
         .map((c) => ({ id: c.id, header: prefs.cols?.[t.name]?.[c.id]?.header?.trim() || c.header })),
-    })), [outTables, sel, prefs]);
+    })), [finalTables, prefs]);
 
   const totalRows = blocks.reduce((n, b) => n + b.table.rows.length, 0);
   const emptyBlock = blocks.find((b) => b.columns.length === 0);
   const canExport = !busy && !loading && blocks.length > 0 && !emptyBlock && !!title.trim()
-    && joinReady && !joinError && !joinPending && !joinSkipped;
+    && joinReady && !joinError && !joinPending && !joinSkipped && fnReady && !fnError;
 
   const togglePick = (name: string) => {
     const next = new Set(sel);
@@ -266,7 +305,7 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                     <span className="badge">{columns.length}/{table.columns.length} cột · {fmtCount(table.rows.length)} dòng</span>
                     <span style={{ flex: 1 }} />
                     <button className="ghost sm" onClick={() => setOpenCols(isOpen ? null : table.name)}>
-                      {isOpen ? '▾' : '▸'} Cột: chọn · đổi tên · 🕒 đổi sang thời gian
+                      {isOpen ? '▾' : '▸'} Cột: chọn · đổi tên · 🕒 thời gian · ƒ hàm
                     </button>
                   </div>
 
@@ -317,6 +356,7 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                         const header = table.columns.find((tc) => tc.id === c.id)?.header ?? c.header;
                         const tKey = `${table.name}\u0000${c.id}`;
                         const tOpen = timeOpen === tKey;
+                        const fOpen = fnOpen === tKey;
                         /** Giá trị GỐC đầu tiên của cột (trước khi đổi) làm ví dụ. */
                         const sample = tOpen ? outTables.find((t) => t.name === table.name)?.rows.map((r) => r.cells[c.id]).find((v) => v !== undefined && v !== null && v !== '') : undefined;
                         return (
@@ -340,8 +380,57 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                                 if (!p.time) setColPref(table.name, c.id, { time: { unit: 'auto', pattern: DEFAULT_TIME_PATTERN } });
                                 setTimeOpen(tOpen ? null : tKey);
                               }}>🕒</button>
+                            <button className={`chip-btn export-fillbtn${p.fn?.code.trim() ? ' on' : ''}`} disabled={busy || p.off || gone} aria-expanded={fOpen}
+                              title={p.fn?.code.trim() ? 'Cột đang có hàm — bấm để sửa' : 'Viết hàm (kiểu Java) nhận giá trị đang có của ô và trả giá trị mới, vd. v.toUpperCase() hoặc date(v, "MM/yyyy")'}
+                              onClick={() => setFnOpen(fOpen ? null : tKey)}>ƒ</button>
                             <span className={`aggx-kind ${c.kind}`}>{KIND_LABEL[c.kind]}{c.level > 0 ? ` · cấp ${c.level}` : ''}</span>
                           </div>
+                          {fOpen && (
+                            <div className="aggx-fn" style={{ marginLeft: 6 + Math.max(0, c.level - 1) * 14 + 24 }}>
+                              <div className="xrow">
+                                <span className="xhint" style={{ flex: 1, minWidth: 0 }}>
+                                  Hàm cho cột <b>{headerOf(table.name, c)}</b> — <code>v</code> là giá trị đang có của ô{p.time ? ' (đã đổi sang thời gian)' : ''}; trả về giá trị mới.
+                                </span>
+                                <HelpTip label="?" title="Viết hàm cho cột — cách dùng" width={600}>
+                                  <p>Hàm viết <b>kiểu Java</b>, chạy cho <b>từng ô</b> của cột này và ghi kết quả ra file thay cho giá trị cũ.</p>
+                                  <table className="qv-syntax"><tbody>
+                                    <tr><td><code>v</code></td><td>Giá trị <b>đang có</b> của ô — sau nối bảng, sau ⇄ đổi giá trị, sau 🕒 đổi thời gian.</td></tr>
+                                    <tr><td><code>[Tên cột]</code></td><td>Ô cùng dòng của cột khác, theo tên cột trong file. Gõ <code>[</code> để chọn. Cột đứng trước có hàm thì thấy kết quả của hàm đó.</td></tr>
+                                    <tr><td>Kết quả</td><td>Viết <b>một biểu thức</b> (<code>v.toUpperCase()</code>) hoặc <b>thân hàm có <code>return</code></b> (nhiều dòng, có <code>if</code>, biến tạm).</td></tr>
+                                  </tbody></table>
+                                  <p><b>Ví dụ</b></p>
+                                  <ul className="qv-notes">
+                                    <li>Epoch → tháng: <code>date(v, "MM/yyyy", "Asia/Ho_Chi_Minh")</code></li>
+                                    <li>Phân loại: <code>{'if (num(v) > 1000) return "Cao"; return "Thấp";'}</code></li>
+                                    <li>Trạng thái: <code>{'"true".equals(str(v)) ? "Đang hoạt động" : "Ngừng hoạt động"'}</code></li>
+                                    <li>Ghép hai cột: <code>{'str(v) + " (" + [Số lượng] + ")"'}</code></li>
+                                    <li>Giây → phút: <code>Math.round(num(v) / 60)</code></li>
+                                  </ul>
+                                  <p><b>Hàm có sẵn</b>: <code>date(v, pattern, múi_giờ)</code> · <code>num(v)</code> (về số, bỏ dấu phẩy) · <code>str(v)</code> (null → "") ·
+                                    {' '}<code>money(v)</code> (1.234.567,5) · <code>pad(v, 6)</code> (000042) · <code>empty(v)</code> · <code>StringUtils.isBlank(v)</code> ·
+                                    các phương thức chuỗi của Java: <code>substring</code>, <code>contains</code>, <code>replace</code>, <code>trim</code>, <code>equals</code>…</p>
+                                  <ul className="qv-notes">
+                                    <li><b>Ô trống</b> mặc định giữ nguyên, hàm không chạy — tick “Chạy cả với ô trống” nếu muốn xử lý cả chúng.</li>
+                                    <li>Kết quả hiện ngay ở <b>bảng xem trước</b> bên dưới sau khi ngừng gõ. Hàm lỗi thì báo tên cột + dòng và chưa cho Xuất.</li>
+                                    <li>Chỉ cần đổi epoch sang ngày giờ thì nút <b>🕒</b> nhanh hơn; cần đổi cố định vài giá trị của cột nối thì dùng <b>⇄</b>.</li>
+                                  </ul>
+                                </HelpTip>
+                              </div>
+                              <CellFnEditor value={p.fn?.code ?? ''} disabled={busy}
+                                meta={{ fields: [], joins: [], hasV: true, columns: table.columns.filter((x) => x.id !== c.id).map((x) => ({ name: headerOf(table.name, x) })) }}
+                                onChange={(code) => setColPref(table.name, c.id, { fn: code.trim() ? { ...p.fn, code } : undefined })}
+                                placeholder={'vd.  date(v, "MM/yyyy", "Asia/Ho_Chi_Minh")\nhoặc:  if (num(v) > 1000) return "Cao";\n       return "Thấp";\n\nGõ [ để chọn cột khác'} />
+                              <div className="xrow">
+                                <label className="xchk" title="Mặc định ô trống được giữ nguyên, hàm không chạy. Bật khi hàm cần xử lý cả ô trống (vd. ghi “-”).">
+                                  <input type="checkbox" checked={!!p.fn?.onEmpty} disabled={busy || !p.fn?.code.trim()}
+                                    onChange={(e) => setColPref(table.name, c.id, { fn: { code: p.fn?.code ?? '', onEmpty: e.target.checked } })} />
+                                  Chạy cả với ô trống
+                                </label>
+                                <span style={{ flex: 1 }} />
+                                <button className="ghost sm" disabled={busy || !p.fn} onClick={() => { setColPref(table.name, c.id, { fn: undefined }); setFnOpen(null); }}>Bỏ hàm</button>
+                              </div>
+                            </div>
+                          )}
                           {tOpen && p.time && (
                             <div className="xrow export-time" style={{ paddingLeft: 6 + Math.max(0, c.level - 1) * 14 + 24 }}>
                               <span className="xhint">Giá trị gốc</span>
@@ -391,6 +480,7 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
 
             {blocks.length === 0 && <p className="xhint">Chọn ít nhất một aggregation để xuất.</p>}
             {emptyBlock && <span className="xerr">Σ {emptyBlock.table.name}: đã bỏ hết cột — giữ lại ít nhất một cột.</span>}
+            {fnError && <span className="xerr">Hàm của cột lỗi — sửa hoặc bỏ hàm rồi mới xuất: {fnError}</span>}
             {(joinPending || joinSkipped) && <span className="xerr">Còn phép nối bảng chưa dùng được — khai cho đủ hoặc xoá nó rồi mới xuất.</span>}
           </>
         )}

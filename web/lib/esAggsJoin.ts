@@ -22,6 +22,7 @@
 import { enrichRows, filtersProblem, joinKeyOf, norm, type JoinDraft, type JoinFilter, type JoinKeyType, type JoinKind } from './exportJoin';
 import { applyValueMap, collectByPath, DEFAULT_TIME_PATTERN, formatTimePattern, hasValueMap, isValidTimeZone, toEpochMs, type TimeOpts, type ValueMap } from './mongoReport';
 import type { AggColumn, AggTable } from './esAggsFlatten';
+import type { CellFnJob, CellFnReply } from './cellFnCore';
 
 export interface AggJoinField {
   /** Field của bảng nối, vd "email" hoặc "agency.name". */
@@ -186,6 +187,41 @@ export function applyTimeCols(table: AggTable, times: Record<string, TimeOpts | 
     for (const id of ids) cells[id] = timeCell(cells[id], times[id]!);
     return { ...r, cells };
   }) };
+}
+
+/** Hàm tự viết của một cột (kiểu Java — lib/cellFnCore): `code` + có chạy cả với ô trống không. */
+export interface AggColFn { code: string; onEmpty?: boolean }
+
+/**
+ * Chạy HÀM của các cột (`fns` theo id cột) trên bảng — cùng bộ máy với cột hàm "ƒ" của hộp xuất Excel:
+ *   · `v` = giá trị đang có của ô (sau nối bảng, sau đổi giá trị, sau đổi thời gian);
+ *   · `[Tên cột]` = ô cùng dòng của cột khác (theo tên cột trong file); `row` = cả dòng, khoá là tên cột;
+ *   · cột có hàm chạy theo thứ tự cột, nên hàm sau thấy kết quả của hàm trước.
+ * `run` truyền từ ngoài (runCellFns chạy trong Web Worker có hạn giờ; script kiểm dùng runCellFnJob). Hàm lỗi thì NÉM
+ * lỗi có tên cột + dòng — không xuất file sai âm thầm.
+ */
+export async function applyFnCols(
+  table: AggTable, headers: Record<string, string>, fns: Record<string, AggColFn | undefined>,
+  run: (job: CellFnJob) => Promise<CellFnReply> | CellFnReply,
+): Promise<AggTable> {
+  const withFn = table.columns.filter((c) => fns[c.id]?.code.trim());
+  if (!withFn.length) return table;
+  const nameOf = (c: AggColumn) => headers[c.id] ?? c.header;
+  const colValues: Record<string, unknown[]> = {};
+  for (const c of table.columns) if (!fns[c.id]?.code.trim()) colValues[nameOf(c)] = table.rows.map((r) => r.cells[c.id] ?? null);
+  const reply = await run({
+    cols: withFn.map((c, i) => ({ id: i, label: nameOf(c), code: fns[c.id]!.code, onEmpty: !!fns[c.id]!.onEmpty, values: table.rows.map((r) => r.cells[c.id] ?? null) })),
+    rows: table.rows.map((r) => Object.fromEntries(table.columns.map((c) => [nameOf(c), r.cells[c.id] ?? null]))),
+    headers: table.columns.map(nameOf),
+    colValues,
+  });
+  if (!reply.ok) throw new Error(reply.error);
+  const rows = table.rows.map((r) => ({ ...r, cells: { ...r.cells } }));
+  for (const o of reply.out) {
+    const id = withFn[o.id].id;
+    o.values.forEach((v, i) => { rows[i].cells[id] = v instanceof Date ? v.toISOString() : v !== null && typeof v === 'object' ? JSON.stringify(v) : v; });
+  }
+  return { ...table, rows };
 }
 
 export interface AggJoinResult {

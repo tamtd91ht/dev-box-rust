@@ -1141,6 +1141,9 @@ function TargetPicker({ indices, aliases, value, onPick }: {
   }, [cur, open]);
 
   const rawInfo = useMemo(() => (typed ? resolveTarget(typed, indices, aliases) : null), [typed, indices, aliases]);
+  /** Đích ĐANG query (không phải chữ đang gõ) — cho thẻ rê chuột: ô hẹp tới đâu cũng đọc được đủ tên. */
+  const current = useMemo(() => (value ? resolveTarget(value, indices, aliases) : null), [value, indices, aliases]);
+  const [hover, setHover] = useState(false);
 
   const commit = (target: string) => {
     const t = normalizeTarget(target);
@@ -1168,7 +1171,7 @@ function TargetPicker({ indices, aliases, value, onPick }: {
   };
 
   return (
-    <div className="es-ixpick">
+    <div className="es-ixpick" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
       <input
         ref={inputRef}
         className="input mono"
@@ -1197,9 +1200,30 @@ function TargetPicker({ indices, aliases, value, onPick }: {
           }
         }}
         placeholder="index, alias, logs-* hoặc a, b, c"
-        title={'Đích truy vấn: một index, alias, wildcard (logs-*) hoặc nhiều index cách nhau dấu phẩy.\n'
-          + 'Enter: mở · Tab: thêm vào danh sách · Ctrl+Enter: mở đúng chữ đã gõ · Esc: huỷ'}
+        aria-label="Đích truy vấn"
       />
+      {/* Rê chuột (chưa bấm vào ô): đủ tên từng đích + mỗi đích là gì — thay cho tooltip chữ của trình duyệt. */}
+      {hover && !open && current && current.parts.length > 0 && (
+        <div className="es-ixpick-full" role="tooltip">
+          <div className="es-ixpick-full-head">
+            Đang truy vấn {current.parts.length > 1 ? `${current.parts.length} đích` : 'đích'} — {describeTarget(current)}
+          </div>
+          {current.parts.map((part) => (
+            <div key={part.name} className="es-ixpick-full-row">
+              <span className={part.kind === 'alias' ? 'es-kind-alias' : undefined} aria-hidden>
+                {part.kind === 'alias' ? '⤳' : part.kind === 'wildcard' ? '✱' : part.kind === 'index' ? '●' : '⚠'}
+              </span>
+              <code>{part.name}</code>
+              <span className="es-ixpick-meta">
+                {part.kind === 'alias' ? `alias · ${part.indices.length} index`
+                  : part.kind === 'wildcard' ? `mẫu · ${part.indices.length} index`
+                    : part.kind === 'index' ? 'index' : 'không thấy trong cụm'}
+              </span>
+            </div>
+          ))}
+          <div className="es-ixpick-full-foot">Bấm vào ô để đổi: một index, alias, <code>logs-*</code>, hoặc nhiều đích cách nhau dấu phẩy.</div>
+        </div>
+      )}
       {open && (
         <div className="es-ixpick-menu" ref={menuRef}>
           {rows.length === 0 && <div className="es-ixpick-empty">Không có index / alias nào khớp</div>}

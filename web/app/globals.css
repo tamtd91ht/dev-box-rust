@@ -3046,8 +3046,10 @@ pre.kafka-drawer-body {
 .es-dtab-add { padding: 3px 9px; }
 /* Một hàng duy nhất: tab index · [thanh điều khiển tab đang xem] · phiên gần đây. */
 .es-dtabs-slot { display: contents; }
-.es-sess-bar { display: flex; align-items: center; gap: 6px; flex: 1 1 420px; min-width: 0; margin-left: 6px; }
-.es-sess-bar .es-ixpick { flex: 0 1 300px; }
+/* Ô đích (index) KHÔNG được co dưới 260px: thiếu chỗ thì cả thanh này xuống hàng riêng (hàng tab ở trên, thanh điều
+   khiển ở dưới) và ô đích nở hết phần còn lại — trước đây ô bị ép còn vài ký tự, không biết đang query ở đâu. */
+.es-sess-bar { display: flex; align-items: center; gap: 6px; flex: 1 1 700px; min-width: 0; margin-left: 6px; }
+.es-sess-bar .es-ixpick { flex: 1 1 300px; min-width: 260px; }
 .es-sess-bar .es-subnav { margin-left: auto; flex-wrap: nowrap; }
 .es-subnav-sm button { padding: 3px 10px; font-size: 12px; }
 
@@ -3088,7 +3090,19 @@ pre.kafka-drawer-body {
 .es-ixpick-menu button.on { background: var(--accent-solid); color: #fff; }
 .es-ixpick-menu button.on span { color: inherit !important; }
 /* Đích nhiều index: ô nở rộng khi đang gõ, menu đủ chỗ cho tên + số liệu. */
-.es-sess-bar .es-ixpick:focus-within { flex-basis: 460px; }
+.es-sess-bar .es-ixpick:focus-within { flex-basis: 560px; }
+/* Thẻ rê chuột: đủ tên từng đích đang query. */
+.es-ixpick-full {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 31; width: max-content; min-width: 100%; max-width: min(720px, 90vw);
+  max-height: 340px; overflow: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
+  background: var(--panel, var(--bg)); border: 1px solid var(--glass-brd); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  font-size: 12px;
+}
+.es-ixpick-full-head { font-weight: 600; }
+.es-ixpick-full-row { display: flex; align-items: baseline; gap: 6px; }
+.es-ixpick-full-row code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; user-select: text; }
+.es-ixpick-full-foot { margin-top: 2px; padding-top: 4px; border-top: 1px solid var(--glass-brd); color: var(--muted); font-size: 11px; }
+.es-ixpick-full-foot code { font-family: var(--mono); }
 .es-ixpick-menu { min-width: 380px; max-height: 360px; }
 .es-ixpick-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .es-ixpick-meta { margin-left: auto; padding-left: 8px; color: var(--muted); font-size: 11px; flex-shrink: 0; }
@@ -13745,6 +13759,8 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .aggx-join-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
 .aggx-join-grid .input { width: 100%; }
 .aggx-join-field { display: flex; flex-direction: column; gap: 4px; }
+.aggx-fn { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--glass-brd); border-radius: 8px; }
+.aggx-fn .cellfn-ed { flex: none; height: 150px; min-height: 0; }
 .aggx-join-path { flex: 0 0 34%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
 .aggx-col.gone { opacity: .45; }
 .aggx-depth { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

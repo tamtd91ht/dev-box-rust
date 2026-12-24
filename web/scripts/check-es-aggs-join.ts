@@ -1,7 +1,8 @@
 // npm run check:es-aggs-join — phần thuần của nối bảng khi xuất aggregations (lib/esAggsJoin.ts), không gọi database.
 import assert from 'node:assert/strict';
 import { flattenAggs, mergeRuns } from '../lib/esAggsFlatten';
-import { aggJoinProblem, applyAggJoins, applyTimeCols, joinCell, newAggJoin, timeCell, type AggJoin, type AggJoinCache } from '../lib/esAggsJoin';
+import { runCellFnJob } from '../lib/cellFnCore';
+import { aggJoinProblem, applyAggJoins, applyFnCols, applyTimeCols, joinCell, newAggJoin, timeCell, type AggJoin, type AggJoinCache } from '../lib/esAggsJoin';
 
 const aggs = {
   by_tenant: {
@@ -126,6 +127,22 @@ const fetch = async (jn: AggJoin, keys: unknown[], ctx: { tops: string[] }) => {
   const tt = applyTimeCols({ ...tables[0], rows: [{ cells: { a: ms, b: 5 }, groups: [] }], columns: [{ id: 'a', header: 'a', kind: 'key', level: 1 }, { id: 'b', header: 'b', kind: 'count', level: 1 }] }, { a: { pattern: 'MM/yyyy', tz: 'UTC' } });
   assert.deepEqual(tt.rows[0].cells, { a: '09/2026', b: 5 });
   assert.equal(applyTimeCols(tables[0], {}), tables[0], 'không cột nào đổi → trả nguyên bảng');
+
+  // ── Hàm kiểu Java trên giá trị đang có ──
+  const ft = { ...tables[0], columns: [{ id: 'a', header: 'a', kind: 'key' as const, level: 1 }, { id: 'b', header: 'b', kind: 'count' as const, level: 1 }, { id: 'c', header: 'c', kind: 'metric' as const, level: 1 }],
+    rows: [{ cells: { a: ms, b: 5, c: 'x' }, groups: [] }, { cells: { a: ms + 86_400_000, b: 200, c: '' }, groups: [] }] };
+  const heads = { a: 'Ngày', b: 'Số cuộc', c: 'Ghi chú' };
+  const f1 = await applyFnCols(ft, heads, {
+    a: { code: 'date(v, "dd/MM/yyyy", "UTC")' },
+    b: { code: 'if (num(v) > 100) return "Cao";\nreturn "Thấp";' },
+    c: { code: 'v.toUpperCase() + "-" + [Số cuộc]' },
+  }, runCellFnJob);
+  assert.deepEqual(f1.rows.map((r) => r.cells), [{ a: '01/09/2026', b: 'Thấp', c: 'X-Thấp' }, { a: '02/09/2026', b: 'Cao', c: '' }], 'v = giá trị đang có; [Tên cột] thấy kết quả hàm trước; ô trống bỏ qua');
+  assert.equal(ft.rows[0].cells.a, ms, 'bảng gốc không bị sửa');
+  const f2 = await applyFnCols(ft, heads, { c: { code: 'empty(v) ? "(trống)" : v', onEmpty: true } }, runCellFnJob);
+  assert.equal(f2.rows[1].cells.c, '(trống)', 'bật "chạy cả ô trống"');
+  assert.equal(await applyFnCols(ft, heads, { a: { code: '  ' } }, runCellFnJob), ft, 'hàm rỗng → trả nguyên bảng');
+  await assert.rejects(applyFnCols(ft, heads, { b: { code: 'v.khongCo()' } }, runCellFnJob), /Số cuộc/, 'hàm lỗi → ném lỗi có tên cột');
 
   console.log('check-es-aggs-join: OK');
 })().catch((e) => { console.error(e); process.exit(1); });

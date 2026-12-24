@@ -8,6 +8,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Elasticsearch › Dữ liệu: ô đích (index) không còn bị ép hẹp + rê chuột hiện đủ tên.** Ô chọn index trên thanh tab
+  trước đây co tới còn vài ký tự khi hàng có nhiều tab / nút, không biết đang query ở đâu. Giờ ô **không co dưới
+  260px**: thiếu chỗ thì thanh điều khiển (☰ · ô đích · ⧉ · Documents/Mapping/Info) xuống hàng riêng dưới hàng tab và ô
+  đích nở hết phần còn lại; bấm vào ô thì nở tới 560px. **Rê chuột** vào ô hiện thẻ liệt kê đủ từng đích đang query,
+  mỗi đích một dòng kèm loại (alias · N index / index / mẫu wildcard / không thấy trong cụm) và tổng số index · docs.
+  **Chưa kiểm trong app thật.**
+- **Xuất aggregations › khung hàm ƒ: thêm nút `?`** — rê chuột (bấm để ghim) hiện hướng dẫn: `v` là gì, `[Tên cột]`,
+  biểu thức hay thân hàm có `return`, 5 ví dụ, danh sách hàm có sẵn, cách xử lý ô trống và khi nào dùng 🕒 / ⇄ thay cho
+  hàm.
+- **Elasticsearch › Xuất aggregations: HÀM kiểu Java cho từng cột (nút ƒ).** Trong "Cột: chọn · đổi tên · 🕒 thời gian ·
+  ƒ hàm", mỗi cột (cột của agg lẫn cột nối) viết được một hàm nhận **giá trị đang có của ô** (`v` — sau nối bảng, đổi
+  giá trị, đổi thời gian) và trả giá trị mới: `date(v, "MM/yyyy")`, `if (num(v) > 1000) return "Cao"; return "Thấp";`…
+  Cùng bộ máy và cùng ô soạn với cột hàm "ƒ" của hộp xuất Excel Mongo (`lib/cellFnCore` + `CellFnEditor`): cú pháp
+  Java, `[Tên cột]` lấy ô cùng dòng của cột khác (hàm sau thấy kết quả hàm trước), các hàm tiện ích `date / num / money
+  / pad / str / StringUtils…`, chạy trong Web Worker có hạn giờ. Mặc định bỏ qua ô trống, có ô tick "Chạy cả với ô
+  trống". Kết quả hiện ngay ở bảng xem trước; hàm lỗi thì báo tên cột + dòng và **chặn Xuất**. Phần chạy ở
+  `applyFnCols` (`lib/esAggsJoin.ts`). Kiểm: `npm run check:es-aggs-join`, tsc, build production. **Chưa kiểm trong app
+  thật.**
 - **Elasticsearch › Xuất aggregations › Nối bảng: thêm lọc bảng nối, nối chuỗi, đổi giá trị; và đổi cột sang thời gian.**
   - **Lọc bảng nối**: mỗi phép nối có danh sách điều kiện (field · toán tử · giá trị, AND) — cùng khung và cùng toán tử
     với hộp xuất Excel (`FilterList`), vd. `is_deleted ≠ true`. Điều kiện đi xuống tận câu hỏi database; đổi điều kiện
