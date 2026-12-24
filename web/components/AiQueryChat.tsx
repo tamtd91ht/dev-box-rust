@@ -26,6 +26,27 @@ import { convTurns, loadConvs, qid, saveConvs, type QConv, type QMsg, type QStac
 /** Một model cho cả bốn màn — đổi ở màn nào thì màn kia theo. (Khoá giữ tên cũ từ lúc chỉ có Mongo.) */
 const MODEL_KEY = 'mongo.ai.model';
 const DEFAULT_MODEL = 'haiku';
+/** Cỡ hộp thoại người dùng đã kéo + có đang phóng to không — nhớ chung cho bốn màn. */
+const SIZE_KEY = 'ai.qchat.size';
+const DEFAULT_SIZE = { w: 520, h: 460 };
+const MIN_SIZE = { w: 380, h: 320 };
+type Size = { w: number; h: number };
+const clampSize = (z: Size): Size => ({
+  w: Math.round(Math.max(MIN_SIZE.w, Math.min(z.w, window.innerWidth * 0.96))),
+  h: Math.round(Math.max(MIN_SIZE.h, Math.min(z.h, window.innerHeight * 0.92))),
+});
+function loadSize(): { size: Size; max: boolean } {
+  try {
+    const j = JSON.parse(readLocal(SIZE_KEY) ?? 'null') as { w?: unknown; h?: unknown; max?: unknown } | null;
+    if (j && typeof j.w === 'number' && typeof j.h === 'number') return { size: clampSize({ w: j.w, h: j.h }), max: j.max === true };
+  } catch { /* dùng cỡ mặc định */ }
+  return { size: clampSize(DEFAULT_SIZE), max: false };
+}
+/** Tay nắm đổi cỡ: [tên, hệ số ngang, hệ số dọc]. Hộp thoại luôn canh giữa nên kéo một cạnh thì cả hai phía cùng nới. */
+const GRIPS: [string, number, number][] = [
+  ['e', 1, 0], ['w', -1, 0], ['s', 0, 1], ['n', 0, -1], ['se', 1, 1], ['sw', -1, 1], ['ne', 1, -1], ['nw', -1, -1],
+];
+
 /** Khoá cho thấy object model trả về LÀ một query (không phải câu hỏi lại). */
 const QUERY_KEYS = ['filter', 'pipeline', 'body', 'query', 'sql', 'pattern'];
 
@@ -100,10 +121,13 @@ export function sampleTexts(thing: string, source: string): AiQueryProps<unknown
 
 export default function AiQueryButton<P>(props: AiQueryProps<P>) {
   const [open, setOpen] = useState(false);
+  /** Mở lần đầu mới dựng hộp thoại; sau đó GIỮ nó (ẩn) để đóng — kể cả lỡ bấm ra ngoài — không mất câu đang gõ và
+   *  không huỷ câu trợ lý đang viết. */
+  const [mounted, setMounted] = useState(false);
   const [applied, setApplied] = useState<AiApplied | null>(null);
   return (
     <div className="mongo-ai-row qchat-entry">
-      <button className="chip-btn qchat-open" onClick={() => setOpen(true)}
+      <button className="chip-btn qchat-open" onClick={() => { setMounted(true); setOpen(true); }}
         title="Mô tả bằng lời, trợ lý viết query — mở hộp thoại để hỏi, xem lại lịch sử, chọn model">
         ✨ Gợi ý query
       </button>
@@ -114,14 +138,14 @@ export default function AiQueryButton<P>(props: AiQueryProps<P>) {
             title="Trả ô query về như trước lần điền này">↶ Hoàn tác</button>
         </span>
       )}
-      {open && <Dialog {...props} onClose={() => setOpen(false)} onApplied={(a) => { setApplied(a); setOpen(false); }} />}
+      {mounted && <Dialog {...props} open={open} onClose={() => setOpen(false)} onApplied={(a) => { setApplied(a); setOpen(false); }} />}
     </div>
   );
 }
 
 function Dialog<P>({
-  stack, connId, target, title, screen, placeholder, examples, texts, after, applyLabel, buildQuestion, parse, apply, onClose, onApplied,
-}: AiQueryProps<P> & { onClose: () => void; onApplied: (a: AiApplied) => void }) {
+  stack, connId, target, title, screen, placeholder, examples, texts, after, applyLabel, buildQuestion, parse, apply, open, onClose, onApplied,
+}: AiQueryProps<P> & { open: boolean; onClose: () => void; onApplied: (a: AiApplied) => void }) {
   // Hộp thoại chỉ mount ở client (sau một cú bấm) nên đọc localStorage ngay được, không lệch hydrate.
   const [convs, setConvs] = useState<QConv[]>(() => loadConvs(stack, connId));
   /** null = cuộc mới chưa có tin nào. Mở ra là tiếp tục cuộc gần nhất của ĐÚNG đối tượng đang mở. */
@@ -136,6 +160,24 @@ function Dialog<P>({
     return m && AI_MODELS.some((x) => x.id === m) ? m : DEFAULT_MODEL;
   });
   const [copied, setCopied] = useState<string | null>(null);
+  const [box, setBox] = useState(loadSize);
+  const boxRef = useRef(box);
+  boxRef.current = box;
+  const saveBox = (b: { size: Size; max: boolean }) => { setBox(b); writeLocal(SIZE_KEY, JSON.stringify({ ...b.size, max: b.max })); };
+  /** Kéo cạnh / góc để đổi cỡ. Hộp canh giữa → chuột đi dx thì rộng thêm 2·dx, tay nắm vẫn nằm dưới con trỏ. */
+  const startResize = (e: React.PointerEvent, sx: number, sy: number) => {
+    e.preventDefault();
+    const el = e.currentTarget as HTMLElement;
+    const r = el.parentElement!.getBoundingClientRect();
+    const x0 = e.clientX; const y0 = e.clientY;
+    el.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => setBox({ max: false, size: clampSize({ w: r.width + 2 * sx * (ev.clientX - x0), h: r.height + 2 * sy * (ev.clientY - y0) }) });
+    const up = () => {
+      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
+      saveBox(boxRef.current);
+    };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  };
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -150,23 +192,24 @@ function Dialog<P>({
   const patchConv = (id: string, fn: (c: QConv) => QConv) => commit(convsRef.current.map((c) => (c.id === id ? fn(c) : c)));
 
   useEffect(() => () => abortRef.current?.abort(), []);
-  useEffect(() => { if (view === 'chat') inputRef.current?.focus(); }, [view, convId]);
+  useEffect(() => { if (open && view === 'chat') inputRef.current?.focus(); }, [open, view, convId]);
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [msgs.length, busy, view, err]);
+  }, [msgs.length, busy, view, err, open]);
   useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  }, [open, onClose]);
   // Ô nhập tự cao theo nội dung (tới max-height trong CSS).
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
-  }, [draft, view]);
+  }, [draft, view, open]);
 
   /** `retry` = gửi lại câu vừa lỗi: tin của người dùng đã nằm trong cuộc trò chuyện, không thêm lần nữa. */
   const send = async (raw: string, retry = false) => {
@@ -231,9 +274,16 @@ function Dialog<P>({
 
   // Portal ra <body>: nút nằm sâu trong thanh query (có ô cuộn / nền kính) — `position: fixed` của lớp phủ ở đó có
   // thể bị một tổ tiên có transform / filter giam lại.
+  if (!open) return null;
   return createPortal(
-    <div className="modal-backdrop">
-      <div className="modal qchat" role="dialog" aria-modal="true" aria-label={`Gợi ý query — ${title}`}>
+    // Bấm ra ngoài = đóng. Dùng mousedown NGAY TRÊN lớp phủ (không phải click): bôi chữ / kéo đổi cỡ rồi thả chuột
+    // ở ngoài không được tính là bấm ra ngoài.
+    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className={`modal qchat${box.max ? ' max' : ''}`} role="dialog" aria-modal="true" aria-label={`Gợi ý query — ${title}`}
+        style={box.max ? undefined : { width: box.size.w, height: box.size.h }}>
+        {!box.max && GRIPS.map(([d, sx, sy]) => (
+          <span key={d} className={`qchat-grip ${d}`} aria-hidden="true" onPointerDown={(e) => startResize(e, sx, sy)} />
+        ))}
         <header className="qchat-head">
           <div className="qchat-title">
             <strong>✨ Gợi ý query</strong>
@@ -246,10 +296,15 @@ function Dialog<P>({
           </select>
           <button className={`chip-btn${view === 'history' ? ' on' : ''}`} onClick={() => setView((v) => (v === 'history' ? 'chat' : 'history'))}
             title="Các cuộc gợi ý query trước đây của kết nối này">
-            🕘 Lịch sử{convs.length ? ` (${convs.length})` : ''}
+            🕘<span className="qchat-lbl"> Lịch sử</span>{convs.length ? ` (${convs.length})` : ''}
           </button>
-          <button className="chip-btn" onClick={newConv} disabled={conv === null && view === 'chat'} title="Bắt đầu cuộc mới (cuộc đang xem vẫn nằm trong Lịch sử)">＋ Cuộc mới</button>
-          <button className="ghost sm" onClick={onClose} aria-label="Đóng" title="Đóng (Esc) — cuộc trò chuyện được giữ lại">✕</button>
+          <button className="chip-btn" onClick={newConv} disabled={conv === null && view === 'chat'} title="Bắt đầu cuộc mới (cuộc đang xem vẫn nằm trong Lịch sử)">＋<span className="qchat-lbl"> Cuộc mới</span></button>
+          <button className="ghost sm" onClick={() => saveBox({ ...box, max: !box.max })}
+            aria-label={box.max ? 'Thu nhỏ' : 'Phóng to'}
+            title={box.max ? 'Thu về cỡ bạn đã chọn' : 'Phóng to — hoặc kéo cạnh / góc hộp thoại để đổi cỡ tuỳ ý'}>
+            {box.max ? '🗗' : '🗖'}
+          </button>
+          <button className="ghost sm" onClick={onClose} aria-label="Đóng" title="Đóng (Esc, hoặc bấm ra ngoài) — cuộc trò chuyện và câu đang gõ được giữ lại">✕</button>
         </header>
 
         {view === 'history' ? (

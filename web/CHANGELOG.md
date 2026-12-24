@@ -21,6 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     cuộc của đối tượng khác chỉ xem / sao chép. **＋ Cuộc mới** để bắt đầu lại. Chỉ lưu câu hỏi + query + lời giải thích
     (localStorage), không có dữ liệu trả về.
   - Công tắc "Gửi kèm giá trị mẫu" chuyển vào chân hộp thoại, vẫn tắt sẵn và dùng chung.
+  - **Cỡ hộp thoại**: mặc định nhỏ gọn (520×460), **kéo cạnh / góc** để đổi cỡ tuỳ ý, nút 🗖 / 🗗 phóng to – thu về; cỡ
+    được nhớ chung cho bốn màn. **Bấm ra ngoài là đóng** (✕ và Esc vẫn dùng được); hộp thoại chỉ ẩn đi nên câu đang gõ
+    và câu trợ lý đang viết dở không mất. Đã soát trong app thật ở MongoDB (kéo góc / cạnh, phóng to –
+    thu về, bấm ra ngoài, Esc, mở lại còn câu nháp và cỡ đã kéo).
   - Kiểm: `npm run check:mongo-ai` + tsc + build production; mở hộp thoại trong app thật để soát bố cục (xem phần đã / chưa
     kiểm ở cuối entry bên dưới).
 - **Redis: mô tả bằng lời → trợ lý viết mẫu tên key và điền vào ô tìm**, cùng hai nơi như MongoDB / ES / PostgreSQL.
