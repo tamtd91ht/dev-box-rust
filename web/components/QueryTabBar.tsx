@@ -12,13 +12,15 @@ import { useEffect, useRef, useState } from 'react';
 import type { QueryTab } from '@/lib/queryTabs';
 import { MAX_TABS } from '@/lib/queryTabs';
 
-export default function QueryTabBar<T>({ tabs, activeId, onSelect, onOpen, onClose, onRename }: {
+export default function QueryTabBar<T>({ tabs, activeId, onSelect, onOpen, onClose, onRename, aliasOf }: {
   tabs: QueryTab<T>[];
   activeId: string;
   onSelect: (id: string) => void;
   onOpen: () => void;
   onClose: (id: string) => void;
   onRename: (id: string, title: string) => void;
+  /** Tên biến `@…` của tab (tên tab = tên biến dùng ở tab khác) — để ghi rõ ở tooltip. */
+  aliasOf?: (id: string) => string | undefined;
 }) {
   /** Tab đang được đổi tên tại chỗ (null = không có). */
   const [editing, setEditing] = useState<string | null>(null);
@@ -50,7 +52,7 @@ export default function QueryTabBar<T>({ tabs, activeId, onSelect, onOpen, onClo
           }}
           onClick={() => { if (editing !== t.id) onSelect(t.id); }}
           onDoubleClick={() => { setEditing(t.id); setDraft(t.title); }}
-          title={editing === t.id ? undefined : `${t.title}\n\nBấm đúp để đổi tên · chuột giữa để đóng`}
+          title={editing === t.id ? undefined : `${t.title}${aliasOf?.(t.id) ? `\nDùng ở tab khác: {{${aliasOf(t.id)}.field}}` : ''}\n\n✎ hoặc bấm đúp để đặt tên (tên tab = tên biến) · chuột giữa để đóng`}
         >
           {editing === t.id ? (
             <input
@@ -72,6 +74,12 @@ export default function QueryTabBar<T>({ tabs, activeId, onSelect, onOpen, onClo
           ) : (
             <>
               <span className="qtab-label">{t.title}</span>
+              <button
+                className="qtab-x qtab-edit"
+                title={'Đặt tên tab — tên này cũng là tên biến khi dùng kết quả tab này ở tab khác'
+                  + (aliasOf?.(t.id) ? `\nHiện tại: {{${aliasOf(t.id)}.field}}` : '')}
+                onClick={(e) => { e.stopPropagation(); setEditing(t.id); setDraft(t.title); }}
+              >✎</button>
               <button
                 className="qtab-x"
                 title="Đóng tab"

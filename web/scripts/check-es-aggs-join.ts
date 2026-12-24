@@ -154,5 +154,14 @@ const fetch = async (jn: AggJoin, keys: unknown[], ctx: { tops: string[] }) => {
   assert.deepEqual(await roundOf('Math.ceil(num(v) / 60.0)'), [3, 34], 'giây → phút, tròn lên');
   assert.deepEqual(await roundOf('"true".equals(str(v)) ? "Đang hoạt động" : "Ngừng hoạt động"'), ['Ngừng hoạt động', 'Ngừng hoạt động']);
 
+  // ── Hàm Java gốc được gợi ý phải chạy đúng ──
+  assert.deepEqual(await roundOf('String.format("%.2f", num(v))'), ['125.46', '2001.20']);
+  assert.deepEqual(await roundOf('String.format("%05d|%,d|%s", 42, 1234567, "a")'), ['00042|1,234,567|a', '00042|1,234,567|a']);
+  assert.deepEqual(await roundOf('Math.floorDiv(Math.round(num(v)), 60)'), [2, 33]);
+  assert.deepEqual(await roundOf('Math.floorMod(-7, 3)'), [2, 2]);
+  assert.deepEqual(await roundOf('str(v).matches("[0-9.]+")'), [true, false]);
+  assert.deepEqual(await roundOf('"a-b-c".replaceFirst("-", "+") + "x".repeat(2) + "Ab".compareToIgnoreCase("aB")'), ['a+b-cxx0', 'a+b-cxx0']);
+  assert.deepEqual(await roundOf('Boolean.parseBoolean("TRUE") && Integer.parseInt("12") == 12 && Double.isNaN(Double.parseDouble("x"))'), [true, true]);
+
   console.log('check-es-aggs-join: OK');
 })().catch((e) => { console.error(e); process.exit(1); });

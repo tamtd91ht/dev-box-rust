@@ -319,6 +319,13 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
                 {tabLabel(t)}
               </button>
             )}
+            {renaming?.id !== t.id && (
+              <button
+                className="es-dtab-x es-dtab-edit"
+                title={'Đặt tên tab — tên này cũng là tên biến khi dùng kết quả tab này ở tab khác.\nĐể trống = dùng lại tên index.'}
+                onClick={() => setRenaming({ id: t.id, draft: tabTitle(t) })}
+              >✎</button>
+            )}
             <button
               className="es-dtab-x"
               title={tabs.length === 1 ? 'Xoá nội dung tab' : 'Đóng tab'}

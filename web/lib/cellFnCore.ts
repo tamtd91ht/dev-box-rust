@@ -63,7 +63,7 @@ export const CELL_FN_HELPERS = {
   // Lớp tiện ích kiểu Java — người dùng quen Java gõ thẳng được.
   Integer: { parseInt: (s: unknown) => parseInt(asStr(s), 10), valueOf: (s: unknown) => parseInt(asStr(s), 10), toString: (n: unknown) => asStr(n), MAX_VALUE: 2147483647, MIN_VALUE: -2147483648 },
   Long: { parseLong: (s: unknown) => parseInt(asStr(s), 10), valueOf: (s: unknown) => parseInt(asStr(s), 10), toString: (n: unknown) => asStr(n) },
-  Double: { parseDouble: (s: unknown) => parseFloat(asStr(s)), valueOf: (s: unknown) => parseFloat(asStr(s)), toString: (n: unknown) => asStr(n) },
+  Double: { parseDouble: (s: unknown) => parseFloat(asStr(s)), valueOf: (s: unknown) => parseFloat(asStr(s)), toString: (n: unknown) => asStr(n), isNaN: (n: unknown) => Number.isNaN(Number(n)) },
   Objects: {
     equals: (a: unknown, b: unknown) => a === b || (a !== null && a !== undefined && b !== null && b !== undefined && asStr(a) === asStr(b)),
     isNull: (a: unknown) => a === null || a === undefined,
@@ -105,6 +105,41 @@ export function installJavaShims(): void {
   def(Array.prototype, 'contains', function (this: unknown[], x: unknown) { return this.includes(x); });
   def(String, 'valueOf', (x: unknown) => (x === null || x === undefined ? 'null' : asStr(x)));
   def(String, 'join', (sep: unknown, ...parts: unknown[]) => parts.flat().map(asStr).join(asStr(sep)));
+  // Các hàm Java gốc mà JavaScript không có sẵn — để gợi ý tự điền đưa ra đúng tên Java và chạy được.
+  def(String.prototype, 'matches', function (this: string, re: unknown) { return new RegExp(`^(?:${asStr(re)})$`).test(String(this)); });
+  def(String.prototype, 'replaceFirst', function (this: string, re: unknown, to: unknown) { return String(this).replace(new RegExp(asStr(re)), asStr(to)); });
+  def(String.prototype, 'strip', function (this: string) { return String(this).trim(); });
+  def(String.prototype, 'compareToIgnoreCase', function (this: string, x: unknown) { const a = String(this).toLowerCase(); const b = String(x).toLowerCase(); return a < b ? -1 : a > b ? 1 : 0; });
+  def(String, 'format', javaFormat);
+  def(Boolean, 'parseBoolean', (x: unknown) => asStr(x).toLowerCase() === 'true');
+  def(Math, 'floorDiv', (a: number, b: number) => Math.floor(a / b));
+  def(Math, 'floorMod', (a: number, b: number) => a - Math.floor(a / b) * b);
+  def(Math, 'signum', (a: number) => Math.sign(a));
+}
+
+/** `String.format` của Java, phần hay dùng: %s %d %f (cờ `-` `0` `,` `+`, độ rộng, số lẻ), %n, %%. */
+function javaFormat(fmt: unknown, ...args: unknown[]): string {
+  let k = 0;
+  return asStr(fmt).replace(/%([-0,+ ]*)(\d+)?(?:\.(\d+))?([sdfn%])/g, (_m, flags: string, width: string | undefined, prec: string | undefined, c: string) => {
+    if (c === '%') return '%';
+    if (c === 'n') return '\n';
+    const a = args[k++];
+    let out: string;
+    if (c === 's') out = prec ? asStr(a).slice(0, +prec) : asStr(a);
+    else if (c === 'd') { const n = Math.trunc(Number(a)); out = flags.includes(',') ? n.toLocaleString('en-US') : String(n); }
+    else {
+      const n = Number(a); const d = prec === undefined ? 6 : +prec;
+      out = flags.includes(',') ? n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : n.toFixed(d);
+    }
+    if (c !== 's' && flags.includes('+') && Number(a) >= 0) out = `+${out}`;
+    if (width) {
+      const w = +width;
+      if (flags.includes('-')) out = out.padEnd(w);
+      else if (flags.includes('0') && c !== 's') out = /^[+-]/.test(out) ? out[0] + out.slice(1).padStart(w - 1, '0') : out.padStart(w, '0');
+      else out = out.padStart(w);
+    }
+    return out;
+  });
 }
 
 /** Tên dành riêng — alias phép nối trùng mấy tên này thì không thành biến trong hàm (vẫn dùng được qua `all.x`). */

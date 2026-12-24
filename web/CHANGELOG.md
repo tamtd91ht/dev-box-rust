@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Tab query (Mongo · ES · PG): nút ✎ đặt tên tab ngay trên tab.** Đặt tên tab vốn đã có (bấm đúp) và tên tab vốn đã
+  là tên biến `@tên` khi dùng kết quả tab đó ở tab khác (`{{@tên.field}}`); mặc định là tên bảng / index / danh sách
+  index. Giờ có nút ✎ cạnh ✕ để thấy ngay, tooltip của tab ghi rõ cách viết biến hiện tại. ES: để trống tên = quay về
+  tên index. Lưu ý: đổi tên tab thì các `{{@tên_cũ.…}}` đã viết ở tab khác KHÔNG tự đổi theo. **Chưa kiểm trong app thật.**
+- **Ô viết hàm ƒ: gợi ý tự điền dùng đúng tên + chữ ký gốc của Java, thêm các hàm Java cơ bản.** Áp dụng cho mọi nơi
+  dùng `CellFnEditor` (xuất aggregations ES, cột hàm của hộp xuất Excel Mongo / ES / PG).
+  - **Bỏ gợi ý tiếng Việt**: không còn lọc theo `tron`, `lamtronlen`… và không còn nhãn kiểu "Math.round 2 số lẻ". Nhãn
+    gợi ý là tên gốc (`Math.ceil`, `Integer.parseInt`), dòng phụ là chữ ký Java (`double Math.ceil(double a)`); giải
+    thích tiếng Việt chỉ còn ở phần mô tả. Hàng mẫu trên ô soạn cũng đổi nhãn sang tên hàm gốc.
+  - **Gõ tên hàm trần ra hàm tĩnh tương ứng**: `ceil` → `Math.ceil`, `parseInt` → `Integer.parseInt`, `format` →
+    `String.format`… cho mọi lớp: `Math`, `String`, `Integer`, `Long`, `Double`, `Boolean`, `Objects`, `StringUtils`.
+  - **Thêm hàm**: `Math.floorDiv / floorMod / signum / random`, `String.format` (%s %d %f, cờ `-` `0` `,` `+`, độ rộng,
+    số lẻ), `Boolean.parseBoolean`, `Double.isNaN`, `Integer/Long/Double.toString`; phương thức String: `matches`,
+    `charAt`, `lastIndexOf`, `strip`, `replaceFirst`, `concat`, `repeat`, `compareTo`, `compareToIgnoreCase`. Hàm nào
+    JavaScript không có sẵn thì được cài thêm trong bộ chạy hàm (`installJavaShims`, `lib/cellFnCore.ts`).
+  - Chưa có (nên không gợi ý): `replaceAll` theo regex kiểu Java, `BigDecimal`, `LocalDate`, `Math.round` trả `long`
+    riêng biệt (số vẫn là số thường). Kiểm: `npm run check:es-aggs-join`, tsc, build. **Chưa kiểm trong app thật.**
 - **Ô viết hàm ƒ (xuất aggregations): hết giật, có mẫu bấm-là-chèn và gợi ý tự điền cho làm tròn số.**
   - **Hết giật**: mỗi phím gõ trước đây ghi thẳng vào cấu hình hộp thoại → trải lại aggs, tra lại bảng nối, vẽ lại cả
     bảng xem trước. Giờ khung hàm giữ chữ đang gõ ở state riêng (`ColFnPanel`) và chỉ báo lên sau khi ngừng gõ 0,4 giây;

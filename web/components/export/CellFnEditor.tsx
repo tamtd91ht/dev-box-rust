@@ -6,7 +6,8 @@
 //   · gõ `~b.`          → field của phép nối `b`
 //   · gõ `x.`           → field con (profile.phone) + phương thức kiểu Java (equals, isBlank, substring…)
 //   · gõ `StringUtils.` → hàm của lớp tiện ích (cũng Objects / Integer / Long / Double / String / Math)
-//   · gõ `ceil` / `floor` / `round` / `tron`… → các cách LÀM TRÒN số bằng Math của Java (QUICK_MATH)
+//   · gõ tên hàm trần (`ceil`, `parseInt`, `format`…) → hàm tĩnh Java tương ứng, đúng tên gốc (`Math.ceil`, `Integer.parseInt`)
+// Nhãn gợi ý luôn là TÊN GỐC của Java, dòng phụ là chữ ký Java; giải thích tiếng Việt chỉ nằm ở phần mô tả.
 // Và GẠCH CHÂN field không có trong dữ liệu mẫu / phép nối chưa khai — gõ sai là thấy ngay.
 //
 // Provider đăng ký MỘT lần cho language 'java', chỉ chạy với model có trong `metaByModel` (không lây sang editor
@@ -36,69 +37,93 @@ const metaByModel = new WeakMap<MonacoEditorNs.ITextModel, CellFnMeta>();
 const wired = new WeakSet<object>();
 let seq = 0;
 
-const JAVA_METHODS: Array<[string, string, string]> = [
-  ['equals', 'equals(${1:"x"})', 'so sánh bằng (null-safe nếu viết "x".equals(field))'],
-  ['equalsIgnoreCase', 'equalsIgnoreCase(${1:"x"})', 'so sánh không phân biệt hoa thường'],
-  ['isEmpty', 'isEmpty()', 'chuỗi rỗng?'],
-  ['isBlank', 'isBlank()', 'rỗng hoặc toàn dấu cách?'],
-  ['contains', 'contains(${1:"x"})', 'có chứa chuỗi con?'],
-  ['startsWith', 'startsWith(${1:"x"})', 'bắt đầu bằng'],
-  ['endsWith', 'endsWith(${1:"x"})', 'kết thúc bằng'],
-  ['length', 'length()', 'độ dài chuỗi'],
-  ['substring', 'substring(${1:0}, ${2:3})', 'cắt chuỗi [từ, đến)'],
-  ['indexOf', 'indexOf(${1:"x"})', 'vị trí đầu tiên, -1 nếu không có'],
-  ['trim', 'trim()', 'bỏ khoảng trắng hai đầu'],
-  ['toUpperCase', 'toUpperCase()', 'VIẾT HOA'],
-  ['toLowerCase', 'toLowerCase()', 'viết thường'],
-  ['replace', 'replace(${1:"a"}, ${2:"b"})', 'thay MỌI chỗ "a" bằng "b"'],
-  ['split', 'split(${1:","})', 'tách thành mảng'],
+/** Phương thức của String (Java): [tên, mã chèn, chữ ký Java, giải thích]. Chỉ liệt kê thứ bộ chạy hàm chạy được. */
+const JAVA_METHODS: Array<[string, string, string, string]> = [
+  ['equals', 'equals(${1:"x"})', 'boolean equals(Object o)', 'so sánh bằng (null-safe nếu viết "x".equals(field))'],
+  ['equalsIgnoreCase', 'equalsIgnoreCase(${1:"x"})', 'boolean equalsIgnoreCase(String s)', 'so sánh không phân biệt hoa thường'],
+  ['isEmpty', 'isEmpty()', 'boolean isEmpty()', 'chuỗi rỗng?'],
+  ['isBlank', 'isBlank()', 'boolean isBlank()', 'rỗng hoặc toàn dấu cách?'],
+  ['contains', 'contains(${1:"x"})', 'boolean contains(CharSequence s)', 'có chứa chuỗi con?'],
+  ['startsWith', 'startsWith(${1:"x"})', 'boolean startsWith(String prefix)', 'bắt đầu bằng'],
+  ['endsWith', 'endsWith(${1:"x"})', 'boolean endsWith(String suffix)', 'kết thúc bằng'],
+  ['matches', 'matches(${1:"[0-9]+"})', 'boolean matches(String regex)', 'CẢ chuỗi khớp regex?'],
+  ['length', 'length()', 'int length()', 'độ dài chuỗi'],
+  ['charAt', 'charAt(${1:0})', 'char charAt(int index)', 'ký tự ở vị trí index'],
+  ['substring', 'substring(${1:0}, ${2:3})', 'String substring(int beginIndex, int endIndex)', 'cắt chuỗi [từ, đến)'],
+  ['indexOf', 'indexOf(${1:"x"})', 'int indexOf(String str)', 'vị trí đầu tiên, -1 nếu không có'],
+  ['lastIndexOf', 'lastIndexOf(${1:"x"})', 'int lastIndexOf(String str)', 'vị trí cuối cùng, -1 nếu không có'],
+  ['trim', 'trim()', 'String trim()', 'bỏ khoảng trắng hai đầu'],
+  ['strip', 'strip()', 'String strip()', 'bỏ khoảng trắng hai đầu'],
+  ['toUpperCase', 'toUpperCase()', 'String toUpperCase()', 'VIẾT HOA'],
+  ['toLowerCase', 'toLowerCase()', 'String toLowerCase()', 'viết thường'],
+  ['replace', 'replace(${1:"a"}, ${2:"b"})', 'String replace(CharSequence target, CharSequence replacement)', 'thay MỌI chỗ "a" bằng "b"'],
+  ['replaceFirst', 'replaceFirst(${1:"regex"}, ${2:"b"})', 'String replaceFirst(String regex, String replacement)', 'thay chỗ ĐẦU TIÊN khớp regex'],
+  ['concat', 'concat(${1:"x"})', 'String concat(String str)', 'nối thêm chuỗi'],
+  ['repeat', 'repeat(${1:2})', 'String repeat(int count)', 'lặp lại chuỗi n lần'],
+  ['split', 'split(${1:","})', 'String[] split(String regex)', 'tách thành mảng'],
+  ['compareTo', 'compareTo(${1:"x"})', 'int compareTo(String other)', 'so thứ tự: âm / 0 / dương'],
+  ['compareToIgnoreCase', 'compareToIgnoreCase(${1:"x"})', 'int compareToIgnoreCase(String other)', 'so thứ tự, không phân biệt hoa thường'],
 ];
 
-const STATIC: Record<string, Array<[string, string, string]>> = {
-  StringUtils: [
-    ['isBlank', 'isBlank(${1:x})', 'null / rỗng / toàn dấu cách'],
-    ['isNotBlank', 'isNotBlank(${1:x})', 'có chữ'],
-    ['isEmpty', 'isEmpty(${1:x})', 'null hoặc ""'],
-    ['isNotEmpty', 'isNotEmpty(${1:x})', 'khác null và ""'],
-    ['defaultIfBlank', 'defaultIfBlank(${1:x}, ${2:"-"})', 'trống thì lấy giá trị mặc định'],
-    ['defaultString', 'defaultString(${1:x})', 'null → ""'],
+/** Hàm tĩnh theo lớp (Java): [tên, mã chèn, chữ ký Java, giải thích]. */
+const STATIC: Record<string, Array<[string, string, string, string]>> = {
+  Math: [
+    ['ceil', 'ceil(${1:x})', 'double Math.ceil(double a)', 'làm tròn LÊN: 2.1 → 3'],
+    ['floor', 'floor(${1:x})', 'double Math.floor(double a)', 'làm tròn XUỐNG: 2.9 → 2'],
+    ['round', 'round(${1:x})', 'long Math.round(double a)', 'làm tròn gần nhất: 2.5 → 3, 2.4 → 2'],
+    ['abs', 'abs(${1:x})', 'double Math.abs(double a)', 'trị tuyệt đối: -5 → 5'],
+    ['max', 'max(${1:a}, ${2:b})', 'double Math.max(double a, double b)', 'số lớn hơn'],
+    ['min', 'min(${1:a}, ${2:b})', 'double Math.min(double a, double b)', 'số nhỏ hơn'],
+    ['pow', 'pow(${1:x}, ${2:2})', 'double Math.pow(double a, double b)', 'luỹ thừa: pow(2, 3) → 8'],
+    ['sqrt', 'sqrt(${1:x})', 'double Math.sqrt(double a)', 'căn bậc hai'],
+    ['floorDiv', 'floorDiv(${1:a}, ${2:b})', 'long Math.floorDiv(long x, long y)', 'chia lấy phần nguyên: floorDiv(125, 60) → 2'],
+    ['floorMod', 'floorMod(${1:a}, ${2:b})', 'long Math.floorMod(long x, long y)', 'chia lấy dư: floorMod(125, 60) → 5'],
+    ['signum', 'signum(${1:x})', 'double Math.signum(double d)', 'dấu của số: -1 / 0 / 1'],
+    ['random', 'random()', 'double Math.random()', 'số ngẫu nhiên trong [0, 1)'],
+  ],
+  String: [
+    ['valueOf', 'valueOf(${1:x})', 'String String.valueOf(Object obj)', 'đổi sang chuỗi (null → "null")'],
+    ['format', 'format("${1:%.2f}", ${2:x})', 'String String.format(String format, Object... args)', '%s %d %f, vd. "%.2f" → 3.14, "%05d" → 00042, "%,d" → 1,234,567'],
+    ['join', 'join(${1:", "}, ${2:list})', 'String String.join(CharSequence delimiter, ...)', 'nối mảng'],
+  ],
+  Integer: [
+    ['parseInt', 'parseInt(${1:s})', 'int Integer.parseInt(String s)', 'chuỗi → số nguyên'],
+    ['valueOf', 'valueOf(${1:s})', 'Integer Integer.valueOf(String s)', 'chuỗi → số nguyên'],
+    ['toString', 'toString(${1:n})', 'String Integer.toString(int i)', 'số → chuỗi'],
+  ],
+  Long: [
+    ['parseLong', 'parseLong(${1:s})', 'long Long.parseLong(String s)', 'chuỗi → số nguyên'],
+    ['valueOf', 'valueOf(${1:s})', 'Long Long.valueOf(String s)', 'chuỗi → số nguyên'],
+    ['toString', 'toString(${1:n})', 'String Long.toString(long l)', 'số → chuỗi'],
+  ],
+  Double: [
+    ['parseDouble', 'parseDouble(${1:s})', 'double Double.parseDouble(String s)', 'chuỗi → số thực'],
+    ['valueOf', 'valueOf(${1:s})', 'Double Double.valueOf(String s)', 'chuỗi → số thực'],
+    ['toString', 'toString(${1:d})', 'String Double.toString(double d)', 'số → chuỗi'],
+    ['isNaN', 'isNaN(${1:d})', 'boolean Double.isNaN(double v)', 'không phải số?'],
+  ],
+  Boolean: [
+    ['parseBoolean', 'parseBoolean(${1:s})', 'boolean Boolean.parseBoolean(String s)', '"true" (không phân biệt hoa thường) → true, còn lại false'],
   ],
   Objects: [
-    ['equals', 'equals(${1:a}, ${2:b})', 'so sánh null-safe'],
-    ['isNull', 'isNull(${1:x})', 'x == null'],
-    ['nonNull', 'nonNull(${1:x})', 'x != null'],
-    ['toString', 'toString(${1:x}, ${2:"-"})', 'null → giá trị mặc định'],
-    ['requireNonNullElse', 'requireNonNullElse(${1:x}, ${2:y})', 'x null thì lấy y'],
+    ['equals', 'equals(${1:a}, ${2:b})', 'boolean Objects.equals(Object a, Object b)', 'so sánh null-safe'],
+    ['isNull', 'isNull(${1:x})', 'boolean Objects.isNull(Object obj)', 'x == null'],
+    ['nonNull', 'nonNull(${1:x})', 'boolean Objects.nonNull(Object obj)', 'x != null'],
+    ['toString', 'toString(${1:x}, ${2:"-"})', 'String Objects.toString(Object o, String nullDefault)', 'null → giá trị mặc định'],
+    ['requireNonNullElse', 'requireNonNullElse(${1:x}, ${2:y})', 'T Objects.requireNonNullElse(T obj, T defaultObj)', 'x null thì lấy y'],
   ],
-  Integer: [['parseInt', 'parseInt(${1:s})', 'chuỗi → số nguyên'], ['valueOf', 'valueOf(${1:s})', 'chuỗi → số nguyên']],
-  Long: [['parseLong', 'parseLong(${1:s})', 'chuỗi → số nguyên']],
-  Double: [['parseDouble', 'parseDouble(${1:s})', 'chuỗi → số thực']],
-  String: [['valueOf', 'valueOf(${1:x})', 'null → "null"'], ['join', 'join(${1:", "}, ${2:list})', 'nối mảng']],
-  Math: [
-    ['ceil', 'ceil(${1:x})', 'làm tròn LÊN: 2.1 → 3'],
-    ['floor', 'floor(${1:x})', 'làm tròn XUỐNG: 2.9 → 2'],
-    ['round', 'round(${1:x})', 'làm tròn gần nhất: 2.5 → 3, 2.4 → 2'],
-    ['abs', 'abs(${1:x})', 'trị tuyệt đối: -5 → 5'],
-    ['max', 'max(${1:a}, ${2:b})', 'số lớn hơn'],
-    ['min', 'min(${1:a}, ${2:b})', 'số nhỏ hơn'],
-    ['pow', 'pow(${1:x}, ${2:2})', 'luỹ thừa: pow(2, 3) → 8'],
-    ['sqrt', 'sqrt(${1:x})', 'căn bậc hai'],
+  StringUtils: [
+    ['isBlank', 'isBlank(${1:x})', 'boolean StringUtils.isBlank(CharSequence cs)', 'null / rỗng / toàn dấu cách'],
+    ['isNotBlank', 'isNotBlank(${1:x})', 'boolean StringUtils.isNotBlank(CharSequence cs)', 'có chữ'],
+    ['isEmpty', 'isEmpty(${1:x})', 'boolean StringUtils.isEmpty(CharSequence cs)', 'null hoặc ""'],
+    ['isNotEmpty', 'isNotEmpty(${1:x})', 'boolean StringUtils.isNotEmpty(CharSequence cs)', 'khác null và ""'],
+    ['defaultIfBlank', 'defaultIfBlank(${1:x}, ${2:"-"})', 'T StringUtils.defaultIfBlank(T str, T defaultStr)', 'trống thì lấy giá trị mặc định'],
+    ['defaultString', 'defaultString(${1:x})', 'String StringUtils.defaultString(String str)', 'null → ""'],
   ],
 };
 
-/**
- * Việc hay làm với số, gợi ý ngay khi gõ chữ thường (không phải nhớ là nằm trong Math): [nhãn, chữ để lọc, mã chèn,
- * giải thích]. Chữ để lọc gồm cả tiếng Việt không dấu — gõ "tron" / "lamtron" / "len" / "xuong" cũng ra.
- */
-const QUICK_MATH: Array<[string, string, string, string]> = [
-  ['Math.ceil', 'ceil Math.ceil lamtronlen tronlen roundup', 'Math.ceil(${1:v})', 'làm tròn LÊN — 2.1 → 3'],
-  ['Math.floor', 'floor Math.floor lamtronxuong tronxuong rounddown', 'Math.floor(${1:v})', 'làm tròn XUỐNG — 2.9 → 2'],
-  ['Math.round', 'round Math.round lamtron tron', 'Math.round(${1:v})', 'làm tròn gần nhất — 2.5 → 3'],
-  ['Math.round 2 số lẻ', 'round2 Math.round lamtron2sole thapphan decimal', 'Math.round(${1:v} * 100.0) / 100.0', 'làm tròn 2 chữ số thập phân — 3.14159 → 3.14'],
-  ['Math.abs', 'abs Math.abs trituyetdoi', 'Math.abs(${1:v})', 'trị tuyệt đối — -5 → 5'],
-  ['Math.max', 'max Math.max lonnhat', 'Math.max(${1:v}, ${2:0})', 'số lớn hơn trong hai số'],
-  ['Math.min', 'min Math.min nhonhat', 'Math.min(${1:v}, ${2:100})', 'số nhỏ hơn trong hai số'],
-];
+/** Mọi hàm tĩnh ở trên, gợi ý ngay khi gõ TÊN HÀM trần (`ceil` → `Math.ceil`): nhãn là tên gốc đầy đủ của Java. */
+const STATIC_FLAT = Object.entries(STATIC).flatMap(([cls, list]) => list.map(([name, ins, sig, doc]) => ({ cls, name, ins: `${cls}.${ins}`, sig, doc })));
 
 const HELPERS: Array<[string, string, string]> = [
   ['first', 'first(${1:a}, ${2:b})', 'giá trị đầu tiên không rỗng'],
@@ -168,9 +193,9 @@ function ensureSetup(monaco: Monaco) {
       }
       if (inString) return { suggestions: [] };
       // StringUtils. / Objects. …
-      const sm = /\b(StringUtils|Objects|Integer|Long|Double|String|Math)\.[\w$]*$/.exec(line);
+      const sm = /\b(StringUtils|Objects|Integer|Long|Double|Boolean|String|Math)\.[\w$]*$/.exec(line);
       if (sm) {
-        return { suggestions: STATIC[sm[1]].map(([l, ins, doc]) => ({ label: l, kind: K.Method, insertText: ins, insertTextRules: SNIP, range, detail: `${sm[1]}.${l}`, documentation: doc })) };
+        return { suggestions: STATIC[sm[1]].map(([l, ins, sig, doc], k) => ({ label: l, kind: K.Method, insertText: ins, insertTextRules: SNIP, range, detail: sig, documentation: doc, sortText: String(k).padStart(3, '0') })) };
       }
       // x. → field con (nếu x là field lồng) + phương thức chuỗi
       const dm = /([\w$]+(?:\.[\w$]+)*)\.[\w$]*$/.exec(line);
@@ -181,7 +206,7 @@ function ensureSetup(monaco: Monaco) {
         return {
           suggestions: [
             ...[...subs].map((f) => ({ label: f, kind: K.Field, insertText: f, range, detail: `field ${base}.${f}`, sortText: `0${f}` })),
-            ...JAVA_METHODS.map(([l, ins, doc]) => ({ label: l, kind: K.Method, insertText: ins, insertTextRules: SNIP, range, documentation: doc, sortText: `1${l}` })),
+            ...JAVA_METHODS.map(([l, ins, sig, doc]) => ({ label: l, kind: K.Method, insertText: ins, insertTextRules: SNIP, range, detail: sig, documentation: doc, sortText: `1${l}` })),
           ],
         };
       }
@@ -201,8 +226,8 @@ function ensureSetup(monaco: Monaco) {
           })),
           ...(meta.hasV ? [{ label: 'v', kind: K.Variable, insertText: 'v', range, detail: 'giá trị của chính ô này', sortText: '00v' }] : []),
           ...HELPERS.map(([l, ins, doc]) => ({ label: l, kind: K.Function, insertText: ins, insertTextRules: SNIP, range, detail: doc, sortText: `2${l}` })),
-          ...QUICK_MATH.map(([l, filter, ins, doc], k) => ({ label: l, filterText: filter, kind: K.Function, insertText: ins, insertTextRules: SNIP, range, detail: doc, sortText: `2~${k}` })),
-          ...Object.keys(STATIC).filter((c) => c !== 'String').map((c) => ({ label: c, kind: K.Class, insertText: `${c}.`, range, sortText: `3${c}`, command: RETRIGGER })),
+          ...STATIC_FLAT.map((f, k) => ({ label: `${f.cls}.${f.name}`, filterText: `${f.name} ${f.cls}.${f.name}`, kind: K.Method, insertText: f.ins, insertTextRules: SNIP, range, detail: f.sig, documentation: f.doc, sortText: `2~${String(k).padStart(3, '0')}` })),
+          ...Object.keys(STATIC).map((c) => ({ label: c, kind: K.Class, insertText: `${c}.`, range, detail: `${STATIC[c].length} hàm`, sortText: `3${c}`, command: RETRIGGER })),
           { label: 'if', kind: K.Snippet, insertText: 'if (${1:field} != null) return ${1:field};\nreturn ${2:"-"};', insertTextRules: SNIP, range, detail: 'if (…) return …; return …;', sortText: '4if' },
           { label: 'ifelse', kind: K.Snippet, insertText: 'if (${1:dieu_kien}) {\n\treturn ${2:a};\n} else {\n\treturn ${3:b};\n}', insertTextRules: SNIP, range, detail: 'if … else …', sortText: '4ifelse' },
           { label: 'String', kind: K.Snippet, insertText: 'String ${1:s} = ${2:field};', insertTextRules: SNIP, range, detail: 'khai biến tạm', sortText: '4String' },

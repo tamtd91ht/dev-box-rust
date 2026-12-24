@@ -889,6 +889,7 @@ function BrowserViewInner({
             onOpen={() => tabs.open({ openDb })}
             onClose={tabs.close}
             onRename={tabs.rename}
+            aliasOf={(id) => tabAliasOf('mongo', connectionId, id, tabRefs)}
           />
           <button className="chip-btn" onClick={() => setVarsOpen(true)}
             title={'Biến truy vấn: lấy giá trị từ query ở bảng / kết nối khác (Mongo · ES · PG) rồi dùng trong Filter / Pipeline, vd. {"_id": {"$in": {{q1.tenant_id | oid}}}}'}>

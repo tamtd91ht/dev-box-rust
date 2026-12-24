@@ -3044,6 +3044,10 @@ pre.kafka-drawer-body {
 }
 .es-dtab-x:hover { color: var(--err); }
 .es-dtab-add { padding: 3px 9px; }
+/* ✎ đặt tên tab: chỉ rõ ở tab đang xem / khi rê chuột, để thanh tab không thành một hàng biểu tượng. */
+.es-dtab-edit { padding: 4px 2px; opacity: .3; }
+.es-dtab.on .es-dtab-edit, .es-dtab:hover .es-dtab-edit { opacity: 1; }
+.es-dtab-edit:hover, .qtab-edit:hover { color: var(--accent) !important; background: none !important; }
 /* Một hàng duy nhất: tab index · [thanh điều khiển tab đang xem] · phiên gần đây. */
 .es-dtabs-slot { display: contents; }
 /* Ô đích (index) KHÔNG được co dưới 260px: thiếu chỗ thì cả thanh này xuống hàng riêng (hàng tab ở trên, thanh điều

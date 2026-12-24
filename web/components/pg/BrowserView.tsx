@@ -537,6 +537,7 @@ function BrowserViewInner({
             onOpen={() => tabs.open({ openDb })}
             onClose={tabs.close}
             onRename={tabs.rename}
+            aliasOf={(id) => tabAliasOf('pg', connectionId, id, tabRefs)}
           />
           <button className="chip-btn" onClick={() => setVarsOpen(true)}
             title={"Biến truy vấn: lấy giá trị từ query ở bảng / kết nối khác (PG · Mongo · ES) rồi dùng trong SQL, vd. WHERE tenant_id IN ({{q1.tenant_id}})"}>

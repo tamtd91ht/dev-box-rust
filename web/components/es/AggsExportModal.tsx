@@ -518,16 +518,19 @@ function Preview({ table, columns, merge }: { table: AggTable; columns: AggExpor
 
 /** Mẫu hàm bấm-là-chèn: [nhãn, mã, giải thích]. Viết đúng cú pháp Java để chép sang chỗ khác vẫn đúng. */
 const FN_CHIPS: Array<[string, string, string]> = [
-  ['Làm tròn lên', 'Math.ceil(num(v))', '2.1 → 3'],
-  ['Làm tròn xuống', 'Math.floor(num(v))', '2.9 → 2'],
-  ['Làm tròn', 'Math.round(num(v))', '2.5 → 3'],
-  ['2 số lẻ', 'Math.round(num(v) * 100.0) / 100.0', '3.14159 → 3.14'],
-  ['Giây → phút', 'Math.ceil(num(v) / 60.0)', '125 giây → 3 phút (làm tròn lên)'],
-  ['Tiền VN', 'money(v)', '1234567.5 → 1.234.567,5'],
-  ['Epoch → ngày', 'date(v, "dd/MM/yyyy", "Asia/Ho_Chi_Minh")', '1788220800000 → 01/09/2026'],
-  ['Nếu… thì…', 'if (num(v) > 1000) return "Cao";\nreturn "Thấp";', 'phân loại theo ngưỡng'],
-  ['true / false', '"true".equals(str(v)) ? "Đang hoạt động" : "Ngừng hoạt động"', 'đổi trạng thái'],
-  ['VIẾT HOA', 'str(v).toUpperCase()', 'abc → ABC'],
+  ['Math.ceil', 'Math.ceil(num(v))', 'làm tròn lên — 2.1 → 3'],
+  ['Math.floor', 'Math.floor(num(v))', 'làm tròn xuống — 2.9 → 2'],
+  ['Math.round', 'Math.round(num(v))', 'làm tròn gần nhất — 2.5 → 3'],
+  ['String.format', 'String.format("%.2f", num(v))', 'giữ 2 số lẻ — 3.14159 → 3.14'],
+  ['Math.floorDiv', 'Math.floorDiv(num(v), 60)', 'chia lấy phần nguyên — 125 giây → 2 phút'],
+  ['Math.abs', 'Math.abs(num(v))', 'trị tuyệt đối — -5 → 5'],
+  ['Integer.parseInt', 'Integer.parseInt(str(v))', 'chuỗi → số nguyên'],
+  ['equals', '"true".equals(str(v)) ? "Đang hoạt động" : "Ngừng hoạt động"', 'so sánh rồi đổi giá trị'],
+  ['if … return', 'if (num(v) > 1000) return "Cao";\nreturn "Thấp";', 'phân loại theo ngưỡng'],
+  ['toUpperCase', 'str(v).toUpperCase()', 'abc → ABC'],
+  ['substring', 'str(v).substring(0, 10)', 'lấy 10 ký tự đầu'],
+  ['date', 'date(v, "dd/MM/yyyy", "Asia/Ho_Chi_Minh")', 'epoch → ngày (hàm riêng của app)'],
+  ['money', 'money(v)', '1234567.5 → 1.234.567,5 (hàm riêng của app)'],
 ];
 
 /**
@@ -573,7 +576,7 @@ function ColFnPanel({ indent, colName, timed, others, value, disabled, onCommit,
       <div className="xrow">
         <span className="xhint" style={{ flex: 1, minWidth: 0 }}>
           Hàm cho cột <b>{colName}</b> — <code>v</code> là giá trị đang có của ô{timed ? ' (đã đổi sang thời gian)' : ''}; trả về giá trị mới.
-          Gõ vài chữ để có gợi ý: <code>ceil</code>, <code>floor</code>, <code>round</code>, <code>Math.</code>, <code>[</code>…
+          Gõ vài chữ để có gợi ý hàm Java: <code>ceil</code>, <code>parseInt</code>, <code>format</code>, <code>Math.</code>, <code>v.</code>, <code>[</code>…
         </span>
         <HelpTip label="?" title="Viết hàm cho cột — cách dùng" width={600}>
           <p>Hàm viết <b>kiểu Java</b>, chạy cho <b>từng ô</b> của cột này và ghi kết quả ra file thay cho giá trị cũ.</p>
@@ -598,7 +601,7 @@ function ColFnPanel({ indent, colName, timed, others, value, disabled, onCommit,
             {' '}<code>money(v)</code> (1.234.567,5) · <code>pad(v, 6)</code> (000042) · <code>empty(v)</code> · <code>Math.ceil / floor / round / abs / max / min</code> ·
             {' '}<code>StringUtils.isBlank(v)</code> · phương thức chuỗi của Java: <code>substring</code>, <code>contains</code>, <code>replace</code>, <code>trim</code>, <code>equals</code>…</p>
           <ul className="qv-notes">
-            <li><b>Gợi ý tự điền</b>: gõ vài chữ (<code>ceil</code>, <code>tron</code>, <code>date</code>…) hoặc <code>Math.</code> / <code>[</code> rồi Enter / Tab; Ctrl+Space để mở danh sách.</li>
+            <li><b>Gợi ý tự điền</b> (tên và chữ ký gốc của Java): gõ tên hàm (<code>ceil</code>, <code>parseInt</code>, <code>format</code>…), tên lớp + chấm (<code>Math.</code>, <code>String.</code>, <code>Integer.</code>, <code>Long.</code>, <code>Double.</code>, <code>Boolean.</code>, <code>Objects.</code>, <code>StringUtils.</code>), hoặc <code>str(v).</code> để ra phương thức của String; Enter / Tab để nhận, Ctrl+Space để mở danh sách.</li>
             <li><b>Ô trống</b> mặc định giữ nguyên, hàm không chạy — tick “Chạy cả với ô trống” nếu muốn xử lý cả chúng.</li>
             <li>Kết quả hiện ở <b>bảng xem trước</b> bên dưới sau khi ngừng gõ. Hàm lỗi thì báo tên cột + dòng và chưa cho Xuất.</li>
             <li>Chỉ cần đổi epoch sang ngày giờ thì nút <b>🕒</b> nhanh hơn; đổi cố định vài giá trị của cột nối thì dùng <b>⇄</b>.</li>
