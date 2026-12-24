@@ -7,15 +7,20 @@
 // nhìn bản xem trước ngay bên dưới (đúng y như file sẽ ra, kể cả ô gộp) → Xuất. Tất cả agg đã chọn nằm chung MỘT
 // sheet, mỗi agg một khối. Lựa chọn cột / tên cột / kiểu trình bày được nhớ theo index (localStorage, chỉ là tiện ích).
 //
+// NỐI BẢNG (lib/esAggsJoin): cột nhóm của agg là khoá → lấy thêm cột từ bảng khác (Mongo · ES · PG). Cột nối chèn
+// vào bảng SAU khi trải aggs, nên bản xem trước và file đều thấy; khai báo được nhớ theo index như các lựa chọn khác.
+//
 // Không chạy lại query nếu đã có aggs đầy đủ trong tay; chỉ khi bản đang hiển thị bị server cắt bớt (không parse
 // được) mới gọi `loadFull` để lấy bản đầy đủ.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { bucketIdOf, flattenAggs, mergeRuns, underBucket, type AggColumn, type AggTable } from '@/lib/esAggsFlatten';
 import { buildAggsXlsx, type AggExportBlock } from '@/lib/esAggsXlsx';
 import { reportFilename } from '@/lib/mongoReport';
 import { pickSaveTarget } from '@/lib/saveFile';
 import { fmtCount } from '@/lib/es';
+import { aggJoinProblem, applyAggJoins, type AggJoin, type AggJoinCache, type AggJoinResult } from '@/lib/esAggsJoin';
+import AggJoinEditor, { type AggKeyOption } from './AggJoinEditor';
 
 type Obj = Record<string, unknown>;
 
@@ -33,7 +38,7 @@ export interface AggsExportModalProps {
 }
 
 interface ColPref { header?: string; off?: boolean }
-interface Prefs { merge?: boolean; cols?: Record<string, Record<string, ColPref>> }
+interface Prefs { merge?: boolean; cols?: Record<string, Record<string, ColPref>>; joins?: AggJoin[] }
 
 const PREF_KEY = (target: string) => `es-aggs-export:${target}`;
 function loadPrefs(target: string): Prefs {
@@ -45,7 +50,7 @@ function savePrefs(target: string, p: Prefs) {
 
 const PREVIEW_ROWS = 12;
 
-const KIND_LABEL: Record<AggColumn['kind'], string> = { key: 'nhóm', count: 'doc_count', metric: 'chỉ số' };
+const KIND_LABEL: Record<AggColumn['kind'], string> = { key: 'nhóm', count: 'doc_count', metric: 'chỉ số', join: 'nối bảng' };
 
 function fmtCell(v: unknown): string {
   if (v === null || v === undefined) return '';
@@ -109,18 +114,55 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
     return { ...p, cols: { ...p.cols, [agg]: cur } };
   });
 
-  const blocks = useMemo<AggExportBlock[]>(() => tables
+  // ── Nối bảng ──
+  const joins = useMemo(() => prefs.joins ?? [], [prefs.joins]);
+  const setJoins = (next: AggJoin[]) => updatePrefs((p) => ({ ...p, joins: next }));
+  /** Cột nhóm của các agg đang chọn — chỗ để chọn "khoá" của phép nối. */
+  const keyOptions = useMemo<AggKeyOption[]>(() => fullTables
+    .filter((t) => sel.has(t.name))
+    .flatMap((t) => t.columns.filter((c) => c.kind === 'key')
+      .map((c) => ({ agg: t.name, col: c.id, label: fullTables.length > 1 ? `Σ ${t.name} › ${c.header}` : c.header }))), [fullTables, sel]);
+  const liveJoins = useMemo(() => joins.filter((j) => sel.has(j.agg) && !aggJoinProblem(j)), [joins, sel]);
+  const joinCache = useRef<AggJoinCache>(new Map());
+  /** Kết quả nối của ĐÚNG `tables` + `liveJoins` hiện tại (`base` / `of` để nhận ra kết quả đã cũ). */
+  const [joined, setJoined] = useState<(AggJoinResult & { base: AggTable[]; of: AggJoin[] }) | null>(null);
+  const [joinNote, setJoinNote] = useState<string | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  useEffect(() => {
+    setJoinError(null);
+    if (!liveJoins.length) { setJoined(null); return; }
+    let alive = true;
+    // Chờ người dùng ngừng gõ rồi mới hỏi database.
+    const timer = setTimeout(() => {
+      applyAggJoins(tables, liveJoins, joinCache.current, { onProgress: (m) => { if (alive) setJoinNote(m); } })
+        .then((r) => { if (alive) setJoined({ ...r, base: tables, of: liveJoins }); })
+        .catch((e) => { if (alive) { setJoined(null); setJoinError((e as Error).message); } })
+        .finally(() => { if (alive) setJoinNote(null); });
+    }, 500);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [tables, liveJoins]);
+  const joinReady = !liveJoins.length || (joined?.base === tables && joined.of === liveJoins);
+  const joinBusy = liveJoins.length > 0 && !joinReady && !joinError;
+  // Đang tra lại (vd. vừa sửa tên cột) thì vẫn hiện kết quả nối trước đó của cùng bảng — khỏi nháy mất cột; nút Xuất
+  // chỉ mở khi `joinReady`.
+  const outTables = joined && liveJoins.length && joined.base === tables ? joined.tables : tables;
+  /** Phép nối khai dở (của agg đang chọn) — chặn xuất để file không thiếu cột mà người dùng không biết. */
+  const joinPending = joins.find((j) => sel.has(j.agg) && aggJoinProblem(j));
+  const joinSkipped = liveJoins.find((j) => joined?.skipped[j.id]);
+
+  const blocks = useMemo<AggExportBlock[]>(() => outTables
     .filter((t) => sel.has(t.name))
     .map((t) => ({
       table: t,
       columns: t.columns
         .filter((c) => !(prefs.cols?.[t.name]?.[c.id]?.off))
         .map((c) => ({ id: c.id, header: prefs.cols?.[t.name]?.[c.id]?.header?.trim() || c.header })),
-    })), [tables, sel, prefs]);
+    })), [outTables, sel, prefs]);
 
   const totalRows = blocks.reduce((n, b) => n + b.table.rows.length, 0);
   const emptyBlock = blocks.find((b) => b.columns.length === 0);
-  const canExport = !busy && !loading && blocks.length > 0 && !emptyBlock && !!title.trim();
+  const canExport = !busy && !loading && blocks.length > 0 && !emptyBlock && !!title.trim()
+    && joinReady && !joinError && !joinPending && !joinSkipped;
 
   const togglePick = (name: string) => {
     const next = new Set(sel);
@@ -189,6 +231,11 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
               </div>
             </div>
 
+            <AggJoinEditor joins={joins.filter((j) => sel.has(j.agg))} keyOptions={keyOptions} disabled={busy}
+              setJoins={(next) => setJoins([...joins.filter((j) => !sel.has(j.agg)), ...next])}
+              stats={joinReady ? joined?.stats ?? {} : {}} skipped={joinReady ? joined?.skipped ?? {} : {}}
+              busy={joinBusy} note={joinNote} error={joinError} />
+
             {blocks.map(({ table, columns }) => {
               const isOpen = openCols === table.name;
               const full = fullByName.get(table.name) ?? table;
@@ -201,7 +248,7 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                 <div key={table.name} className="aggx-block">
                   <div className="aggx-block-head">
                     <strong>Σ {table.name}</strong>
-                    <span className="badge">{columns.length}/{full.columns.length} cột · {fmtCount(table.rows.length)} dòng</span>
+                    <span className="badge">{columns.length}/{table.columns.length} cột · {fmtCount(table.rows.length)} dòng</span>
                     <span style={{ flex: 1 }} />
                     <button className="ghost sm" onClick={() => setOpenCols(isOpen ? null : table.name)}>
                       {isOpen ? '▾' : '▸'} Chọn &amp; đổi tên cột
@@ -240,7 +287,14 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
 
                   {isOpen && (
                     <div className="aggx-cols">
-                      {full.columns.map((c) => {
+                      {full.columns.flatMap((c) => {
+                        // Cột nối đứng ngay sau cột khoá của nó, như trong file.
+                        if (c.kind !== 'key') return [c];
+                        const at = table.columns.findIndex((tc) => tc.id === c.id);
+                        const extra: AggColumn[] = [];
+                        for (let k = at + 1; at >= 0 && k < table.columns.length && table.columns[k].kind === 'join'; k++) extra.push(table.columns[k]);
+                        return [c, ...extra];
+                      }).map((c) => {
                         const p = colPref(table.name, c.id);
                         const isGroup = c.kind === 'key';
                         // Nằm dưới một nhóm đã bỏ (không tính chính cột nhóm đó — nó là công tắc bật lại).
@@ -251,6 +305,8 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                             <input type="checkbox" checked={!p.off && !gone} disabled={busy || gone}
                               title={gone
                                 ? 'Nhóm cha của cột này đang bị bỏ — tick lại nhóm cha trước'
+                                : c.kind === 'join'
+                                  ? (p.off ? 'Đưa cột nối vào file' : 'Bỏ cột nối khỏi file (tên cột sửa ở khung Nối bảng hoặc ngay đây)')
                                 : isGroup
                                   ? (p.off ? 'Đi sâu vào nhóm này' : 'Không đi sâu vào nhóm này: bỏ cả các cột con, dòng thu về nhóm cha')
                                   : (p.off ? 'Đưa cột vào file' : 'Bỏ cột khỏi file')}
@@ -278,6 +334,7 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
 
             {blocks.length === 0 && <p className="xhint">Chọn ít nhất một aggregation để xuất.</p>}
             {emptyBlock && <span className="xerr">Σ {emptyBlock.table.name}: đã bỏ hết cột — giữ lại ít nhất một cột.</span>}
+            {(joinPending || joinSkipped) && <span className="xerr">Còn phép nối bảng chưa dùng được — khai cho đủ hoặc xoá nó rồi mới xuất.</span>}
           </>
         )}
 

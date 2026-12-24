@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Elasticsearch › Xuất aggregations: NỐI BẢNG để lấy thêm cột từ bảng khác.** Agg `terms` theo `tenantId` chỉ ra một
+  cột id; giờ trong hộp "Σ Xuất aggregations" có mục **Nối bảng**: chọn *cột nhóm* làm khoá → kết nối (MongoDB ·
+  Elasticsearch · PostgreSQL, cùng hoặc khác cụm) + database / collection / index / bảng + *field khớp* → thêm các
+  *field lấy về* (email, nation, agency.name…), mỗi field một cột **đứng ngay sau cột khoá** và cùng cấp với nó, nên
+  "gộp ô theo nhóm cha" gộp cột nối y như cột khoá. Khai được nhiều phép nối; tên cột sửa được; bản xem trước hiện luôn
+  dữ liệu thật đã nối và dòng "✓ Tìm thấy X/Y khoá". Dùng lại bộ máy nối của hộp xuất Excel (`lib/exportJoin.ts` —
+  gom khoá khác nhau, hỏi theo lô, tự nhận ObjectId ↔ chuỗi); phần riêng của agg ở `lib/esAggsJoin.ts` +
+  `components/es/AggJoinEditor.tsx`. Kết quả tra được giữ suốt lúc hộp thoại mở (đổi độ sâu / tên cột không hỏi lại
+  database). Khai báo nhớ theo index. Phép nối khai dở hoặc bảng nối lỗi thì **chặn Xuất** — không ra file thiếu cột
+  âm thầm. Kiểm: `npm run check:es-aggs-join` (phần thuần), tsc, build production. Đã thử trong app thật: agg `date_histogram › terms(tenant_id)` trên ES-02
+  nối sang Mongo `tenant.tenants` theo `_id` — khớp 87/87 khoá, cột nối đứng đúng chỗ trong bản xem trước; **chưa bấm
+  Xuất ra file** và chưa thử bảng nối là ES / PostgreSQL. Chưa làm: lọc bảng nối theo điều kiện, nối chuỗi A→B→C, cột thống kê như hộp xuất Excel.
 - **Gợi ý query (MongoDB · Elasticsearch · PostgreSQL · Redis): đổi từ ô nhập nằm trong thanh query sang HỘP THOẠI CHAT.**
   Thanh query giờ chỉ còn nút **✨ Gợi ý query**; bấm mở hộp thoại (`components/AiQueryChat.tsx`):
   - **Trò chuyện liên tục**: mỗi câu trả lời là một thẻ query (đã qua kiểm) + lời giải thích + nút **Dùng query này** — bấm

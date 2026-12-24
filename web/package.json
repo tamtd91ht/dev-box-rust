@@ -18,6 +18,7 @@
     "check:automation": "tsx scripts/check-automation-meta.ts",
     "check:pptx-edit": "tsx scripts/check-pptx-edit.ts",
     "check:es-vars": "tsx scripts/check-es-query-vars.ts",
+    "check:es-aggs-join": "tsx scripts/check-es-aggs-join.ts",
     "check:time-insert": "tsx scripts/check-time-insert.ts",
     "check:rate": "tsx scripts/check-rate-math.ts",
     "check:kafka-cluster": "tsx scripts/check-kafka-cluster.ts",

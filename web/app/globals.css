@@ -13740,6 +13740,11 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 .aggx-col .input { flex: 1; min-width: 0; padding-top: 4px; padding-bottom: 4px; }
 .aggx-kind { flex: none; width: 118px; font-size: 11px; color: var(--muted); }
 .aggx-kind.key { color: var(--accent); }
+.aggx-kind.join { color: var(--ok); }
+/* Khung nối bảng trong hộp xuất aggregations (components/es/AggJoinEditor.tsx) */
+.aggx-join-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.aggx-join-grid .input { width: 100%; }
+.aggx-join-path { flex: 0 0 34%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
 .aggx-col.gone { opacity: .45; }
 .aggx-depth { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .aggx-depth-label { font-size: 12px; color: var(--muted); cursor: help; }
