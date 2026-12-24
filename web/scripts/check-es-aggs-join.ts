@@ -1,7 +1,7 @@
 // npm run check:es-aggs-join — phần thuần của nối bảng khi xuất aggregations (lib/esAggsJoin.ts), không gọi database.
 import assert from 'node:assert/strict';
 import { flattenAggs, mergeRuns } from '../lib/esAggsFlatten';
-import { aggJoinProblem, applyAggJoins, joinCell, newAggJoin, type AggJoin, type AggJoinCache } from '../lib/esAggsJoin';
+import { aggJoinProblem, applyAggJoins, applyTimeCols, joinCell, newAggJoin, timeCell, type AggJoin, type AggJoinCache } from '../lib/esAggsJoin';
 
 const aggs = {
   by_tenant: {
@@ -26,14 +26,18 @@ assert.match(aggJoinProblem({ ...j, connectionId: '' })!, /kết nối/);
 assert.equal(aggJoinProblem({ ...j, kind: 'es', db: '' }), null, 'ES không cần database');
 
 const db: Record<string, Record<string, unknown>[]> = {
-  t1: [{ _id: 't1', email: 'a@x.vn', agency: { name: 'HN' } }],
-  t2: [{ _id: 't2', email: 'b@x.vn', agency: [{ name: 'SG' }, { name: 'DN' }] }],
+  t1: [{ _id: 't1', email: 'a@x.vn', agency: { name: 'HN' }, enabled: true, agency_id: 'a1' }],
+  t2: [{ _id: 't2', email: 'b@x.vn', agency: [{ name: 'SG' }, { name: 'DN' }], enabled: null, agency_id: 'a2', is_deleted: true }],
 };
 let calls = 0;
 const asked: unknown[][] = [];
-const fetch = async (_j: AggJoin, keys: unknown[]) => {
-  calls++; asked.push(keys);
-  return new Map(keys.map((k) => [String(k), db[String(k)] ?? []]));
+const agencies: Record<string, Record<string, unknown>[]> = { a1: [{ _id: 'a1', name: 'Đại lý Bắc' }], a2: [{ _id: 'a2', name: 'Đại lý Nam' }] };
+const tops: string[][] = [];
+const fetch = async (jn: AggJoin, keys: unknown[], ctx: { tops: string[] }) => {
+  calls++; asked.push(keys); tops.push(ctx.tops);
+  const src = jn.object === 'agencies' ? agencies : db;
+  const pass = (d: Record<string, unknown>) => (jn.filters ?? []).every((f) => f.op !== 'ne' || String(d[f.field]) !== f.value);
+  return new Map(keys.map((k) => [String(k), (src[String(k)] ?? []).filter(pass)]));
 };
 
 (async () => {
@@ -70,5 +74,58 @@ const fetch = async (_j: AggJoin, keys: unknown[]) => {
   assert.equal(joinCell([{ n: 5 }], 'n'), 5, 'một giá trị số giữ kiểu số');
   assert.equal(joinCell([{ n: 'a' }, { n: 'a' }], 'n'), 'a', 'bỏ trùng');
   assert.equal(joinCell([], 'n'), '');
+
+  // ── Đổi giá trị: true → Đang hoạt động, còn lại (false / null / thiếu field) → Ngừng; khoá không thấy → ô trống ──
+  const map = { rules: [{ when: 'true', to: 'Đang hoạt động' }], fallback: 'Ngừng hoạt động' };
+  const jm: AggJoin = { ...j, id: 'm', alias: 'm', fields: [{ path: 'enabled', header: 'Trạng thái', map }] };
+  const rm = await applyAggJoins(tables, [jm], new Map(), { fetch });
+  const cellsM = rm.tables[0].rows.map((x) => x.cells['~m.enabled']);
+  assert.deepEqual(cellsM, ['Đang hoạt động', 'Đang hoạt động', 'Ngừng hoạt động', ''], 'null → Còn lại; không có document → trống');
+  assert.equal(joinCell([{ enabled: false }], 'enabled', map), 'Ngừng hoạt động');
+  assert.equal(joinCell([{}], 'enabled', map), 'Ngừng hoạt động', 'thiếu field cũng là "còn lại"');
+
+  // ── Lọc bảng nối: điều kiện đi theo phép nối xuống tận chỗ hỏi database, và đổi điều kiện thì hỏi lại ──
+  const jf: AggJoin = { ...j, id: 'f', alias: 'f', filters: [{ field: 'is_deleted', op: 'ne', value: 'true', type: 'boolean' }] };
+  const cacheF: AggJoinCache = new Map();
+  const before = calls;
+  const rf = await applyAggJoins(tables, [jf], cacheF, { fetch });
+  assert.equal(rf.tables[0].rows[2].cells['~f.email'], '', 't2 đã xoá → bị lọc khỏi bảng nối');
+  assert.deepEqual(rf.stats.f, { keys: 3, matched: 1 });
+  await applyAggJoins(tables, [{ ...jf, filters: [] }], cacheF, { fetch });
+  assert.equal(calls, before + 2, 'đổi điều kiện lọc = hỏi lại, không dùng nhầm kết quả cũ');
+  assert.match(aggJoinProblem({ ...jf, filters: [{ field: '', op: 'eq', value: 'x', type: 'text' }] })!, /điều kiện lọc/);
+
+  // ── Nối chuỗi: tenantId → tenants (agency_id) → agencies (name) ──
+  const jp: AggJoin = { ...j, id: 'p', alias: 'p', fields: [] };
+  const jc: AggJoin = { ...newAggJoin([jp], '', ''), id: 'c', alias: 'c', parent: 'p', parentField: 'agency_id', connectionId: 'c1', db: 'tenant', object: 'agencies', targetField: '_id', fields: [{ path: 'name', header: 'Đại lý' }] };
+  assert.equal(aggJoinProblem(jp, [jp, jc]), null, 'phép nối chỉ làm cầu thì không cần field');
+  assert.match(aggJoinProblem(jp, [jp])!, /field cần lấy/);
+  assert.equal(aggJoinProblem(jc, [jp, jc]), null);
+  assert.match(aggJoinProblem(jc, [jc])!, /phép nối cha không còn/);
+  assert.match(aggJoinProblem({ ...jc, parentField: '' }, [jp, jc])!, /làm khoá/);
+  const loopA: AggJoin = { ...jp, parent: 'c', parentField: 'x' };
+  assert.match(aggJoinProblem(loopA, [loopA, jc])!, /vòng lặp/);
+  tops.length = 0;
+  // Khai con TRƯỚC cha vẫn chạy đúng thứ tự.
+  const rc = await applyAggJoins(tables, [jc, jp], new Map(), { fetch });
+  const tc = rc.tables[0];
+  assert.deepEqual(tops[0], ['agency_id'], 'cha phải kéo field khoá của con về dù không cột nào dùng');
+  assert.deepEqual(tc.rows.map((x) => x.cells['~c.name']), ['Đại lý Bắc', 'Đại lý Bắc', 'Đại lý Nam', '']);
+  assert.equal(tc.columns[tc.columns.findIndex((c) => c.id === keyCol.id) + 1].id, '~c.name', 'cột của phép nối con đứng sau cột khoá gốc');
+  assert.deepEqual(rc.stats.c, { keys: 2, matched: 2 });
+
+  // ── Đổi sang thời gian theo pattern ──
+  const ms = Date.UTC(2026, 8, 1, 0, 0, 0); // 01/09/2026 00:00 UTC
+  assert.equal(timeCell(ms, { pattern: 'MM/yyyy', tz: 'UTC' }), '09/2026', 'long millis → pattern');
+  assert.equal(timeCell(ms / 1000, { pattern: 'dd/MM/yyyy HH:mm', tz: 'Asia/Ho_Chi_Minh' }), '01/09/2026 07:00', 'giây tự nhận + múi giờ');
+  assert.equal(timeCell(String(ms), { pattern: 'yyyy-MM-dd', tz: 'UTC' }), '2026-09-01', 'chuỗi số');
+  assert.equal(timeCell('2026-09-01T00:00:00Z', { pattern: 'dd/MM/yyyy', tz: 'UTC' }), '01/09/2026', 'ISO');
+  assert.equal(timeCell('abc', { pattern: 'dd/MM/yyyy' }), 'abc', 'không phải thời gian → giữ nguyên');
+  assert.equal(timeCell('', {}), '');
+  assert.equal(timeCell(`${ms}, ${ms + 86_400_000}`, { pattern: 'dd/MM', tz: 'UTC' }), '01/09, 02/09', 'ô nhiều giá trị đổi từng cái');
+  const tt = applyTimeCols({ ...tables[0], rows: [{ cells: { a: ms, b: 5 }, groups: [] }], columns: [{ id: 'a', header: 'a', kind: 'key', level: 1 }, { id: 'b', header: 'b', kind: 'count', level: 1 }] }, { a: { pattern: 'MM/yyyy', tz: 'UTC' } });
+  assert.deepEqual(tt.rows[0].cells, { a: '09/2026', b: 5 });
+  assert.equal(applyTimeCols(tables[0], {}), tables[0], 'không cột nào đổi → trả nguyên bảng');
+
   console.log('check-es-aggs-join: OK');
 })().catch((e) => { console.error(e); process.exit(1); });

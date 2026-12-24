@@ -40,7 +40,7 @@ import {
   type CellFill, type ColumnFormat, type ReportColumn, type TimeUnit, type ValueMap,
 } from '@/lib/mongoReport';
 
-const PATTERN_OPTIONS: SuggestOption[] = [
+export const PATTERN_OPTIONS: SuggestOption[] = [
   { value: 'dd/MM/yyyy', hint: 'ngày' },
   { value: 'dd/MM/yyyy HH:mm:ss', hint: 'ngày giờ' },
   { value: 'HH:mm:ss dd/MM/yyyy', hint: 'giờ ngày' },
@@ -52,7 +52,7 @@ const PATTERN_OPTIONS: SuggestOption[] = [
   { value: 'hh:mm a dd/MM/yyyy', hint: '12 giờ' },
 ];
 
-const TZ_OPTIONS: SuggestOption[] = [
+export const TZ_OPTIONS: SuggestOption[] = [
   { value: 'Asia/Ho_Chi_Minh', hint: 'UTC+7' },
   { value: 'UTC', hint: 'UTC' },
   { value: 'Asia/Bangkok', hint: 'UTC+7' },

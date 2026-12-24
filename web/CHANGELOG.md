@@ -8,6 +8,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Elasticsearch › Xuất aggregations › Nối bảng: thêm lọc bảng nối, nối chuỗi, đổi giá trị; và đổi cột sang thời gian.**
+  - **Lọc bảng nối**: mỗi phép nối có danh sách điều kiện (field · toán tử · giá trị, AND) — cùng khung và cùng toán tử
+    với hộp xuất Excel (`FilterList`), vd. `is_deleted ≠ true`. Điều kiện đi xuống tận câu hỏi database; đổi điều kiện
+    là tra lại.
+  - **Nối chuỗi**: ô "Khoá" của phép nối chọn được *field của một phép nối khác* thay cho cột của agg —
+    `tenantId → tenants (agency_id) → agencies (name)`. Phép nối chỉ làm cầu thì không buộc phải lấy cột nào. Cột của
+    phép nối con vẫn đứng sau cột khoá gốc. Khai con trước cha vẫn chạy đúng thứ tự; vòng lặp / mất phép nối cha thì
+    báo ngay tại khung và chặn Xuất.
+  - **Đổi giá trị** (nút ⇄ ở từng field lấy về): bảng luật `giá trị gốc → ghi ra Excel` + dòng **Còn lại**, cùng luật
+    với hộp xuất Excel của Mongo (`ValueMap`). `true → Đang hoạt động`, Còn lại → `Ngừng hoạt động` áp cho cả `false`,
+    `null` và document thiếu field; khoá không tìm thấy bên bảng nối thì ô vẫn để trống.
+  - **Đổi sang thời gian theo pattern** (nút 🕒 ở từng cột trong "Cột: chọn · đổi tên…", dùng được cho MỌI cột — cột
+    nhóm của agg như key của `date_histogram` lẫn cột nối): epoch giây / mili giây / micro / nano (tự nhận hoặc chọn
+    tay) hoặc chuỗi ISO → chuỗi theo pattern + múi giờ, có ví dụ sống từ giá trị đầu của cột. Giá trị không phải thời
+    gian thì giữ nguyên.
+  - Kiểm: `npm run check:es-aggs-join` (thêm ca cho cả bốn phần), tsc, build production. **Chưa kiểm trong app thật**.
 - **Elasticsearch › Xuất aggregations: NỐI BẢNG để lấy thêm cột từ bảng khác.** Agg `terms` theo `tenantId` chỉ ra một
   cột id; giờ trong hộp "Σ Xuất aggregations" có mục **Nối bảng**: chọn *cột nhóm* làm khoá → kết nối (MongoDB ·
   Elasticsearch · PostgreSQL, cùng hoặc khác cụm) + database / collection / index / bảng + *field khớp* → thêm các

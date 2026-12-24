@@ -19,8 +19,11 @@ import { buildAggsXlsx, type AggExportBlock } from '@/lib/esAggsXlsx';
 import { reportFilename } from '@/lib/mongoReport';
 import { pickSaveTarget } from '@/lib/saveFile';
 import { fmtCount } from '@/lib/es';
-import { aggJoinProblem, applyAggJoins, type AggJoin, type AggJoinCache, type AggJoinResult } from '@/lib/esAggsJoin';
+import { aggJoinProblem, applyAggJoins, applyTimeCols, joinRoot, timeCell, type AggJoin, type AggJoinCache, type AggJoinResult } from '@/lib/esAggsJoin';
 import AggJoinEditor, { type AggKeyOption } from './AggJoinEditor';
+import SuggestInput from '../SuggestInput';
+import { PATTERN_OPTIONS, TZ_OPTIONS } from '../export/ColumnMapper';
+import { DEFAULT_TIME_PATTERN, TIME_UNITS, isValidTimeZone, type TimeOpts, type TimeUnit } from '@/lib/mongoReport';
 
 type Obj = Record<string, unknown>;
 
@@ -37,7 +40,12 @@ export interface AggsExportModalProps {
   onDone: (rows: number, filename: string) => void;
 }
 
-interface ColPref { header?: string; off?: boolean }
+interface ColPref {
+  header?: string;
+  off?: boolean;
+  /** Đổi giá trị cột sang chuỗi thời gian theo pattern (epoch giây / ms / … hoặc ISO). */
+  time?: TimeOpts;
+}
 interface Prefs { merge?: boolean; cols?: Record<string, Record<string, ColPref>>; joins?: AggJoin[] }
 
 const PREF_KEY = (target: string) => `es-aggs-export:${target}`;
@@ -122,7 +130,11 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
     .filter((t) => sel.has(t.name))
     .flatMap((t) => t.columns.filter((c) => c.kind === 'key')
       .map((c) => ({ agg: t.name, col: c.id, label: fullTables.length > 1 ? `Σ ${t.name} › ${c.header}` : c.header }))), [fullTables, sel]);
-  const liveJoins = useMemo(() => joins.filter((j) => sel.has(j.agg) && !aggJoinProblem(j)), [joins, sel]);
+  /** Agg mà phép nối thuộc về — nối chuỗi thì lần về phép nối gốc. */
+  const aggOf = (j: AggJoin) => joinRoot(j, joins)?.agg ?? j.agg;
+  const shownJoins = useMemo(() => joins.filter((j) => sel.has(joinRoot(j, joins)?.agg ?? j.agg)), [joins, sel]);
+  // Truyền CẢ danh sách (nối chuỗi cần thấy phép nối cha); applyAggJoins tự bỏ qua phép nối khai dở.
+  const liveJoins = useMemo(() => (shownJoins.some((j) => !aggJoinProblem(j, joins)) ? shownJoins : []), [shownJoins, joins]);
   const joinCache = useRef<AggJoinCache>(new Map());
   /** Kết quả nối của ĐÚNG `tables` + `liveJoins` hiện tại (`base` / `of` để nhận ra kết quả đã cũ). */
   const [joined, setJoined] = useState<(AggJoinResult & { base: AggTable[]; of: AggJoin[] }) | null>(null);
@@ -147,11 +159,14 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
   // chỉ mở khi `joinReady`.
   const outTables = joined && liveJoins.length && joined.base === tables ? joined.tables : tables;
   /** Phép nối khai dở (của agg đang chọn) — chặn xuất để file không thiếu cột mà người dùng không biết. */
-  const joinPending = joins.find((j) => sel.has(j.agg) && aggJoinProblem(j));
+  const joinPending = shownJoins.find((j) => aggJoinProblem(j, joins));
   const joinSkipped = liveJoins.find((j) => joined?.skipped[j.id]);
 
+  /** Cột đang mở khung "đổi sang thời gian": `agg\u0000colId`. */
+  const [timeOpen, setTimeOpen] = useState<string | null>(null);
   const blocks = useMemo<AggExportBlock[]>(() => outTables
     .filter((t) => sel.has(t.name))
+    .map((t) => applyTimeCols(t, Object.fromEntries(Object.entries(prefs.cols?.[t.name] ?? {}).map(([id, p]) => [id, p.time]))))
     .map((t) => ({
       table: t,
       columns: t.columns
@@ -231,8 +246,8 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
               </div>
             </div>
 
-            <AggJoinEditor joins={joins.filter((j) => sel.has(j.agg))} keyOptions={keyOptions} disabled={busy}
-              setJoins={(next) => setJoins([...joins.filter((j) => !sel.has(j.agg)), ...next])}
+            <AggJoinEditor joins={shownJoins} keyOptions={keyOptions} disabled={busy}
+              setJoins={(next) => setJoins([...joins.filter((j) => !sel.has(aggOf(j))), ...next])}
               stats={joinReady ? joined?.stats ?? {} : {}} skipped={joinReady ? joined?.skipped ?? {} : {}}
               busy={joinBusy} note={joinNote} error={joinError} />
 
@@ -251,7 +266,7 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                     <span className="badge">{columns.length}/{table.columns.length} cột · {fmtCount(table.rows.length)} dòng</span>
                     <span style={{ flex: 1 }} />
                     <button className="ghost sm" onClick={() => setOpenCols(isOpen ? null : table.name)}>
-                      {isOpen ? '▾' : '▸'} Chọn &amp; đổi tên cột
+                      {isOpen ? '▾' : '▸'} Cột: chọn · đổi tên · 🕒 đổi sang thời gian
                     </button>
                   </div>
 
@@ -300,8 +315,13 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                         // Nằm dưới một nhóm đã bỏ (không tính chính cột nhóm đó — nó là công tắc bật lại).
                         const gone = cut.some((b) => underBucket(c.id, b) && c.id !== `${b}#key`);
                         const header = table.columns.find((tc) => tc.id === c.id)?.header ?? c.header;
+                        const tKey = `${table.name}\u0000${c.id}`;
+                        const tOpen = timeOpen === tKey;
+                        /** Giá trị GỐC đầu tiên của cột (trước khi đổi) làm ví dụ. */
+                        const sample = tOpen ? outTables.find((t) => t.name === table.name)?.rows.map((r) => r.cells[c.id]).find((v) => v !== undefined && v !== null && v !== '') : undefined;
                         return (
-                          <div key={c.id} className={`aggx-col${gone ? ' gone' : ''}`} style={{ paddingLeft: 6 + Math.max(0, c.level - 1) * 14 }}>
+                          <div key={c.id} className="aggx-join-field">
+                          <div className={`aggx-col${gone ? ' gone' : ''}`} style={{ paddingLeft: 6 + Math.max(0, c.level - 1) * 14 }}>
                             <input type="checkbox" checked={!p.off && !gone} disabled={busy || gone}
                               title={gone
                                 ? 'Nhóm cha của cột này đang bị bỏ — tick lại nhóm cha trước'
@@ -314,7 +334,44 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                             <input className="input" value={p.header ?? header} disabled={busy || p.off || gone}
                               placeholder={header}
                               onChange={(e) => setColPref(table.name, c.id, { header: e.target.value })} />
+                            <button className={`chip-btn${p.time ? ' on' : ''}`} disabled={busy || p.off || gone} aria-expanded={tOpen}
+                              title={p.time ? `Đang đổi sang thời gian: ${p.time.pattern || DEFAULT_TIME_PATTERN} — bấm để sửa` : 'Đổi giá trị cột sang thời gian theo pattern (vd. 1788220800000 → 09/2026)'}
+                              onClick={() => {
+                                if (!p.time) setColPref(table.name, c.id, { time: { unit: 'auto', pattern: DEFAULT_TIME_PATTERN } });
+                                setTimeOpen(tOpen ? null : tKey);
+                              }}>🕒</button>
                             <span className={`aggx-kind ${c.kind}`}>{KIND_LABEL[c.kind]}{c.level > 0 ? ` · cấp ${c.level}` : ''}</span>
+                          </div>
+                          {tOpen && p.time && (
+                            <div className="xrow export-time" style={{ paddingLeft: 6 + Math.max(0, c.level - 1) * 14 + 24 }}>
+                              <span className="xhint">Giá trị gốc</span>
+                              <select className="input" style={{ flex: '0 0 140px' }} value={p.time.unit ?? 'auto'} disabled={busy}
+                                title="Tự nhận: đoán theo độ lớn của số (giây / mili giây / micro giây / nano giây); chuỗi ISO cũng nhận."
+                                onChange={(e) => setColPref(table.name, c.id, { time: { ...p.time, unit: e.target.value as TimeUnit } })}>
+                                {TIME_UNITS.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
+                              </select>
+                              <span className="xhint">→ pattern</span>
+                              <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+                                <SuggestInput className="input mono" value={p.time.pattern ?? ''} options={PATTERN_OPTIONS} showWhenEmpty disabled={busy}
+                                  placeholder={DEFAULT_TIME_PATTERN} title={"yyyy yy MM M dd d HH H hh h mm m ss s SSS a — chữ cố định đặt trong 'nháy đơn'"}
+                                  onChange={(v) => setColPref(table.name, c.id, { time: { ...p.time, pattern: v } })} />
+                              </div>
+                              <span className="xhint">múi giờ</span>
+                              <div style={{ flex: '0 1 170px', minWidth: 0 }}>
+                                <SuggestInput className={`input mono${isValidTimeZone(p.time.tz ?? '') ? '' : ' bad'}`} value={p.time.tz ?? ''} options={TZ_OPTIONS} showWhenEmpty disabled={busy}
+                                  placeholder="giờ máy" title="Múi giờ IANA, vd. Asia/Ho_Chi_Minh, UTC. Bỏ trống = múi giờ của máy đang xuất."
+                                  onChange={(v) => setColPref(table.name, c.id, { time: { ...p.time, tz: v } })} />
+                              </div>
+                              <button className="ghost sm" disabled={busy} title="Thôi không đổi — giữ giá trị gốc"
+                                onClick={() => { setColPref(table.name, c.id, { time: undefined }); setTimeOpen(null); }}>Bỏ đổi</button>
+                              {sample !== undefined && (
+                                <span className="xhint" style={{ flexBasis: '100%' }}>
+                                  vd. <code>{String(sample)}</code> → <code>{String(timeCell(sample, p.time))}</code>
+                                  {timeCell(sample, p.time) === sample ? ' — giá trị này không phải thời gian nên giữ nguyên' : ''}
+                                </span>
+                              )}
+                            </div>
+                          )}
                           </div>
                         );
                       })}
