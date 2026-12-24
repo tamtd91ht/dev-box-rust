@@ -69,7 +69,9 @@ import Splitter from '../Splitter';
 import SessionHistory from '../SessionHistory';
 import { recordSession, short, type MongoSession } from '@/lib/sessionHistory';
 import QueryTabBar from '../QueryTabBar';
-import { useQueryTabs } from '@/lib/queryTabs';
+import { MAX_TABS, useQueryTabs } from '@/lib/queryTabs';
+import AiQueryBar from './AiQueryBar';
+import { onMongoDraft, type MongoAiQuery } from '@/lib/mongoAi';
 import { useTextareaTimeInsert } from '@/components/TimeInsert';
 import ResultBox, { ExpandButton, useResultExpand } from '../ResultBox';
 import { alertDialog, confirmDialog, promptDialog } from '@/lib/dialog';
@@ -671,6 +673,26 @@ function BrowserViewInner({
     tabs.open({ openDb: db, selected: { db, coll }, collTab: 'docs', queryMode: 'find' });
   }, [tabs]);
 
+  // ── Query do trợ lý viết (lib/mongoAi.ts) — CHỈ ĐIỀN, KHÔNG CHẠY ────────────
+  /** Tab kế tiếp được mở là tab trợ lý điền sẵn → effect tự chạy bên dưới bỏ qua lần `find` đầu. */
+  const aiSeeded = useRef(false);
+  const aiSeed = (q: MongoAiQuery): Partial<MongoDraft> => (q.mode === 'aggregate'
+    ? { queryMode: 'aggregate', pipeline: q.pipeline }
+    : { queryMode: 'find', filter: q.filter, projection: q.projection, sort: q.sort, limit: q.limit, skip: 0 });
+  // Trợ lý AI (hành động mongo_query) gửi bản nháp tới cụm này → mở TAB MỚI, không đạp lên tab đang viết dở.
+  const tabCount = tabs.tabs.length;
+  const openTab = tabs.open;
+  useEffect(() => onMongoDraft(connectionId, (d) => {
+    if (tabCount >= MAX_TABS) {
+      flash(`Trợ lý muốn mở ${d.db}.${d.coll} nhưng đã đủ ${MAX_TABS} tab query — đóng bớt một tab rồi nhờ trợ lý mở lại.`);
+      return;
+    }
+    aiSeeded.current = true;
+    openTab({ openDb: d.db, selected: { db: d.db, coll: d.coll }, collTab: 'docs', ...aiSeed(d.query) });
+    flash(`✨ Trợ lý đã điền sẵn ${d.query.mode === 'aggregate' ? 'pipeline' : 'filter'} cho ${d.db}.${d.coll} — xem lại rồi bấm ▶ để chạy.`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [connectionId, tabCount, openTab, flash]);
+
   // Tự chạy trang đầu khi lựa chọn của một tab vừa ổn định — chọn collection
   // mới, hoặc lần ĐẦU bấm sang một tab khôi phục từ phiên trước.
   //
@@ -692,7 +714,10 @@ function BrowserViewInner({
     // một `find` thay thế thì vừa tốn request vừa hiện kết quả không khớp với
     // pipeline đang nằm trên màn hình.
     // Filter có biến `{{…}}` cũng KHÔNG tự chạy: nó kéo theo query sang kết nối khác mà người dùng chưa bấm gì.
-    if (queryMode !== 'aggregate' && !hasRefs(filter)) void runFind({ skip }, activeId);
+    // Tab trợ lý vừa điền sẵn cũng KHÔNG tự chạy: người dùng phải thấy query trước khi nó chạm vào cụm.
+    const seeded = aiSeeded.current;
+    aiSeeded.current = false;
+    if (!seeded && queryMode !== 'aggregate' && !hasRefs(filter)) void runFind({ skip }, activeId);
     void loadStats(activeId);
     void loadIndexes(activeId);
     void loadFields(activeId);
@@ -905,6 +930,20 @@ function BrowserViewInner({
                     <button className={queryMode === 'find' ? 'on' : ''} onClick={() => setQueryMode('find')}>Find</button>
                     <button className={queryMode === 'aggregate' ? 'on' : ''} onClick={() => setQueryMode('aggregate')}>Aggregate</button>
                   </div>
+
+                  <AiQueryBar
+                    key={activeId}
+                    connectionId={connectionId}
+                    db={selected.db}
+                    coll={selected.coll}
+                    fields={fields}
+                    current={{ mode: queryMode, filter, projection, sort, limit, pipeline }}
+                    onApply={(q) => { patch(aiSeed(q)); setJsonError(null); }}
+                    onRestore={(prev) => {
+                      patch({ queryMode: prev.mode, filter: prev.filter, projection: prev.projection, sort: prev.sort, limit: prev.limit, pipeline: prev.pipeline });
+                      setJsonError(null);
+                    }}
+                  />
 
                   {queryMode === 'find' ? (
                     <>

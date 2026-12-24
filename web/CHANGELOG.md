@@ -8,6 +8,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **MongoDB: mô tả bằng lời → trợ lý viết query và điền sẵn (Find / Aggregate), ở hai nơi.**
+  - **Ô ✨ trong MongoDB › Dữ liệu** (trên ô Filter / Pipeline): gõ "tenant đang hoạt động, mới nhất trước" → trợ lý viết
+    filter / sort / projection / limit hoặc pipeline và điền vào tab đang xem, kèm một câu giải thích giả định và nút
+    **↶ Hoàn tác**. Biết query đang có trong ô nên "thêm điều kiện…" là sửa tiếp. Chọn model Haiku (mặc định) / Sonnet.
+  - **Trợ lý AI** (bật "Thao tác màn hình"): "query giùm bảng tenants trong database tenant ở mongo-1 xem tenant nào đang
+    hoạt động" → trợ lý tự khớp tên cụm / database / collection với tên thật (không khớp chắc thì đưa danh sách để chọn hoặc
+    hỏi lại, không đoán), xem field, rồi **chuyển sang MongoDB › đúng cụm › Dữ liệu và mở một tab query mới điền sẵn**. Hai
+    hành động mới `mongo_schema` / `mongo_query` (`lib/aiScreen.ts`).
+  - **Chỉ điền, không chạy**: người dùng xem rồi tự bấm ▶ (tab trợ lý mở cũng không tự chạy trang đầu như khi bấm
+    collection ở cây). Query của model phải qua `parseAiQuery` (`lib/mongoAi.ts`): đúng kiểu, limit ≤ 200, chặn
+    `$out` / `$merge` / `$where` / `$function` / `$accumulator` — server vẫn giữ chốt riêng như cũ.
+  - **Riêng tư**: mặc định chỉ gửi cho model TÊN FIELD + KIỂU. Công tắc "Gửi kèm giá trị mẫu" (tắt sẵn, dùng chung cho cả
+    hai nơi) gửi thêm tối đa 5 giá trị ngắn mỗi field lấy từ 20 document đầu; field trông như mật khẩu / token / khoá, chuỗi
+    dài, `_id` và ngày không được gửi.
+  - **Elasticsearch và PostgreSQL có cùng tính năng** (`lib/queryAi.ts`, ô ✨ dùng chung `components/AiAskBar.tsx`):
+    - Elastic › Dữ liệu: trợ lý viết NGUYÊN body `_search` theo mapping của index (biết `text` / `keyword` / `nested`), điền
+      vào ô body. Trợ lý AI: `es_schema` / `es_query` — khớp tên cụm + index / alias (nhận cả wildcard `logs-*`), mở tab mới
+      điền sẵn. Body qua `parseEsBody`: chỉ khoá `_search` quen thuộc, `size` ≤ 200, không script.
+    - PostgreSQL › Dữ liệu: trợ lý viết một câu `SELECT` theo cột của bảng đang mở (biết tên các bảng khác để JOIN), điền
+      vào ô SQL. Trợ lý AI: `pg_schema` / `pg_query` — khớp kết nối, database (bỏ trống = mặc định của kết nối), bảng
+      (`schema.bảng`; trùng tên nhiều schema thì lấy `public`), mở tab query mới điền sẵn. SQL qua `parsePgSql`: một câu
+      đọc, không `;` ở giữa, không INSERT / UPDATE / DELETE / DDL / `SELECT … INTO` (ô SQL vốn chạy READ ONLY).
+    - Cùng công tắc "Gửi kèm giá trị mẫu" và cùng lựa chọn model cho cả ba màn.
+  - Hạn chế đã biết: server trợ lý chỉ chạy một câu hỏi mỗi lúc, nên bấm "Gợi ý query" khi bảng Trợ lý đang trả lời sẽ
+    dừng câu đó (và ngược lại). Tab trợ lý điền sẵn mà CHƯA chạy, nếu đóng app rồi mở lại, sẽ tự chạy khi bấm sang như
+    mọi tab khôi phục khác (cờ "không tự chạy" chỉ sống trong phiên).
+  - Kiểm: `npm run check:mongo-ai` (kiểm query Mongo / body ES / SQL PG, khớp tên, lọc giá trị mẫu, khối hành động) + tsc
+    + build production. CHƯA chạy thử trong app thật với cụm Mongo / ES / PostgreSQL và model thật — chất lượng query, tốc
+    độ và luồng chuyển màn cần bấm thử.
 - **Kafka › Consumer groups: ô tìm group theo tên (group id).** Gõ tới đâu lọc tới đó trên danh sách đã tải, khớp một phần
   tên, không phân biệt hoa thường; dùng chung được với nút "Lệch consumer ↔ partition". Từ khoá giữ nguyên khi mở chi tiết
   rồi quay lại, xoá khi đổi cụm. Đã kiểm kiểu (tsc); CHƯA bấm thử trên cụm Kafka thật.

@@ -46,7 +46,10 @@ import ColSplit from '../ColSplit';
 import { useSplit } from '@/lib/useSplit';
 import Splitter from '../Splitter';
 import QueryTabBar from '../QueryTabBar';
-import { useQueryTabs } from '@/lib/queryTabs';
+import { MAX_TABS, useQueryTabs } from '@/lib/queryTabs';
+import AiAskBar from '../AiAskBar';
+import { sampleValuesText } from '@/lib/mongoAi';
+import { buildPgQuestion, extractJson, onAiDraft, parsePgSql, pgIdent } from '@/lib/queryAi';
 import ResultBox, { ExpandButton, FilterBar, FindButton, Hl, useResultExpand, useResultFilter } from '../ResultBox';
 import { alertDialog, confirmDialog } from '@/lib/dialog';
 
@@ -358,6 +361,23 @@ function BrowserViewInner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openTable]);
 
+  // ── Câu SQL do trợ lý viết (lib/queryAi.ts) — CHỈ ĐIỀN, KHÔNG CHẠY ──────────
+  /** Tab kế tiếp được mở là tab trợ lý điền sẵn → effect auto-run bên dưới bỏ qua lần chạy đầu. */
+  const aiSeeded = useRef(false);
+  // Trợ lý AI (hành động pg_query) gửi bản nháp tới kết nối này → mở TAB MỚI, không đạp lên câu đang viết dở.
+  const tabCount = tabs.tabs.length;
+  const openTab = tabs.open;
+  useEffect(() => onAiDraft('pg', connectionId, (d) => {
+    if (tabCount >= MAX_TABS) {
+      flash(`Trợ lý muốn mở ${d.schema}.${d.table} nhưng đã đủ ${MAX_TABS} tab query — đóng bớt một tab rồi nhờ trợ lý mở lại.`);
+      return;
+    }
+    aiSeeded.current = true;
+    openTab({ openDb: d.db, selected: { db: d.db, schema: d.schema, table: d.table }, tab: 'rows', sql: d.query.sql });
+    flash(`✨ Trợ lý đã điền sẵn câu SQL cho ${d.schema}.${d.table} — xem lại rồi bấm ▶ Run.`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [connectionId, tabCount, openTab, flash]);
+
   // Auto-run khi lựa chọn của một tab vừa ổn định (chọn bảng mới, hoặc lần đầu
   // chuyển sang một tab khôi phục từ phiên trước).
   //
@@ -374,7 +394,10 @@ function BrowserViewInner({
     if (autoRan.current[activeId] === key) return;
     autoRan.current[activeId] = key;
     // Câu SQL có biến `{{…}}` thì KHÔNG tự chạy: nó kéo theo query sang kết nối khác mà người dùng chưa bấm gì.
-    if (!hasRefs(sql)) void runQuery(sql.trim() ? sql : `SELECT * FROM "${selected.schema}"."${selected.table}" LIMIT 50`, activeId);
+    // Tab trợ lý vừa điền sẵn cũng KHÔNG tự chạy: người dùng phải thấy câu SQL trước khi nó chạm vào server.
+    const seeded = aiSeeded.current;
+    aiSeeded.current = false;
+    if (!seeded && !hasRefs(sql)) void runQuery(sql.trim() ? sql : `SELECT * FROM "${selected.schema}"."${selected.table}" LIMIT 50`, activeId);
     void loadColumns(activeId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId, selected?.db, selected?.schema, selected?.table, connectionId]);
@@ -551,6 +574,29 @@ function BrowserViewInner({
             {tab === 'rows' && (
               <ColSplit storageKey="devbox-pg-query-split">
                 <div className="pg-querybar">
+                  <AiAskBar
+                    key={activeId}
+                    screen="PostgreSQL › Dữ liệu — gợi ý query"
+                    placeholder="Mô tả điều cần tìm — vd: đơn hàng 7 ngày qua chưa thanh toán, đếm theo trạng thái"
+                    thing="cột"
+                    sampleSource="20 dòng đầu của bảng"
+                    suggest={async (ask, { samples, askModel }) => {
+                      const sel = selected;
+                      const prev = sql;
+                      let sampleText = '';
+                      if (samples) {
+                        try { sampleText = sampleValuesText((await queryPg(connectionId, sel.db, `SELECT * FROM ${pgIdent(sel.schema)}.${pgIdent(sel.table)} LIMIT 20`)).rows); }
+                        catch { /* không lấy được mẫu → vẫn gợi ý được bằng tên cột */ }
+                      }
+                      const raw = await askModel(buildPgQuestion(ask, {
+                        db: sel.db, schema: sel.schema, table: sel.table, columns, samples: sampleText, current: prev,
+                        otherTables: tables.filter((t) => !(t.schema === sel.schema && t.name === sel.table)).map((t) => `${t.schema}.${t.name}`),
+                      }));
+                      const q = parsePgSql(extractJson(raw));
+                      patch({ sql: q.sql });
+                      return { what: 'câu SQL', note: q.note, undo: () => patch({ sql: prev }) };
+                    }}
+                  />
                   {/* <div> chứ KHÔNG phải <label> như các ô khác: label chuyển
                       mọi cú bấm bên trong nó sang control của nó, nên bấm chuột
                       vào một dòng gợi ý sẽ bị lái thành "focus lại textarea" và

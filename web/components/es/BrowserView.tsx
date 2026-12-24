@@ -46,6 +46,9 @@ import QueryVarsModal from './QueryVarsModal';
 import { loadQueryVars, saveQueryVars, resolveVars, hasRefs, describeStats, prettyResolved, type QueryVar, type VarStat } from '@/lib/esQueryVars';
 import { useTabRefs, listTabRefs, tabQueryVars, tabAliasOf, tabVarNames } from '@/lib/tabVars';
 import { publishTabs, unpublishTabs, MAX_TABS } from '@/lib/queryTabs';
+import AiAskBar from '../AiAskBar';
+import { sampleValuesText } from '@/lib/mongoAi';
+import { buildEsQuestion, extractJson, onAiDraft, parseEsBody } from '@/lib/queryAi';
 import { readLocal, writeLocal } from '@/lib/localKeys';
 import TabVarsButton from '../TabVarsButton';
 import { usePresetSync } from '@/lib/presetSync';
@@ -79,6 +82,8 @@ interface Tab {
   body: string;
   /** Tên người dùng tự đặt (bấm đúp) — trống = theo index. Tên tab cũng là tên biến `@…`. */
   title?: string;
+  /** Tab do Trợ lý AI mở với body điền sẵn (lib/queryAi.ts) → KHÔNG tự chạy _search lần đầu. Không lưu. */
+  aiSeeded?: boolean;
 }
 
 const newTab = (index = '', body = ''): Tab => ({ id: `t_${Math.random().toString(36).slice(2, 9)}`, index, body });
@@ -214,6 +219,18 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
     setTabs(next);
     if (activeId === id) setActiveId((next[gone] ?? next[next.length - 1]).id);
   }, [tabs, activeId, connectionId]);
+
+  // Trợ lý AI (hành động es_query) gửi bản nháp tới cụm này → mở TAB MỚI với body điền sẵn, KHÔNG chạy.
+  const tabCount = tabs.length;
+  useEffect(() => onAiDraft('es', connectionId, (d) => {
+    if (tabCount >= MAX_TABS) {
+      setIdxError(`Trợ lý muốn mở ${d.index} nhưng đã đủ ${MAX_TABS} tab — đóng bớt một tab rồi nhờ trợ lý mở lại.`);
+      return;
+    }
+    const t: Tab = { ...newTab(d.index, d.query.body), aiSeeded: true };
+    setTabs((list) => [...list, t]);
+    setActiveId(t.id);
+  }), [connectionId, tabCount]);
 
   // Dọn bản nháp xuất của tab đã không còn — chỉ lúc nạp bộ tab (mở app / đổi kết nối), không chạy theo mỗi lần sửa tab.
   const tabsAtLoad = useRef(tabs);
@@ -356,6 +373,7 @@ export default function BrowserView({ connectionId, initialIndex }: BrowserViewP
             vars={vars}
             tabRefs={tabRefs}
             initialBody={t.body}
+            aiSeeded={!!t.aiSeeded}
             onBodyChange={setTabBody}
             insertVar={varInsert && varInsert.tabId === t.id ? varInsert : null}
           />
@@ -404,6 +422,8 @@ interface BrowserSessionProps {
   tabRefs: ReturnType<typeof listTabRefs>;
   /** Body đã lưu của tab (mở app lại vẫn còn). */
   initialBody: string;
+  /** Tab do Trợ lý AI mở với body điền sẵn — không tự chạy _search lần đầu. */
+  aiSeeded: boolean;
   /** Báo body mới lên cha để lưu + cho tab khác gọi làm biến. */
   onBodyChange: (tabId: string, body: string) => void;
 }
@@ -412,7 +432,7 @@ interface BrowserSessionProps {
 function BrowserSession({
   connectionId, tabId, index: selected, onPickIndex,
   indices, aliases, idxLoading, onReloadIndices, onOpenInNewTab,
-  restoreBody, onRecordSession, toolbarSlot, vars, insertVar, tabRefs, initialBody, onBodyChange,
+  restoreBody, onRecordSession, toolbarSlot, vars, insertVar, tabRefs, initialBody, aiSeeded, onBodyChange,
 }: BrowserSessionProps) {
   /** Tiền tố khoá model Monaco cho mọi khung JSON của phiên này. Gồm cả index
    *  vì đổi index là nội dung khác hẳn, đừng dùng lại model cũ.
@@ -467,7 +487,7 @@ function BrowserSession({
   }, [exportMenu]);
   const rx = useResultExpand();
   const flt = useResultFilter(result?.docs, (d) => d.json);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(aiSeeded ? '✨ Trợ lý đã điền sẵn body — xem lại rồi bấm ▶ Search để chạy.' : null);
   /** Body đã thay biến của lần chạy gần nhất + body gốc sinh ra nó. Prev/Next và Export dùng lại bản này. */
   const [resolved, setResolved] = useState<{ from: string; text: string; stats: VarStat[] } | null>(null);
   const [varNote, setVarNote] = useState<string | null>(null);
@@ -602,6 +622,8 @@ function BrowserSession({
     lastAuto.current = key;
     // Body có biến `{{…}}` thì KHÔNG tự chạy: nó kéo theo query sang tab / kết nối khác mà người dùng chưa bấm gì.
     if (hasRefs(body)) return;
+    // Tab trợ lý vừa điền sẵn cũng KHÔNG tự chạy: người dùng phải thấy body trước khi nó chạm vào cụm.
+    if (aiSeeded && body === initialBody) return;
     void runSearch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, connectionId]);
@@ -737,6 +759,24 @@ function BrowserSession({
             {idxTab === 'docs' && (
               <ColSplit storageKey="devbox-es-query-split">
                 <div className="es-querybar">
+                  <AiAskBar
+                    screen="Elastic › Dữ liệu — gợi ý query"
+                    placeholder="Mô tả điều cần tìm — vd: log lỗi 1 giờ qua của service payment, đếm theo status"
+                    thing="field"
+                    sampleSource="20 document đầu"
+                    suggest={async (ask, { samples, askModel }) => {
+                      const prev = body;
+                      let sampleText = '';
+                      if (samples) {
+                        try { sampleText = sampleValuesText((await searchEs(connectionId, selected, { body: '{"size":20}' })).docs); }
+                        catch { /* không lấy được mẫu → vẫn gợi ý được bằng mapping */ }
+                      }
+                      const raw = await askModel(buildEsQuestion(ask, { index: selected, fields, samples: sampleText, current: prev }));
+                      const q = parseEsBody(extractJson(raw));
+                      setBody(q.body);
+                      return { what: 'body _search', note: q.note, undo: () => setBody(prev) };
+                    }}
+                  />
                   <QueryEditor
                     mode="body"
                     fill

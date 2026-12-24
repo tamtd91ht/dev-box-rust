@@ -48,6 +48,7 @@
     "check:checkout": "tsx scripts/check-git-checkout.ts",
     "check:sql": "tsx scripts/check-sql-complete.ts",
     "check:mongo-query": "tsx scripts/check-mongo-query.ts",
+    "check:mongo-ai": "tsx scripts/check-mongo-ai.ts",
     "check:export-map": "tsx scripts/check-export-map.ts",
     "check:es-export": "tsx scripts/check-es-export.ts",
     "check:query-tabs": "tsx scripts/check-query-tabs.ts",
