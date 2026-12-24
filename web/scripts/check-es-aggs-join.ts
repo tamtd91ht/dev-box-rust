@@ -144,5 +144,15 @@ const fetch = async (jn: AggJoin, keys: unknown[], ctx: { tops: string[] }) => {
   assert.equal(await applyFnCols(ft, heads, { a: { code: '  ' } }, runCellFnJob), ft, 'hàm rỗng → trả nguyên bảng');
   await assert.rejects(applyFnCols(ft, heads, { b: { code: 'v.khongCo()' } }, runCellFnJob), /Số cuộc/, 'hàm lỗi → ném lỗi có tên cột');
 
+  // ── Mẫu làm tròn (chip + gợi ý tự điền) chạy đúng qua bộ dịch Java → JS ──
+  const nt = { ...tables[0], columns: [{ id: 'n', header: 'n', kind: 'metric' as const, level: 1 }], rows: [{ cells: { n: 125.456 }, groups: [] }, { cells: { n: '2,001.2' }, groups: [] }] };
+  const roundOf = async (code: string) => (await applyFnCols(nt, { n: 'n' }, { n: { code } }, runCellFnJob)).rows.map((r) => r.cells.n);
+  assert.deepEqual(await roundOf('Math.ceil(num(v))'), [126, 2002], 'làm tròn lên (chuỗi "2,001.2" cũng ra số)');
+  assert.deepEqual(await roundOf('Math.floor(num(v))'), [125, 2001], 'làm tròn xuống');
+  assert.deepEqual(await roundOf('Math.round(num(v))'), [125, 2001], 'làm tròn gần nhất');
+  assert.deepEqual(await roundOf('Math.round(num(v) * 100.0) / 100.0'), [125.46, 2001.2], '2 số lẻ');
+  assert.deepEqual(await roundOf('Math.ceil(num(v) / 60.0)'), [3, 34], 'giây → phút, tròn lên');
+  assert.deepEqual(await roundOf('"true".equals(str(v)) ? "Đang hoạt động" : "Ngừng hoạt động"'), ['Ngừng hoạt động', 'Ngừng hoạt động']);
+
   console.log('check-es-aggs-join: OK');
 })().catch((e) => { console.error(e); process.exit(1); });

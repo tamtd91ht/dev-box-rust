@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ô viết hàm ƒ (xuất aggregations): hết giật, có mẫu bấm-là-chèn và gợi ý tự điền cho làm tròn số.**
+  - **Hết giật**: mỗi phím gõ trước đây ghi thẳng vào cấu hình hộp thoại → trải lại aggs, tra lại bảng nối, vẽ lại cả
+    bảng xem trước. Giờ khung hàm giữ chữ đang gõ ở state riêng (`ColFnPanel`) và chỉ báo lên sau khi ngừng gõ 0,4 giây;
+    bảng cũng chỉ trải lại khi đổi **độ sâu** (`cutSig`) — đổi tên cột / thời gian / hàm không còn kéo theo trải lại và
+    tra lại bảng nối.
+  - **Mẫu hàm** (hàng chip trên ô soạn): Làm tròn lên / xuống / gần nhất, 2 số lẻ, Giây → phút, Tiền VN, Epoch → ngày,
+    Nếu… thì…, true / false, VIẾT HOA. Ô trống thì điền nguyên mẫu, đã có chữ thì chèn vào chỗ con trỏ.
+  - **Gợi ý tự điền** (`CellFnEditor` — dùng chung nên cột hàm của hộp xuất Excel Mongo / ES / PG cũng có): thêm lớp
+    `Math.` (`ceil`, `floor`, `round`, `abs`, `max`, `min`, `pow`, `sqrt`) và gợi ý ngay khi gõ chữ thường — `ceil`,
+    `floor`, `round`, hoặc tiếng Việt không dấu `tron`, `lamtronlen`, `xuong`… ra `Math.ceil(v)` kèm giải thích.
+  - Kiểm: `npm run check:es-aggs-join` (các mẫu làm tròn chạy đúng qua bộ dịch Java → JS), tsc, build production.
+    **Chưa kiểm trong app thật** — độ mượt khi gõ và danh sách gợi ý của Monaco là phần cần bạn bấm thử.
 - **Elasticsearch › Dữ liệu: ô đích (index) không còn bị ép hẹp + rê chuột hiện đủ tên.** Ô chọn index trên thanh tab
   trước đây co tới còn vài ký tự khi hàng có nhiều tab / nút, không biết đang query ở đâu. Giờ ô **không co dưới
   260px**: thiếu chỗ thì thanh điều khiển (☰ · ô đích · ⧉ · Documents/Mapping/Info) xuống hàng riêng dưới hàng tab và ô

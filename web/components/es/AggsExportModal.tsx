@@ -22,7 +22,7 @@ import { fmtCount } from '@/lib/es';
 import { aggJoinProblem, applyAggJoins, applyFnCols, applyTimeCols, joinRoot, timeCell, type AggColFn, type AggJoin, type AggJoinCache, type AggJoinResult } from '@/lib/esAggsJoin';
 import AggJoinEditor, { type AggKeyOption } from './AggJoinEditor';
 import SuggestInput from '../SuggestInput';
-import CellFnEditor from '../export/CellFnEditor';
+import CellFnEditor, { type CellFnEditorHandle } from '../export/CellFnEditor';
 import HelpTip from '../HelpTip';
 import { runCellFns } from '@/lib/cellFn';
 import { PATTERN_OPTIONS, TZ_OPTIONS } from '../export/ColumnMapper';
@@ -95,10 +95,14 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
   const fullTables = useMemo<AggTable[]>(() => (aggs ? flattenAggs(aggs) : []), [aggs]);
   const fullByName = useMemo(() => new Map(fullTables.map((t) => [t.name, t])), [fullTables]);
   /** Bảng sẽ xuất: bỏ tick cột NHÓM của một agg con = không đi sâu vào nó → dòng thu về bucket cha. */
-  const tables = useMemo<AggTable[]>(
-    () => (aggs ? flattenAggs(aggs, (t, id) => !!prefs.cols?.[t]?.[`${id}#key`]?.off) : []),
-    [aggs, prefs.cols],
-  );
+  /** Chữ ký của các nhóm đang bị bỏ — CHỈ nó quyết định hình dạng bảng. Đổi tên cột / gõ hàm / đổi thời gian không
+   *  đụng tới, nên không trải lại aggs và không tra lại bảng nối trên từng phím gõ. */
+  const cutSig = useMemo(() => JSON.stringify(Object.entries(prefs.cols ?? {})
+    .flatMap(([agg, cols]) => Object.entries(cols).filter(([id, p]) => id.endsWith('#key') && p.off).map(([id]) => `${agg}\u0000${id}`)).sort()), [prefs.cols]);
+  const tables = useMemo<AggTable[]>(() => {
+    const cut = new Set<string>(JSON.parse(cutSig) as string[]);
+    return aggs ? flattenAggs(aggs, (t, id) => cut.has(`${t}\u0000${id}#key`)) : [];
+  }, [aggs, cutSig]);
   const merge = prefs.merge ?? true;
   const [title, setTitle] = useState(() => (only ? `${only} — ${target}` : `Thống kê ${target}`));
   const [picked, setPicked] = useState<Set<string> | null>(null);
@@ -386,50 +390,13 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                             <span className={`aggx-kind ${c.kind}`}>{KIND_LABEL[c.kind]}{c.level > 0 ? ` · cấp ${c.level}` : ''}</span>
                           </div>
                           {fOpen && (
-                            <div className="aggx-fn" style={{ marginLeft: 6 + Math.max(0, c.level - 1) * 14 + 24 }}>
-                              <div className="xrow">
-                                <span className="xhint" style={{ flex: 1, minWidth: 0 }}>
-                                  Hàm cho cột <b>{headerOf(table.name, c)}</b> — <code>v</code> là giá trị đang có của ô{p.time ? ' (đã đổi sang thời gian)' : ''}; trả về giá trị mới.
-                                </span>
-                                <HelpTip label="?" title="Viết hàm cho cột — cách dùng" width={600}>
-                                  <p>Hàm viết <b>kiểu Java</b>, chạy cho <b>từng ô</b> của cột này và ghi kết quả ra file thay cho giá trị cũ.</p>
-                                  <table className="qv-syntax"><tbody>
-                                    <tr><td><code>v</code></td><td>Giá trị <b>đang có</b> của ô — sau nối bảng, sau ⇄ đổi giá trị, sau 🕒 đổi thời gian.</td></tr>
-                                    <tr><td><code>[Tên cột]</code></td><td>Ô cùng dòng của cột khác, theo tên cột trong file. Gõ <code>[</code> để chọn. Cột đứng trước có hàm thì thấy kết quả của hàm đó.</td></tr>
-                                    <tr><td>Kết quả</td><td>Viết <b>một biểu thức</b> (<code>v.toUpperCase()</code>) hoặc <b>thân hàm có <code>return</code></b> (nhiều dòng, có <code>if</code>, biến tạm).</td></tr>
-                                  </tbody></table>
-                                  <p><b>Ví dụ</b></p>
-                                  <ul className="qv-notes">
-                                    <li>Epoch → tháng: <code>date(v, "MM/yyyy", "Asia/Ho_Chi_Minh")</code></li>
-                                    <li>Phân loại: <code>{'if (num(v) > 1000) return "Cao"; return "Thấp";'}</code></li>
-                                    <li>Trạng thái: <code>{'"true".equals(str(v)) ? "Đang hoạt động" : "Ngừng hoạt động"'}</code></li>
-                                    <li>Ghép hai cột: <code>{'str(v) + " (" + [Số lượng] + ")"'}</code></li>
-                                    <li>Giây → phút: <code>Math.round(num(v) / 60)</code></li>
-                                  </ul>
-                                  <p><b>Hàm có sẵn</b>: <code>date(v, pattern, múi_giờ)</code> · <code>num(v)</code> (về số, bỏ dấu phẩy) · <code>str(v)</code> (null → "") ·
-                                    {' '}<code>money(v)</code> (1.234.567,5) · <code>pad(v, 6)</code> (000042) · <code>empty(v)</code> · <code>StringUtils.isBlank(v)</code> ·
-                                    các phương thức chuỗi của Java: <code>substring</code>, <code>contains</code>, <code>replace</code>, <code>trim</code>, <code>equals</code>…</p>
-                                  <ul className="qv-notes">
-                                    <li><b>Ô trống</b> mặc định giữ nguyên, hàm không chạy — tick “Chạy cả với ô trống” nếu muốn xử lý cả chúng.</li>
-                                    <li>Kết quả hiện ngay ở <b>bảng xem trước</b> bên dưới sau khi ngừng gõ. Hàm lỗi thì báo tên cột + dòng và chưa cho Xuất.</li>
-                                    <li>Chỉ cần đổi epoch sang ngày giờ thì nút <b>🕒</b> nhanh hơn; cần đổi cố định vài giá trị của cột nối thì dùng <b>⇄</b>.</li>
-                                  </ul>
-                                </HelpTip>
-                              </div>
-                              <CellFnEditor value={p.fn?.code ?? ''} disabled={busy}
-                                meta={{ fields: [], joins: [], hasV: true, columns: table.columns.filter((x) => x.id !== c.id).map((x) => ({ name: headerOf(table.name, x) })) }}
-                                onChange={(code) => setColPref(table.name, c.id, { fn: code.trim() ? { ...p.fn, code } : undefined })}
-                                placeholder={'vd.  date(v, "MM/yyyy", "Asia/Ho_Chi_Minh")\nhoặc:  if (num(v) > 1000) return "Cao";\n       return "Thấp";\n\nGõ [ để chọn cột khác'} />
-                              <div className="xrow">
-                                <label className="xchk" title="Mặc định ô trống được giữ nguyên, hàm không chạy. Bật khi hàm cần xử lý cả ô trống (vd. ghi “-”).">
-                                  <input type="checkbox" checked={!!p.fn?.onEmpty} disabled={busy || !p.fn?.code.trim()}
-                                    onChange={(e) => setColPref(table.name, c.id, { fn: { code: p.fn?.code ?? '', onEmpty: e.target.checked } })} />
-                                  Chạy cả với ô trống
-                                </label>
-                                <span style={{ flex: 1 }} />
-                                <button className="ghost sm" disabled={busy || !p.fn} onClick={() => { setColPref(table.name, c.id, { fn: undefined }); setFnOpen(null); }}>Bỏ hàm</button>
-                              </div>
-                            </div>
+                            <ColFnPanel
+                              indent={6 + Math.max(0, c.level - 1) * 14 + 24}
+                              colName={headerOf(table.name, c)} timed={!!p.time} disabled={busy}
+                              others={table.columns.filter((x) => x.id !== c.id).map((x) => headerOf(table.name, x))}
+                              value={p.fn}
+                              onCommit={(fn) => setColPref(table.name, c.id, { fn })}
+                              onRemove={() => { setColPref(table.name, c.id, { fn: undefined }); setFnOpen(null); }} />
                           )}
                           {tOpen && p.time && (
                             <div className="xrow export-time" style={{ paddingLeft: 6 + Math.max(0, c.level - 1) * 14 + 24 }}>
@@ -545,6 +512,122 @@ function Preview({ table, columns, merge }: { table: AggTable; columns: AggExpor
         <p className="xhint" style={{ padding: '4px 8px' }}>Xem trước {PREVIEW_ROWS}/{fmtCount(table.rows.length)} dòng — file sẽ có đủ.</p>
       )}
       {table.rows.length === 0 && <p className="xhint" style={{ padding: '4px 8px' }}>Không có bucket nào.</p>}
+    </div>
+  );
+}
+
+/** Mẫu hàm bấm-là-chèn: [nhãn, mã, giải thích]. Viết đúng cú pháp Java để chép sang chỗ khác vẫn đúng. */
+const FN_CHIPS: Array<[string, string, string]> = [
+  ['Làm tròn lên', 'Math.ceil(num(v))', '2.1 → 3'],
+  ['Làm tròn xuống', 'Math.floor(num(v))', '2.9 → 2'],
+  ['Làm tròn', 'Math.round(num(v))', '2.5 → 3'],
+  ['2 số lẻ', 'Math.round(num(v) * 100.0) / 100.0', '3.14159 → 3.14'],
+  ['Giây → phút', 'Math.ceil(num(v) / 60.0)', '125 giây → 3 phút (làm tròn lên)'],
+  ['Tiền VN', 'money(v)', '1234567.5 → 1.234.567,5'],
+  ['Epoch → ngày', 'date(v, "dd/MM/yyyy", "Asia/Ho_Chi_Minh")', '1788220800000 → 01/09/2026'],
+  ['Nếu… thì…', 'if (num(v) > 1000) return "Cao";\nreturn "Thấp";', 'phân loại theo ngưỡng'],
+  ['true / false', '"true".equals(str(v)) ? "Đang hoạt động" : "Ngừng hoạt động"', 'đổi trạng thái'],
+  ['VIẾT HOA', 'str(v).toUpperCase()', 'abc → ABC'],
+];
+
+/**
+ * Khung viết hàm của MỘT cột. Giữ chữ đang gõ ở state RIÊNG và chỉ báo lên hộp thoại sau khi ngừng gõ: báo lên từng
+ * phím thì cả hộp thoại (bảng xem trước vài trăm ô, mọi khung nối) vẽ lại mỗi ký tự — ô soạn giật thấy rõ.
+ */
+function ColFnPanel({ indent, colName, timed, others, value, disabled, onCommit, onRemove }: {
+  indent: number;
+  colName: string;
+  /** Cột đang bật 🕒 — `v` là chuỗi thời gian đã đổi. */
+  timed: boolean;
+  /** Tên các cột khác (cho gợi ý [Tên cột]). */
+  others: string[];
+  value?: AggColFn;
+  disabled?: boolean;
+  onCommit: (fn: AggColFn | undefined) => void;
+  onRemove: () => void;
+}) {
+  const [code, setCode] = useState(value?.code ?? '');
+  const [onEmpty, setOnEmpty] = useState(!!value?.onEmpty);
+  const edRef = useRef<CellFnEditorHandle>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef({ code, onEmpty, onCommit });
+  latest.current = { code, onEmpty, onCommit };
+  const flush = () => {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    const { code: c, onEmpty: e, onCommit: commit } = latest.current;
+    commit(c.trim() ? { code: c, onEmpty: e } : undefined);
+  };
+  const schedule = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(flush, 400);
+  };
+  // Đóng khung lúc còn chữ chưa báo lên → báo nốt, không mất.
+  useEffect(() => () => { if (timer.current) flush(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  const othersKey = others.join('\u0000');
+  const meta = useMemo(() => ({ fields: [], joins: [], hasV: true, columns: others.map((name) => ({ name })) }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [othersKey]);
+
+  return (
+    <div className="aggx-fn" style={{ marginLeft: indent }}>
+      <div className="xrow">
+        <span className="xhint" style={{ flex: 1, minWidth: 0 }}>
+          Hàm cho cột <b>{colName}</b> — <code>v</code> là giá trị đang có của ô{timed ? ' (đã đổi sang thời gian)' : ''}; trả về giá trị mới.
+          Gõ vài chữ để có gợi ý: <code>ceil</code>, <code>floor</code>, <code>round</code>, <code>Math.</code>, <code>[</code>…
+        </span>
+        <HelpTip label="?" title="Viết hàm cho cột — cách dùng" width={600}>
+          <p>Hàm viết <b>kiểu Java</b>, chạy cho <b>từng ô</b> của cột này và ghi kết quả ra file thay cho giá trị cũ.</p>
+          <table className="qv-syntax"><tbody>
+            <tr><td><code>v</code></td><td>Giá trị <b>đang có</b> của ô — sau nối bảng, sau ⇄ đổi giá trị, sau 🕒 đổi thời gian.</td></tr>
+            <tr><td><code>[Tên cột]</code></td><td>Ô cùng dòng của cột khác, theo tên cột trong file. Gõ <code>[</code> để chọn. Cột đứng trước có hàm thì thấy kết quả của hàm đó.</td></tr>
+            <tr><td>Kết quả</td><td>Viết <b>một biểu thức</b> (<code>v.toUpperCase()</code>) hoặc <b>thân hàm có <code>return</code></b> (nhiều dòng, có <code>if</code>, biến tạm).</td></tr>
+          </tbody></table>
+          <p><b>Làm tròn số</b> (Math của Java)</p>
+          <ul className="qv-notes">
+            <li>Lên: <code>Math.ceil(num(v))</code> — 2.1 → 3 · Xuống: <code>Math.floor(num(v))</code> — 2.9 → 2 · Gần nhất: <code>Math.round(num(v))</code></li>
+            <li>Giữ 2 số lẻ: <code>Math.round(num(v) * 100.0) / 100.0</code> · Giây → phút, tròn lên: <code>Math.ceil(num(v) / 60.0)</code></li>
+          </ul>
+          <p><b>Ví dụ khác</b></p>
+          <ul className="qv-notes">
+            <li>Epoch → tháng: <code>date(v, "MM/yyyy", "Asia/Ho_Chi_Minh")</code></li>
+            <li>Phân loại: <code>{'if (num(v) > 1000) return "Cao"; return "Thấp";'}</code></li>
+            <li>Trạng thái: <code>{'"true".equals(str(v)) ? "Đang hoạt động" : "Ngừng hoạt động"'}</code></li>
+            <li>Ghép hai cột: <code>{'str(v) + " (" + [Số lượng] + ")"'}</code></li>
+          </ul>
+          <p><b>Hàm có sẵn</b>: <code>num(v)</code> (về số, bỏ dấu phẩy) · <code>str(v)</code> (null → "") · <code>date(v, pattern, múi_giờ)</code> ·
+            {' '}<code>money(v)</code> (1.234.567,5) · <code>pad(v, 6)</code> (000042) · <code>empty(v)</code> · <code>Math.ceil / floor / round / abs / max / min</code> ·
+            {' '}<code>StringUtils.isBlank(v)</code> · phương thức chuỗi của Java: <code>substring</code>, <code>contains</code>, <code>replace</code>, <code>trim</code>, <code>equals</code>…</p>
+          <ul className="qv-notes">
+            <li><b>Gợi ý tự điền</b>: gõ vài chữ (<code>ceil</code>, <code>tron</code>, <code>date</code>…) hoặc <code>Math.</code> / <code>[</code> rồi Enter / Tab; Ctrl+Space để mở danh sách.</li>
+            <li><b>Ô trống</b> mặc định giữ nguyên, hàm không chạy — tick “Chạy cả với ô trống” nếu muốn xử lý cả chúng.</li>
+            <li>Kết quả hiện ở <b>bảng xem trước</b> bên dưới sau khi ngừng gõ. Hàm lỗi thì báo tên cột + dòng và chưa cho Xuất.</li>
+            <li>Chỉ cần đổi epoch sang ngày giờ thì nút <b>🕒</b> nhanh hơn; đổi cố định vài giá trị của cột nối thì dùng <b>⇄</b>.</li>
+          </ul>
+        </HelpTip>
+      </div>
+      <div className="export-fill-samples">
+        {FN_CHIPS.map(([label, snippet, hint]) => (
+          <button key={label} className="chip-btn" disabled={disabled} title={`${snippet}\n${hint}`}
+            onClick={() => {
+              // Ô đang trống thì điền nguyên mẫu; đã có chữ thì chèn vào chỗ con trỏ.
+              if (code.trim()) edRef.current?.insert(snippet);
+              else { setCode(snippet); latest.current.code = snippet; schedule(); edRef.current?.focus(); }
+            }}>{label}</button>
+        ))}
+      </div>
+      <CellFnEditor ref={edRef} value={code} disabled={disabled} meta={meta}
+        onChange={(next) => { setCode(next); schedule(); }}
+        placeholder={'vd.  Math.ceil(num(v) / 60.0)\nhoặc:  if (num(v) > 1000) return "Cao";\n       return "Thấp";\n\nBấm một mẫu ở trên, hoặc gõ vài chữ để có gợi ý'} />
+      <div className="xrow">
+        <label className="xchk" title="Mặc định ô trống được giữ nguyên, hàm không chạy. Bật khi hàm cần xử lý cả ô trống (vd. ghi “-”).">
+          <input type="checkbox" checked={onEmpty} disabled={disabled || !code.trim()}
+            onChange={(e) => { setOnEmpty(e.target.checked); latest.current.onEmpty = e.target.checked; flush(); }} />
+          Chạy cả với ô trống
+        </label>
+        <span style={{ flex: 1 }} />
+        <button className="ghost sm" disabled={disabled || !code.trim()}
+          onClick={() => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } onRemove(); }}>Bỏ hàm</button>
+      </div>
     </div>
   );
 }

@@ -5,7 +5,8 @@
 //   · gõ `~`            → danh sách phép nối (bảng / tab / biến) đang khai
 //   · gõ `~b.`          → field của phép nối `b`
 //   · gõ `x.`           → field con (profile.phone) + phương thức kiểu Java (equals, isBlank, substring…)
-//   · gõ `StringUtils.` → hàm của lớp tiện ích (cũng Objects / Integer / Long / Double / String)
+//   · gõ `StringUtils.` → hàm của lớp tiện ích (cũng Objects / Integer / Long / Double / String / Math)
+//   · gõ `ceil` / `floor` / `round` / `tron`… → các cách LÀM TRÒN số bằng Math của Java (QUICK_MATH)
 // Và GẠCH CHÂN field không có trong dữ liệu mẫu / phép nối chưa khai — gõ sai là thấy ngay.
 //
 // Provider đăng ký MỘT lần cho language 'java', chỉ chạy với model có trong `metaByModel` (không lây sang editor
@@ -73,7 +74,31 @@ const STATIC: Record<string, Array<[string, string, string]>> = {
   Long: [['parseLong', 'parseLong(${1:s})', 'chuỗi → số nguyên']],
   Double: [['parseDouble', 'parseDouble(${1:s})', 'chuỗi → số thực']],
   String: [['valueOf', 'valueOf(${1:x})', 'null → "null"'], ['join', 'join(${1:", "}, ${2:list})', 'nối mảng']],
+  Math: [
+    ['ceil', 'ceil(${1:x})', 'làm tròn LÊN: 2.1 → 3'],
+    ['floor', 'floor(${1:x})', 'làm tròn XUỐNG: 2.9 → 2'],
+    ['round', 'round(${1:x})', 'làm tròn gần nhất: 2.5 → 3, 2.4 → 2'],
+    ['abs', 'abs(${1:x})', 'trị tuyệt đối: -5 → 5'],
+    ['max', 'max(${1:a}, ${2:b})', 'số lớn hơn'],
+    ['min', 'min(${1:a}, ${2:b})', 'số nhỏ hơn'],
+    ['pow', 'pow(${1:x}, ${2:2})', 'luỹ thừa: pow(2, 3) → 8'],
+    ['sqrt', 'sqrt(${1:x})', 'căn bậc hai'],
+  ],
 };
+
+/**
+ * Việc hay làm với số, gợi ý ngay khi gõ chữ thường (không phải nhớ là nằm trong Math): [nhãn, chữ để lọc, mã chèn,
+ * giải thích]. Chữ để lọc gồm cả tiếng Việt không dấu — gõ "tron" / "lamtron" / "len" / "xuong" cũng ra.
+ */
+const QUICK_MATH: Array<[string, string, string, string]> = [
+  ['Math.ceil', 'ceil Math.ceil lamtronlen tronlen roundup', 'Math.ceil(${1:v})', 'làm tròn LÊN — 2.1 → 3'],
+  ['Math.floor', 'floor Math.floor lamtronxuong tronxuong rounddown', 'Math.floor(${1:v})', 'làm tròn XUỐNG — 2.9 → 2'],
+  ['Math.round', 'round Math.round lamtron tron', 'Math.round(${1:v})', 'làm tròn gần nhất — 2.5 → 3'],
+  ['Math.round 2 số lẻ', 'round2 Math.round lamtron2sole thapphan decimal', 'Math.round(${1:v} * 100.0) / 100.0', 'làm tròn 2 chữ số thập phân — 3.14159 → 3.14'],
+  ['Math.abs', 'abs Math.abs trituyetdoi', 'Math.abs(${1:v})', 'trị tuyệt đối — -5 → 5'],
+  ['Math.max', 'max Math.max lonnhat', 'Math.max(${1:v}, ${2:0})', 'số lớn hơn trong hai số'],
+  ['Math.min', 'min Math.min nhonhat', 'Math.min(${1:v}, ${2:100})', 'số nhỏ hơn trong hai số'],
+];
 
 const HELPERS: Array<[string, string, string]> = [
   ['first', 'first(${1:a}, ${2:b})', 'giá trị đầu tiên không rỗng'],
@@ -143,7 +168,7 @@ function ensureSetup(monaco: Monaco) {
       }
       if (inString) return { suggestions: [] };
       // StringUtils. / Objects. …
-      const sm = /\b(StringUtils|Objects|Integer|Long|Double|String)\.[\w$]*$/.exec(line);
+      const sm = /\b(StringUtils|Objects|Integer|Long|Double|String|Math)\.[\w$]*$/.exec(line);
       if (sm) {
         return { suggestions: STATIC[sm[1]].map(([l, ins, doc]) => ({ label: l, kind: K.Method, insertText: ins, insertTextRules: SNIP, range, detail: `${sm[1]}.${l}`, documentation: doc })) };
       }
@@ -176,6 +201,7 @@ function ensureSetup(monaco: Monaco) {
           })),
           ...(meta.hasV ? [{ label: 'v', kind: K.Variable, insertText: 'v', range, detail: 'giá trị của chính ô này', sortText: '00v' }] : []),
           ...HELPERS.map(([l, ins, doc]) => ({ label: l, kind: K.Function, insertText: ins, insertTextRules: SNIP, range, detail: doc, sortText: `2${l}` })),
+          ...QUICK_MATH.map(([l, filter, ins, doc], k) => ({ label: l, filterText: filter, kind: K.Function, insertText: ins, insertTextRules: SNIP, range, detail: doc, sortText: `2~${k}` })),
           ...Object.keys(STATIC).filter((c) => c !== 'String').map((c) => ({ label: c, kind: K.Class, insertText: `${c}.`, range, sortText: `3${c}`, command: RETRIGGER })),
           { label: 'if', kind: K.Snippet, insertText: 'if (${1:field} != null) return ${1:field};\nreturn ${2:"-"};', insertTextRules: SNIP, range, detail: 'if (…) return …; return …;', sortText: '4if' },
           { label: 'ifelse', kind: K.Snippet, insertText: 'if (${1:dieu_kien}) {\n\treturn ${2:a};\n} else {\n\treturn ${3:b};\n}', insertTextRules: SNIP, range, detail: 'if … else …', sortText: '4ifelse' },
