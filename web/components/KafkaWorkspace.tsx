@@ -209,6 +209,8 @@ export default function KafkaWorkspace() {
   const [groupDetail, setGroupDetail] = useState<GroupDetail | null>(null);
   /** Lọc danh sách group: chỉ group có cặp group · topic lệch consumer ↔ partition (thiếu / thừa). */
   const [groupImbalance, setGroupImbalance] = useState(false);
+  /** Lọc danh sách group theo tên (group id) — trên danh sách ĐÃ tải, không gọi lại server. */
+  const [groupFilter, setGroupFilter] = useState('');
   /** selectGroup khai báo phía dưới — openGroup (dùng ở màn Lag / Consumer ↔ Partition) gọi qua ref. */
   const selectGroupRef = useRef<(groupId: string) => Promise<void>>(async () => {});
   const [groupLoading, setGroupLoading] = useState(false);
@@ -343,6 +345,7 @@ export default function KafkaWorkspace() {
     setSelectedGroup(null);
     setGroupDetail(null);
     setGroups([]);
+    setGroupFilter('');
     // Kết quả lag thuộc về cluster cũ — xoá để không đọc nhầm số của cluster khác.
     setLagData(null);
     setLagFilter('');
@@ -543,9 +546,12 @@ export default function KafkaWorkspace() {
     return m;
   }, [lagData]);
   const groupRows = useMemo(() => {
-    const withBal = groups.map((g) => ({ ...g, balance: lagBalance.get(g.groupId) ?? g.balance }));
-    return groupImbalance ? withBal.filter((g) => g.balance?.some(isLopsided)) : withBal;
-  }, [groups, lagBalance, groupImbalance]);
+    const q = groupFilter.trim().toLowerCase();
+    return groups
+      .filter((g) => !q || g.groupId.toLowerCase().includes(q))
+      .map((g) => ({ ...g, balance: lagBalance.get(g.groupId) ?? g.balance }))
+      .filter((g) => !groupImbalance || g.balance?.some(isLopsided));
+  }, [groups, lagBalance, groupImbalance, groupFilter]);
   const lopsidedGroups = useMemo(
     () => groups.filter((g) => (lagBalance.get(g.groupId) ?? g.balance)?.some(isLopsided)).length,
     [groups, lagBalance],
@@ -1113,8 +1119,21 @@ export default function KafkaWorkspace() {
             {subView === 'groups' && !selectedGroup && (
               /* ── Consumer group list ─────────────────────────────────── */
               <div className="kafka-pane">
+                <div className="kafka-toolbar">
+                  <input
+                    className="input"
+                    type="search"
+                    name="kafka-group-filter"
+                    placeholder="Tìm group theo tên (group id)…"
+                    value={groupFilter}
+                    onChange={(e) => setGroupFilter(e.target.value)}
+                    autoComplete="off"
+                    data-lpignore="true"
+                    data-form-type="other"
+                  />
+                </div>
                 <div className="kafka-meta pc-filter">
-                  {groupsLoading ? <span className="spinner" /> : `${groupImbalance ? `${groupRows.length}/` : ''}${groups.length} group`}
+                  {groupsLoading ? <span className="spinner" /> : `${groupImbalance || groupFilter.trim() ? `${groupRows.length}/` : ''}${groups.length} group`}
                   {/* Lọc nhanh: group có cặp topic lệch consumer ↔ partition (thiếu / thừa). */}
                   <button
                     type="button"
@@ -1148,7 +1167,13 @@ export default function KafkaWorkspace() {
                   ))}
                   {!groupsLoading && groups.length === 0 && <p className="empty">Không có consumer group.</p>}
                   {!groupsLoading && groups.length > 0 && groupRows.length === 0 && (
-                    <p className="empty">Không group nào lệch consumer ↔ partition.</p>
+                    <p className="empty">
+                      {!groupFilter.trim()
+                        ? 'Không group nào lệch consumer ↔ partition.'
+                        : groupImbalance
+                          ? 'Không group nào vừa khớp keyword vừa lệch consumer ↔ partition.'
+                          : 'Không có group nào khớp keyword.'}
+                    </p>
                   )}
                 </div>
               </div>

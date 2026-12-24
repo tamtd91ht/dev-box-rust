@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Kafka › Consumer groups: ô tìm group theo tên (group id).** Gõ tới đâu lọc tới đó trên danh sách đã tải, khớp một phần
+  tên, không phân biệt hoa thường; dùng chung được với nút "Lệch consumer ↔ partition". Từ khoá giữ nguyên khi mở chi tiết
+  rồi quay lại, xoá khi đổi cụm. Đã kiểm kiểu (tsc); CHƯA bấm thử trên cụm Kafka thật.
 - **Gửi webhook (MongoDB · Elasticsearch · PostgreSQL): bắt buộc xác nhận khi gửi hàng loạt, và nhắc gửi thử.** Từ 2 dòng trở
   lên phải tick ô "đã kiểm tra và xác nhận gửi N dòng tới …" thì nút Gửi mới bật; số dòng / cách bỏ qua đổi là phải tick lại.
   "Gửi lại dòng lỗi" trước đây gửi thẳng, giờ cũng qua màn xác nhận. Cấu hình chưa gửi thử lần nào, hoặc lần thử gần nhất
