@@ -168,6 +168,13 @@ export interface ReportMeta {
   rowCount: number;
   /** Optional extra note appended to the subtitle (e.g. "đã cắt tại 5.000 dòng"). */
   note?: string;
+  /**
+   * Gộp ô theo bản ghi cha sau khi TÁCH DÒNG: `groups[i]` = bản ghi gốc của dòng i (explodeRows), `childPath` = field
+   * list đã tách. Cột KHÔNG nằm dưới `childPath` mà mọi dòng của cùng bản ghi có cùng giá trị thì được gộp thành một
+   * ô (STT đánh theo bản ghi, dải màu theo bản ghi, dòng tổng chỉ cộng một lần mỗi bản ghi). Có gộp thì không bật
+   * auto-filter (Excel lọc sai trên ô gộp).
+   */
+  merge?: { groups: number[]; childPath: string };
 }
 
 // ── Value extraction ──────────────────────────────────────────────────────────
@@ -267,10 +274,11 @@ export function explodeRows(
   docs: Record<string, unknown>[],
   path: string,
   max: number,
-): { rows: Record<string, unknown>[]; capped: boolean; exploded: number } {
+): { rows: Record<string, unknown>[]; capped: boolean; exploded: number; /** groups[i] = thứ tự bản ghi GỐC sinh ra dòng i — để gộp ô các cột của bản ghi cha. */ groups: number[] } {
   const parts = path.split('.').filter(Boolean);
   const out: Record<string, unknown>[] = [];
-  if (parts.length === 0) return { rows: docs.slice(0, max), capped: docs.length > max, exploded: 0 };
+  const groups: number[] = [];
+  if (parts.length === 0) { const rows = docs.slice(0, max); return { rows, capped: docs.length > max, exploded: 0, groups: rows.map((_, i) => i) }; }
   /** Số bản ghi thực sự được tách (có list ở path) — để báo khi path gõ sai. */
   let exploded = 0;
 
@@ -297,15 +305,18 @@ export function explodeRows(
     return [node];
   };
 
+  let gi = 0;
   for (const doc of docs) {
     const variants = rec(doc, 0) as Record<string, unknown>[];
     if (variants.length !== 1 || variants[0] !== doc) exploded++;
     for (const row of variants) {
-      if (out.length >= max) return { rows: out, capped: true, exploded };
+      if (out.length >= max) return { rows: out, capped: true, exploded, groups };
       out.push(row);
+      groups.push(gi);
     }
+    gi++;
   }
-  return { rows: out, capped: false, exploded };
+  return { rows: out, capped: false, exploded, groups };
 }
 
 /** Resolve a dotted path ("profile.phone") against a parsed document. */
@@ -631,12 +642,26 @@ export async function buildReportXlsx(
   const sumCount = columns.map(() => 0);
   const sumBad = columns.map(() => false);
   const sumFmt: (string | undefined)[] = columns.map(() => undefined);
+  // Gộp ô theo bản ghi cha (sau tách dòng).
+  const grp = meta.merge && meta.merge.groups.length === docs.length ? meta.merge.groups : null;
+  const childPath = meta.merge?.childPath ?? '';
+  const isChild = columns.map((c) => !!childPath && (c.path === childPath || c.path.startsWith(`${childPath}.`)));
+  /** Cột còn "gộp được": chưa gặp bản ghi nào mà các dòng của nó có giá trị KHÁC nhau ở cột này. */
+  const uniform = columns.map((c, i) => !!grp && !isChild[i]);
+  const firstVal: unknown[] = columns.map(() => null);
+  const sumsOnce = columns.map(() => 0);
+  const runs: Array<[number, number]> = [];
+  let runStart = 0;
+  let band = 0;
+  const cellKey = (v: TypedCell['value']) => (v instanceof Date ? v.getTime() : v);
   docs.forEach((doc, r) => {
+    const head = !grp || r === 0 || grp[r] !== grp[r - 1];
+    if (grp && head && r > 0) { if (r - 1 > runStart) runs.push([runStart, r - 1]); runStart = r; band ^= 1; }
     const row = ws.getRow(4 + r);
     columns.forEach((c, i) => {
       const cell = row.getCell(i + 1);
       const typed: TypedCell = c.path === NO_COLUMN_PATH
-        ? { value: r + 1, align: 'center' } // sequential row number, not a doc value
+        ? { value: grp ? grp[r] + 1 : r + 1, align: 'center' } // số thứ tự: theo dòng, hoặc theo bản ghi cha khi gộp ô
         // Đổi giá trị TRƯỚC khi định kiểu ô: luật đổi ra chữ thì ô là text,
         // đổi ra số/ngày thì vẫn thành ô số/ngày thật như mọi giá trị khác.
         : applyAffix(typeCell(fnValues?.has(i) ? fnValues.get(i)![r] : columnInput(doc, c), c.format, c.sep, { unit: c.timeUnit, pattern: c.pattern, tz: c.tz }), c.fill);
@@ -645,12 +670,17 @@ export async function buildReportXlsx(
       if (sumCols[i] && typed.value !== null && typed.value !== '') {
         if (typeof typed.value === 'number' && Number.isFinite(typed.value)) {
           sums[i] += typed.value; sumCount[i] += 1; sumFmt[i] ??= typed.numFmt;
+          if (head) sumsOnce[i] += typed.value;
         } else sumBad[i] = true;
+      }
+      if (uniform[i]) {
+        if (head) firstVal[i] = cellKey(typed.value);
+        else if (firstVal[i] !== cellKey(typed.value)) uniform[i] = false;
       }
       cell.font = { name: 'Calibri', size: 10.5 };
       cell.alignment = { vertical: 'middle', horizontal: typed.align, ...(c.wrap ? { wrapText: true } : {}) };
       cell.border = border;
-      if (r % 2 === 1) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: C_BAND_FILL } };
+      if (grp ? band === 1 : r % 2 === 1) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: C_BAND_FILL } };
       // Track a readable column width from the rendered length (capped).
       const len = typed.value instanceof Date
         ? (typed.numFmt === NUMFMT_DATE ? 12 : 21)
@@ -659,7 +689,21 @@ export async function buildReportXlsx(
     });
   });
 
-  const totals = columns.map((_, i) => (sumCols[i] && !sumBad[i] && sumCount[i] > 0 ? Math.round(sums[i] * 1e6) / 1e6 : undefined));
+  // Gộp ô: mỗi đoạn dòng liền nhau của cùng một bản ghi cha, ở các cột còn "gộp được".
+  if (grp && docs.length - 1 > runStart) runs.push([runStart, docs.length - 1]);
+  const merged = grp ? runs.length > 0 : false;
+  if (merged) {
+    columns.forEach((_, i) => {
+      if (!uniform[i]) return;
+      for (const [a, b] of runs) {
+        ws.mergeCells(4 + a, i + 1, 4 + b, i + 1);
+        const cell = ws.getCell(4 + a, i + 1);
+        cell.alignment = { ...(cell.alignment ?? {}), vertical: 'top' };
+      }
+    });
+  }
+  // Cột đã gộp (giá trị của bản ghi cha lặp trên các dòng con) chỉ cộng MỘT lần mỗi bản ghi.
+  const totals = columns.map((_, i) => (sumCols[i] && !sumBad[i] && sumCount[i] > 0 ? Math.round((grp && uniform[i] ? sumsOnce[i] : sums[i]) * 1e6) / 1e6 : undefined));
   const firstSum = totals.findIndex((t) => t !== undefined);
   if (docs.length && firstSum >= 0) {
     const tr = ws.getRow(4 + docs.length);
@@ -707,7 +751,7 @@ export async function buildReportXlsx(
   };
 
   // Auto-filter over the header + data block — reviewers expect to slice.
-  ws.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3 + docs.length, column: nCols } };
+  if (!merged) ws.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3 + docs.length, column: nCols } };
 
   const buf = await wb.xlsx.writeBuffer();
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });

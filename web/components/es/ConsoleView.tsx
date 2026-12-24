@@ -770,6 +770,7 @@ export default function ConsoleView({ connection }: ConsoleViewProps) {
       {exporting === 'aggs' && exp && (
         <AggsExportModal
           target={exp.index}
+          connectionId={connection.id}
           aggs={exp.aggs}
           // Response bị cắt bớt → chạy lại đúng body đó, chỉ lấy aggs, không cắt.
           loadFull={async () => {

@@ -1019,6 +1019,7 @@ function BrowserSession({
       {aggsExport && selected && result?.aggs && (
         <AggsExportModal
           target={selected}
+          connectionId={connectionId}
           only={aggsExport.only}
           // Bản đang hiển thị còn nguyên thì xuất đúng cái đang nhìn; bị cắt bớt thì chạy lại lấy bản đầy đủ.
           aggs={result.aggs.truncated ? null : parseAggs(result.aggs.json)}

@@ -108,6 +108,11 @@ export interface AiQueryProps<P> {
   parse: (obj: unknown) => { code: string; note: string; payload: P };
   /** ĐIỀN vào ô query của màn hình (không chạy). */
   apply: (payload: P) => AiApplied;
+  /**
+   * Dùng khung chat này cho thứ KHÁC query (vd. cấu hình xuất Excel): chữ trên nút / đầu hộp thoại, danh từ thay cho
+   * "query", và các khoá cho thấy object model trả về là KẾT QUẢ chứ không phải câu hỏi lại (mặc định: khoá của query).
+   */
+  wording?: { button: string; heading: string; noun: string; intro: string; resultKeys: string[] };
 }
 
 /** Chữ của công tắc "Gửi kèm giá trị mẫu" cho các màn theo khuôn "tên field / cột + kiểu" (Mongo, ES, PG). */
@@ -128,8 +133,8 @@ export default function AiQueryButton<P>(props: AiQueryProps<P>) {
   return (
     <div className="mongo-ai-row qchat-entry">
       <button className="chip-btn qchat-open" onClick={() => { setMounted(true); setOpen(true); }}
-        title="Mô tả bằng lời, trợ lý viết query — mở hộp thoại để hỏi, xem lại lịch sử, chọn model">
-        ✨ Gợi ý query
+        title={`Mô tả bằng lời, trợ lý viết ${props.wording?.noun ?? 'query'} — mở hộp thoại để hỏi, xem lại lịch sử, chọn model`}>
+        {props.wording?.button ?? '✨ Gợi ý query'}
       </button>
       {applied && (
         <span className="mongo-ai-done qchat-applied" role="status">
@@ -144,7 +149,7 @@ export default function AiQueryButton<P>(props: AiQueryProps<P>) {
 }
 
 function Dialog<P>({
-  stack, connId, target, title, screen, placeholder, examples, texts, after, applyLabel, buildQuestion, parse, apply, open, onClose, onApplied,
+  stack, connId, target, title, screen, placeholder, examples, texts, after, applyLabel, buildQuestion, parse, apply, wording, open, onClose, onApplied,
 }: AiQueryProps<P> & { open: boolean; onClose: () => void; onApplied: (a: AiApplied) => void }) {
   // Hộp thoại chỉ mount ở client (sau một cú bấm) nên đọc localStorage ngay được, không lệch hydrate.
   const [convs, setConvs] = useState<QConv[]>(() => loadConvs(stack, connId));
@@ -236,7 +241,7 @@ function Dialog<P>({
       try { obj = extractJson(answer); } catch { /* model trả lời bằng chữ thường — xử lý bên dưới */ }
       const o = obj && typeof obj === 'object' && !Array.isArray(obj) ? obj as Record<string, unknown> : null;
       let msg: QMsg;
-      if (o && typeof o.reply === 'string' && o.reply.trim() && !QUERY_KEYS.some((k) => k in o)) {
+      if (o && typeof o.reply === 'string' && o.reply.trim() && !(wording?.resultKeys ?? QUERY_KEYS).some((k) => k in o)) {
         msg = { id: qid(), role: 'assistant', kind: 'text', text: o.reply.trim().slice(0, 4000) };
       } else if (!o) {
         if (!answer.trim()) throw new Error('Trợ lý không trả lời gì — thử lại giúp.');
@@ -279,14 +284,14 @@ function Dialog<P>({
     // Bấm ra ngoài = đóng. Dùng mousedown NGAY TRÊN lớp phủ (không phải click): bôi chữ / kéo đổi cỡ rồi thả chuột
     // ở ngoài không được tính là bấm ra ngoài.
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`modal qchat${box.max ? ' max' : ''}`} role="dialog" aria-modal="true" aria-label={`Gợi ý query — ${title}`}
+      <div className={`modal qchat${box.max ? ' max' : ''}`} role="dialog" aria-modal="true" aria-label={`${wording?.heading ?? 'Gợi ý query'} — ${title}`}
         style={box.max ? undefined : { width: box.size.w, height: box.size.h }}>
         {!box.max && GRIPS.map(([d, sx, sy]) => (
           <span key={d} className={`qchat-grip ${d}`} aria-hidden="true" onPointerDown={(e) => startResize(e, sx, sy)} />
         ))}
         <header className="qchat-head">
           <div className="qchat-title">
-            <strong>✨ Gợi ý query</strong>
+            <strong>✨ {wording?.heading ?? 'Gợi ý query'}</strong>
             <span className="qchat-target" title={title}>{title}</span>
           </div>
           <select className="aic-model" value={model} disabled={busy} aria-label="Model viết query"
@@ -335,7 +340,7 @@ function Dialog<P>({
               {msgs.length === 0 && !busy && (
                 <div className="qchat-empty">
                   <p className="qchat-empty-title">Bạn cần tìm gì?</p>
-                  <p className="qchat-empty-sub">Mô tả bằng lời, trợ lý viết query theo đúng schema đang mở. Hỏi tiếp để sửa — “thêm điều kiện…”, “sắp xếp mới nhất trước”.</p>
+                  <p className="qchat-empty-sub">{wording?.intro ?? 'Mô tả bằng lời, trợ lý viết query theo đúng schema đang mở. Hỏi tiếp để sửa — “thêm điều kiện…”, “sắp xếp mới nhất trước”.'}</p>
                   <div className="aic-suggest">
                     {examples.map((s) => (
                       <button key={s} className="aic-suggest-btn" onClick={() => { setDraft(s); inputRef.current?.focus(); }}>{s}</button>

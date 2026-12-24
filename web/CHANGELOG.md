@@ -8,6 +8,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Xuất Excel: tách dòng theo list + GỘP Ô các cột của bản ghi cha** (MongoDB find / aggregate · ES documents — nơi có
+  "Tách list thành nhiều dòng"). Vd. kết quả aggregate `{tenant_id, total, providers: [{provider, count}]}`: bật tách
+  dòng theo `providers`, khai cột `tenant_id`, `total`, `providers.provider`, `providers.count` → mỗi provider một dòng,
+  ô `tenant_id` / `total` gộp theo tenant như bảng phân cấp.
+  - Tuỳ chọn mới **"Gộp ô các cột của bản ghi cha"** hiện khi bật tách dòng (mặc định bật, nhớ chung). Cột không thuộc
+    field list mà mọi dòng con có cùng giá trị thì gộp (cột tính toán phụ thuộc dòng con tự không gộp); **STT đánh
+    theo bản ghi**, dải màu xen kẽ theo bản ghi, **dòng tổng chỉ cộng cột cha một lần mỗi bản ghi**.
+  - Có gộp ô thì file không bật auto-filter (Excel lọc sai trên ô gộp); tắt tuỳ chọn = lặp giá trị mỗi dòng như cũ.
+  - `explodeRows` trả thêm `groups`; `buildReportXlsx` nhận `meta.merge`. Kiểm trong `npm run check:export-ai` (đọc
+    lại file: vùng gộp, STT, tổng). **Chưa kiểm trong app thật.** PostgreSQL không có tách dòng nên chưa có.
+- **✨ Gợi ý cấu hình xuất** — mô tả bằng lời, trợ lý khai cấu hình của hộp xuất. Có ở hộp xuất Excel (MongoDB ·
+  PostgreSQL · ES documents) và hộp "Σ Xuất aggregations"; cùng khung chat với gợi ý query (nhiều lượt, lịch sử, chọn
+  model — `components/AiQueryChat` thêm prop `wording`). Lõi ở `lib/exportAi.ts`.
+  - **Làm được**: chọn / đặt tên cột, cột STT, định dạng, đổi thời gian theo pattern + múi giờ, bảng đổi giá trị, hàm
+    ƒ, cột tính toán, dòng tổng (và cột nào cộng), tiêu đề; riêng aggregations thêm gộp ô / lặp giá trị, bật / tắt cột.
+    **Không làm**: nối bảng (chỉ dùng được `~tên_ngắn.field` của phép nối bạn ĐÃ khai), và không viết query.
+  - **Chỉ điền, không xuất**: bấm "Dùng cấu hình này" mới áp vào hộp xuất, có "↶ Hoàn tác"; bạn xem lại rồi tự bấm
+    Xuất. Hộp xuất Excel: trợ lý trả về toàn bộ danh sách cột (thiết lập nó không biết — phân cách, wrap, thêm trái /
+    phải — được giữ theo field). Aggregations: chỉ áp phần thay đổi.
+  - **Dữ liệu gửi đi**: mặc định chỉ tên field / tên cột, kiểu và cấu hình đang có. Bật "Gửi kèm giá trị mẫu" mới gửi
+    thêm vài giá trị của 5 dòng đầu (xuất Excel) hoặc 3 dòng đầu mỗi bảng (aggregations).
+  - **An toàn**: cấu hình model viết là dữ liệu không tin được — mọi trường qua `parseReportSuggestion` /
+    `parseAggsSuggestion`. HÀM do model viết sẽ chạy trên máy với dữ liệu thật mà bộ chạy hàm không phải hộp cát, nên
+    `checkAiFn` từ chối mọi thứ ra mạng / ra phạm vi toàn cục / dựng mã từ chuỗi (`fetch`, `this`, `constructor`,
+    `Function`, `eval`, `get(…)`, truy cập `x[biểu thức]`, template string…). Hàm bạn tự gõ tay không bị giới hạn này.
+  - Kiểm: `npm run check:export-ai` (parse hợp lệ / bị từ chối, 20+ cách lách bị chặn, hàm qua kiểm chạy đúng), tsc,
+    build. **Chưa kiểm trong app thật và chưa gọi model thật** — chất lượng cấu hình trợ lý viết là phần cần bấm thử.
 - **Xuất aggregations: thu gọn khung hàm + nút thêm cột tính toán ở đầu danh sách.** Khung hàm ƒ (của cột thường và
   cột tính toán) có nút **▲ Thu gọn** ở đầu và **✓ Xong, thu gọn** ở cuối — hàm vẫn giữ, chữ đang gõ được ghi lại lúc
   đóng; bấm ƒ ở cột để mở lại. Nút **＋ Thêm cột tính toán** giờ có cả ở đầu danh sách cột, thêm cột tiếp theo không

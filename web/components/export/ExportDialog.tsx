@@ -60,6 +60,9 @@ class ExportErrorBoundary extends Component<{ children: ReactNode; onReset: () =
   }
 }
 import JoinEditor from './JoinEditor';
+import AiQueryButton from '../AiQueryChat';
+import { buildReportQuestion, describeReportSuggestion, parseReportSuggestion, type AiReportSuggestion } from '@/lib/exportAi';
+import { sampleValuesText } from '@/lib/mongoAi';
 import { enrichRows, isJoinPath, isStatsJoin, joinProblem, lookupAlias, newJoin, splitJoinPath, withJoinParents, type JoinCheck, type JoinDraft, type JoinKind } from '@/lib/exportJoin';
 import { autoMetricHeader, metricFormat, metricPath, newMetric } from '@/lib/exportStats';
 import type { StatColumnOps } from './StatsEditor';
@@ -133,6 +136,8 @@ export default function ExportDialog(props: ExportDialogProps) {
   const [explodeOn, setExplodeOn] = useState(() => draft?.explodeOn ?? false);
   const [explodePath, setExplodePath] = useState(() => draft?.explodePath ?? '');
   const explode = allowExplode && explodeOn ? explodePath.trim() : '';
+  /** Tách dòng xong thì gộp ô các cột của bản ghi cha (nhớ chung, mặc định bật). */
+  const [explodeMerge, setExplodeMerge] = useState(() => { try { return localStorage.getItem('devbox.export.explodeMerge') !== '0'; } catch { return true; } });
 
   // Nối cột: các phép nối + field của bên nối (để gợi ý "~alias.field" ở bảng cột).
   const [joins, setJoins] = useState<JoinDraft[]>(() => draft?.joins ?? []);
@@ -584,9 +589,9 @@ export default function ExportDialog(props: ExportDialogProps) {
 
       // Tách dòng sau khi tải xong: trần MAX_EXPORT_ROWS áp cho số dòng RA (sau tách), không phải số bản ghi.
       const records = fetched.rows.length;
-      const { rows, capped: explodeCapped, exploded } = explode
+      const { rows, capped: explodeCapped, exploded, groups } = explode
         ? explodeRows(fetched.rows, explode, MAX_EXPORT_ROWS)
-        : { rows: fetched.rows, capped: false, exploded: 0 };
+        : { rows: fetched.rows, capped: false, exploded: 0, groups: [] as number[] };
       const capped = fetched.capped || explodeCapped;
       const notes = [
         explode ? `tách theo ${explode} từ ${records.toLocaleString('en-US')} bản ghi` : '',
@@ -615,6 +620,7 @@ export default function ExportDialog(props: ExportDialogProps) {
           target,
           rowCount: rows.length,
           note: notes.length ? notes.join('   ·   ') : undefined,
+          ...(explode && explodeMerge && exploded > 0 ? { merge: { groups, childPath: explode } } : {}),
         },
         reportCols,
         rows,
@@ -732,6 +738,58 @@ export default function ExportDialog(props: ExportDialogProps) {
           </div>
           {cfgNote && <span className="xhint">{cfgNote}</span>}
 
+          {joinDefaults && (() => {
+            // Field của nguồn (không gồm field của bảng nối) + kiểu nếu màn hình có gợi ý kiểu.
+            const aiFields = fieldSuggestions.map((f) => (typeof f === 'string' ? { path: f } : { path: f.value, type: f.hint }));
+            const aiCtx = { fields: aiFields, aliases };
+            return (
+              <AiQueryButton<AiReportSuggestion>
+                stack={joinDefaults.kind}
+                connId={joinDefaults.connectionId}
+                target={`xuất Excel · ${target}`}
+                title={`Xuất Excel · ${target}`}
+                screen="Xuất Excel — gợi ý cấu hình cột"
+                placeholder="Mô tả file cần xuất — vd: lấy tên, email, ngày tạo dạng dd/MM/yyyy; trạng thái true thành Đang hoạt động; thêm dòng tổng"
+                examples={['Lấy các field chính, đặt tên cột tiếng Việt, thêm cột STT', 'Đổi field ngày tạo sang dd/MM/yyyy HH:mm giờ Việt Nam', 'Thêm cột thành tiền = đơn giá × số lượng và dòng tổng ở cuối']}
+                texts={{
+                  off: 'Chỉ gửi tên field, kiểu và cấu hình cột đang có — không gửi dữ liệu.',
+                  on: 'Đang gửi: tên field, kiểu, cấu hình cột và vài giá trị mẫu của 5 dòng đầu.',
+                  title: 'TẮT (mặc định): chỉ gửi cho trợ lý TÊN FIELD, KIỂU và cấu hình cột đang có.\nBẬT: gửi thêm vài giá trị ngắn của 5 dòng đầu (dữ liệu thật) để trợ lý biết field chứa gì.',
+                }}
+                after="Cấu hình được điền vào hộp xuất — bạn xem lại rồi bấm Xuất."
+                applyLabel="Dùng cấu hình này"
+                wording={{
+                  button: '✨ Gợi ý cấu hình', heading: 'Gợi ý cấu hình xuất', noun: 'cấu hình xuất', resultKeys: ['columns'],
+                  intro: 'Mô tả file cần xuất, trợ lý khai các cột: tên cột, định dạng, đổi giá trị, hàm, cột tính toán, dòng tổng. Hỏi tiếp để sửa — “bỏ cột…”, “đổi tên…”. Trợ lý không khai nối bảng.',
+                }}
+                buildQuestion={async (ask, samples) => {
+                  let sampleText = '';
+                  if (samples) {
+                    try {
+                      const got = await fetchRows({ paths: [], all: true, max: 5, onProgress: () => undefined });
+                      sampleText = sampleValuesText(got.rows.slice(0, 5).map((r) => ({ json: JSON.stringify(r) })));
+                    } catch { /* không lấy được mẫu → vẫn gợi ý được bằng tên field */ }
+                  }
+                  return buildReportQuestion(ask, { target, ...aiCtx, samples: sampleText, current: { title, columns: toReportColumns(columns) } });
+                }}
+                parse={(o) => { const sug = parseReportSuggestion(o, aiCtx); return { code: describeReportSuggestion(sug), note: sug.note, payload: sug }; }}
+                apply={(sug) => {
+                  const prev = { title, columns };
+                  // Giữ các thiết lập trợ lý không biết tới (phân cách, wrap, thêm trái / phải) của cột cùng field.
+                  const pool = [...columns];
+                  setColumns(sug.columns.map((c, i) => {
+                    const at = pool.findIndex((x) => x.path.trim() === c.path && c.path !== COMPUTED_PATH);
+                    const old = at >= 0 ? pool.splice(at, 1)[0] : undefined;
+                    const fill = { ...(old?.fill?.prefix ? { prefix: old.fill.prefix } : {}), ...(old?.fill?.suffix ? { suffix: old.fill.suffix } : {}), ...c.fill };
+                    return { ...c, key: i, ...(old?.sep ? { sep: old.sep } : {}), ...(old?.wrap ? { wrap: true } : {}), ...(Object.keys(fill).length ? { fill } : {}) };
+                  }));
+                  if (sug.title) setTitle(sug.title);
+                  return { what: `${sug.columns.length} cột vào hộp xuất`, state: 'chưa xuất', undo: () => { setColumns(prev.columns); setTitle(prev.title); } };
+                }}
+              />
+            );
+          })()}
+
           <label className="mongo-field">
             <span>Tiêu đề báo cáo (hiện trên đầu sheet + tên file)</span>
             <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} disabled={busy} placeholder="Báo cáo tenant theo domain" />
@@ -818,6 +876,15 @@ export default function ExportDialog(props: ExportDialogProps) {
                     placeholder="field list cần tách (vd. items hoặc childs.name)" disabled={busy || !explodeOn} showWhenEmpty />
                 </div>
               </div>
+              {explodeOn && (
+                <label className="xchk" title={'Các cột KHÔNG thuộc field list (vd. tenant_id, total của bản ghi) được gộp thành một ô cho mọi dòng con của bản ghi đó — đọc như bảng phân cấp.\n'
+                  + 'STT đánh theo bản ghi, dòng tổng chỉ cộng các cột này một lần mỗi bản ghi. Tắt = lặp giá trị ở mỗi dòng (tiện lọc / pivot; file có auto-filter).'}>
+                  <input type="checkbox" checked={explodeMerge} disabled={busy}
+                    onChange={(e) => { setExplodeMerge(e.target.checked); try { localStorage.setItem('devbox.export.explodeMerge', e.target.checked ? '1' : '0'); } catch { /* không nhớ được thì thôi */ } }} />
+                  Gộp ô các cột của bản ghi cha
+                  <span className="xhint">— {explodeMerge ? 'cột cấp bản ghi gộp theo các dòng con, như bảng phân cấp' : 'giá trị bản ghi lặp lại ở mỗi dòng'}</span>
+                </label>
+              )}
               {explodeOn && (
                 <span className="xhint">
                   Bản ghi có list N phần tử → N dòng; cột trỏ vào <code>{explode || 'field'}</code> (hoặc <code>{explode || 'field'}.con</code> nếu là list object)

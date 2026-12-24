@@ -24,6 +24,8 @@ import AggJoinEditor, { type AggKeyOption } from './AggJoinEditor';
 import SuggestInput from '../SuggestInput';
 import CellFnEditor, { type CellFnEditorHandle } from '../export/CellFnEditor';
 import HelpTip from '../HelpTip';
+import AiQueryButton from '../AiQueryChat';
+import { buildAggsQuestion, describeAggsSuggestion, parseAggsSuggestion, type AiAggsSuggestion } from '@/lib/exportAi';
 import { runCellFns } from '@/lib/cellFn';
 import { PATTERN_OPTIONS, TZ_OPTIONS } from '../export/ColumnMapper';
 import { DEFAULT_TIME_PATTERN, TIME_UNITS, isValidTimeZone, type TimeOpts, type TimeUnit } from '@/lib/mongoReport';
@@ -39,6 +41,8 @@ export interface AggsExportModalProps {
   loadFull?: () => Promise<Obj>;
   /** Chỉ chọn sẵn agg này (bấm ⬇ trên một card); bỏ trống = chọn tất cả. */
   only?: string;
+  /** Kết nối ES đang xem — có thì hiện nút "✨ Gợi ý cấu hình" (lịch sử trò chuyện lưu theo kết nối). */
+  connectionId?: string;
   onClose: () => void;
   onDone: (rows: number, filename: string) => void;
 }
@@ -77,7 +81,7 @@ function fmtCell(v: unknown): string {
   return String(v);
 }
 
-export default function AggsExportModal({ target, aggs: initial, loadFull, only, onClose, onDone }: AggsExportModalProps) {
+export default function AggsExportModal({ target, aggs: initial, loadFull, only, connectionId, onClose, onDone }: AggsExportModalProps) {
   const [aggs, setAggs] = useState<Obj | null>(initial);
   const [loading, setLoading] = useState(!initial && !!loadFull);
   const [error, setError] = useState<string | null>(initial || loadFull ? null : 'Không đọc được kết quả aggregations.');
@@ -292,6 +296,68 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                 ))}
               </div>
             </div>
+
+            {connectionId && (() => {
+              // Cột của các agg đang chọn, theo đúng bảng sẽ ra file (đã nối, đã có cột tính toán).
+              const aiTables = finalTables.map((t) => ({
+                name: t.name, rows: t.rows.length,
+                columns: t.columns.map((c) => ({ agg: t.name, id: c.id, header: headerOf(t.name, c), kind: c.kind, level: c.level, numeric: aggColumnSum(t, c) !== null })),
+              }));
+              return (
+                <AiQueryButton<AiAggsSuggestion>
+                  stack="es"
+                  connId={connectionId}
+                  target={`xuất aggregations · ${target}`}
+                  title={`Xuất aggregations · ${target}`}
+                  screen="Elasticsearch › Xuất aggregations — gợi ý cấu hình"
+                  placeholder="Mô tả cách trình bày — vd: đổi cột tháng sang MM/yyyy, đặt tên cột tiếng Việt, thêm cột trung bình = tổng cước / số cuộc, thêm dòng tổng"
+                  examples={['Đặt tên cột tiếng Việt dễ đọc và thêm dòng tổng', 'Đổi cột thời gian sang MM/yyyy giờ Việt Nam', 'Thêm cột tính toán: tỉ lệ phần trăm của hai cột số']}
+                  texts={{
+                    off: 'Chỉ gửi tên agg, tên cột và loại cột — không gửi số liệu.',
+                    on: 'Đang gửi: tên agg, tên cột, loại cột và 3 dòng đầu của mỗi bảng.',
+                    title: 'TẮT (mặc định): chỉ gửi cho trợ lý TÊN AGG, TÊN CỘT và LOẠI CỘT.\nBẬT: gửi thêm 3 dòng đầu của mỗi bảng (số liệu thật) để trợ lý biết cột chứa gì.',
+                  }}
+                  after="Cấu hình được áp vào hộp xuất — bạn xem bản xem trước rồi bấm Xuất."
+                  applyLabel="Dùng cấu hình này"
+                  wording={{
+                    button: '✨ Gợi ý cấu hình', heading: 'Gợi ý cấu hình xuất', noun: 'cấu hình xuất', resultKeys: ['columns', 'calcs', 'title', 'merge', 'sumRow'],
+                    intro: 'Mô tả cách trình bày, trợ lý đổi tên cột, đổi thời gian, viết hàm, thêm cột tính toán, bật dòng tổng. Hỏi tiếp để sửa. Trợ lý không khai nối bảng.',
+                  }}
+                  buildQuestion={async (ask, samples) => buildAggsQuestion(ask, {
+                    target, tables: aiTables, current: { title, merge, sumRow: !!prefs.sum },
+                    samples: samples ? finalTables.map((t) => `${t.name}:\n${t.rows.slice(0, 3).map((r) => t.columns.map((c) => `${headerOf(t.name, c)}=${String(r.cells[c.id] ?? '').slice(0, 40)}`).join(' | ')).join('\n')}`).join('\n\n') : '',
+                  })}
+                  parse={(o) => { const sug = parseAggsSuggestion(o, { tables: aiTables }); return { code: describeAggsSuggestion(sug, { tables: aiTables }), note: sug.note, payload: sug }; }}
+                  apply={(sug) => {
+                    const prevPrefs = prefs; const prevTitle = title;
+                    updatePrefs((p) => {
+                      const cols: Record<string, Record<string, ColPref>> = { ...p.cols };
+                      const calcs: Record<string, AggCalc[]> = { ...p.calcs };
+                      for (const c of sug.cols) {
+                        const cur: ColPref = { ...cols[c.agg]?.[c.id] };
+                        if (c.header !== undefined) cur.header = c.header;
+                        if (c.off !== undefined) cur.off = c.off;
+                        if (c.time !== undefined) cur.time = c.time ?? undefined;
+                        if (c.fn !== undefined) cur.fn = c.fn === null ? undefined : { code: c.fn, onEmpty: cur.fn?.onEmpty };
+                        if (c.sum !== undefined) cur.sum = c.sum;
+                        cols[c.agg] = { ...cols[c.agg], [c.id]: cur };
+                      }
+                      for (const c of sug.calcs) {
+                        const id = Math.random().toString(36).slice(2, 8);
+                        calcs[c.agg] = [...(calcs[c.agg] ?? []), { id, after: c.after }];
+                        cols[c.agg] = { ...cols[c.agg], [calcColId(id)]: { header: c.header, fn: { code: c.fn, onEmpty: true } } };
+                      }
+                      return { ...p, cols, calcs, ...(sug.merge !== undefined ? { merge: sug.merge } : {}), ...(sug.sumRow !== undefined ? { sum: sug.sumRow } : {}) };
+                    });
+                    if (sug.title) setTitle(sug.title);
+                    return {
+                      what: 'cấu hình vào hộp xuất', state: 'chưa xuất',
+                      undo: () => { updatePrefs(() => prevPrefs); setTitle(prevTitle); },
+                    };
+                  }}
+                />
+              );
+            })()}
 
             <div className="mongo-field">
               <span>Trình bày</span>
