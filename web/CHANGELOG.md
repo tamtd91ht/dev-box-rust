@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Xuất aggregations: thu gọn khung hàm + nút thêm cột tính toán ở đầu danh sách.** Khung hàm ƒ (của cột thường và
+  cột tính toán) có nút **▲ Thu gọn** ở đầu và **✓ Xong, thu gọn** ở cuối — hàm vẫn giữ, chữ đang gõ được ghi lại lúc
+  đóng; bấm ƒ ở cột để mở lại. Nút **＋ Thêm cột tính toán** giờ có cả ở đầu danh sách cột, thêm cột tiếp theo không
+  phải cuộn xuống. **Chưa kiểm trong app thật.**
+- **Dòng tổng: mặc định cộng mọi cột dạng số + nút "Chọn cột cộng" mở rộng ngay dưới tuỳ chọn** (hộp xuất
+  aggregations và hộp xuất Excel Mongo · PG · ES documents). Tick "Σ Thêm dòng tổng ở cuối bảng" là chạy luôn với mặc
+  định; bấm **▸ Chọn cột cộng** để mở danh sách cột dạng nút bật / tắt, có "↺ mặc định".
+  - Xuất aggregations: mặc định giờ là **mọi cột dạng số trừ cột nhóm** (trước chỉ cột chỉ số / doc_count — cột nối
+    dạng số chưa được cộng). Cột không phải số hiện mờ, không bấm được.
+  - Xuất Excel: cột thêm SAU khi đã bật dòng tổng cũng theo mặc định (được cộng) — trước đây cột mới bị bỏ sót.
+  - Nút Σ ở từng dòng cột vẫn còn và đồng bộ với bảng chọn. Kiểm: tsc, `check:es-aggs-join`, build. **Chưa kiểm
+    trong app thật.**
 - **Xuất Excel (MongoDB · PostgreSQL · ES documents): tuỳ chọn "Σ Thêm dòng tổng ở cuối bảng".** Cùng ý và cùng định
   dạng với dòng tổng của hộp xuất aggregations (đậm, chữ đỏ, nền xám, kẻ đậm trên dưới, nhãn "Tổng cộng" gộp các ô
   trước cột tổng đầu tiên; nằm ngoài vùng auto-filter).

@@ -373,13 +373,13 @@ export default function ColumnMapper(props: ColumnMapperProps) {
                 >⋯{nRules > 0 ? ` ${nRules}` : ''}{c.wrap ? ' ↵' : ''}</button>
                 {sumRowOn(columns) && (
                   <button
-                    className={`chip-btn${c.sum ? ' on' : ''}`}
+                    className={`chip-btn${c.sum !== false && c.path !== NO_COLUMN_PATH ? ' on' : ''}`}
                     disabled={disabled || c.path === NO_COLUMN_PATH}
-                    aria-pressed={!!c.sum}
+                    aria-pressed={c.sum !== false}
                     title={c.path === NO_COLUMN_PATH ? 'Cột STT không cộng'
-                      : c.sum ? 'Đang cộng cột này ở dòng tổng — bấm để bỏ.\nNếu cột không phải dạng số (có ô là chữ / ngày) thì tự bỏ qua khi xuất.'
+                      : c.sum !== false ? 'Đang cộng cột này ở dòng tổng — bấm để bỏ.\nNếu cột không phải dạng số (có ô là chữ / ngày) thì tự bỏ qua khi xuất.'
                         : 'Cộng cột này ở dòng tổng cuối bảng'}
-                    onClick={() => patch(c.key, { sum: !c.sum })}
+                    onClick={() => patch(c.key, { sum: c.sum === false })}
                   >Σ</button>
                 )}
                 <button

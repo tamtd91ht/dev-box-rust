@@ -65,8 +65,9 @@ function savePrefs(target: string, p: Prefs) {
 
 const PREVIEW_ROWS = 12;
 
-/** Cột này có được cộng ở dòng tổng không: người dùng chọn thì theo đó, chưa chọn thì cột số liệu có, cột nhóm / nối không. */
-const sumWanted = (c: Pick<AggColumn, 'kind'>, p?: ColPref) => p?.sum ?? (c.kind === 'metric' || c.kind === 'count' || c.kind === 'calc');
+/** Cột này có được cộng ở dòng tổng không: người dùng chọn thì theo đó; chưa chọn thì MỌI cột dạng số đều cộng, trừ cột
+ *  nhóm (khoá của bucket — cộng mã / mốc thời gian không có nghĩa). Cột không phải số bị loại ở `aggTotals`. */
+const sumWanted = (c: Pick<AggColumn, 'kind'>, p?: ColPref) => p?.sum ?? (c.kind !== 'key');
 
 const KIND_LABEL: Record<AggColumn['kind'], string> = { key: 'nhóm', count: 'doc_count', metric: 'chỉ số', join: 'nối bảng', calc: 'tính toán' };
 
@@ -117,6 +118,8 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
     [picked, tables, only],
   );
   const [openCols, setOpenCols] = useState<string | null>(null);
+  /** Đang mở bảng chọn cột của dòng tổng. */
+  const [sumOpen, setSumOpen] = useState(false);
 
   const updatePrefs = (fn: (p: Prefs) => Prefs) => {
     setPrefs((p) => { const n = fn(p); savePrefs(target, n); return n; });
@@ -310,8 +313,39 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
               <input type="checkbox" checked={!!prefs.sum} disabled={busy}
                 onChange={(e) => updatePrefs((p) => ({ ...p, sum: e.target.checked }))} />
               <b>Σ Thêm dòng tổng ở cuối bảng</b>
-              <span className="xhint">{prefs.sum ? '— mặc định cộng các cột chỉ số / doc_count; đổi bằng nút Σ ở từng cột' : '— cộng các cột dạng số, in đậm · đỏ · nền xám'}</span>
+              <span className="xhint">— cộng các cột dạng số, in đậm · đỏ · nền xám</span>
             </label>
+            {prefs.sum && (
+              <div className="xsum">
+                <button type="button" className="chip-btn xfold" aria-expanded={sumOpen} onClick={() => setSumOpen((v) => !v)}
+                  title="Mặc định cộng mọi cột dạng số (trừ cột nhóm). Mở ra để chọn đúng những cột muốn cộng.">
+                  {sumOpen ? '▾' : '▸'} Chọn cột cộng
+                  <span className="xhint"> — đang cộng {blocks.reduce((n, b) => n + Object.keys(b.totals ?? {}).length, 0)} cột{sumOpen ? '' : ' (mặc định: mọi cột dạng số)'}</span>
+                </button>
+                {sumOpen && blocks.map(({ table, columns: shown }) => (
+                  <div key={table.name} className="xsum-row">
+                    {blocks.length > 1 && <span className="xsum-name">Σ {table.name}</span>}
+                    {shown.map((sc) => {
+                      const fc = table.columns.find((tc) => tc.id === sc.id);
+                      if (!fc) return null;
+                      const numeric = aggColumnSum(table, fc) !== null;
+                      const on = numeric && sumWanted(fc, colPref(table.name, fc.id));
+                      return (
+                        <button key={sc.id} type="button" className={`chip-btn${on ? ' on' : ''}`} disabled={busy || !numeric} aria-pressed={on}
+                          title={!numeric ? 'Không phải cột dạng số — không cộng được' : on ? 'Đang cộng — bấm để bỏ' : 'Bấm để cộng cột này'}
+                          onClick={() => setColPref(table.name, fc.id, { sum: !on })}>
+                          {on ? '✓ ' : ''}{sc.header}
+                        </button>
+                      );
+                    })}
+                    <button type="button" className="ghost sm" disabled={busy} title="Về mặc định: mọi cột dạng số, trừ cột nhóm"
+                      onClick={() => updatePrefs((pp) => ({ ...pp, cols: { ...pp.cols, [table.name]: Object.fromEntries(Object.entries(pp.cols?.[table.name] ?? {}).map(([id, cp]) => { const { sum: _s, ...rest } = cp; return [id, rest]; })) } }))}>
+                      ↺ mặc định
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <AggJoinEditor joins={shownJoins} keyOptions={keyOptions} disabled={busy}
               setJoins={(next) => setJoins([...joins.filter((j) => !sel.has(aggOf(j))), ...next])}
@@ -367,8 +401,23 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                     </div>
                   )}
 
-                  {isOpen && (
+                  {isOpen && (() => {
+                    const addCalcBtn = (
+                        <button className="ghost sm" disabled={busy}
+                          title={'Chèn một cột MỚI tính từ các cột khác bằng một hàm, vd. Thành tiền = [Đơn giá] * [Số lượng].\nĐặt tên cột, chọn vị trí, viết hàm ở khung ƒ.'}
+                          onClick={() => {
+                            const id = Math.random().toString(36).slice(2, 8);
+                            const last = table.columns[table.columns.length - 1]?.id;
+                            updatePrefs((pp) => ({ ...pp, calcs: { ...pp.calcs, [table.name]: [...(pp.calcs?.[table.name] ?? []), { id, after: last }] } }));
+                            setFnOpen(`${table.name}\u0000${calcColId(id)}`);
+                          }}>
+                          ＋ Thêm cột tính toán
+                        </button>
+                    );
+                    return (
                     <div className="aggx-cols">
+                      {/* Cũng có ở đầu danh sách: thêm cột tiếp theo không phải cuộn xuống cuối. */}
+                      <div className="xrow">{addCalcBtn}</div>
                       {full.columns.flatMap((c) => {
                         // Cột nối đứng ngay sau cột khoá của nó, như trong file.
                         if (c.kind !== 'key') return [c];
@@ -464,6 +513,7 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                               others={table.columns.filter((x) => x.id !== c.id).map((x) => headerOf(table.name, x))}
                               value={p.fn}
                               onCommit={(fn) => setColPref(table.name, c.id, { fn })}
+                              onClose={() => setFnOpen(null)}
                               onRemove={() => { setColPref(table.name, c.id, { fn: undefined }); setFnOpen(null); }} />
                           )}
                           {tOpen && p.time && (
@@ -500,23 +550,15 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                         );
                       })}
                       <div className="xrow" style={{ justifyContent: 'flex-end' }}>
-                        <button className="ghost sm" disabled={busy}
-                          title={'Chèn một cột MỚI tính từ các cột khác bằng một hàm, vd. Thành tiền = [Đơn giá] * [Số lượng].\nĐặt tên cột, chọn vị trí, viết hàm ở khung ƒ.'}
-                          onClick={() => {
-                            const id = Math.random().toString(36).slice(2, 8);
-                            const last = table.columns[table.columns.length - 1]?.id;
-                            updatePrefs((pp) => ({ ...pp, calcs: { ...pp.calcs, [table.name]: [...(pp.calcs?.[table.name] ?? []), { id, after: last }] } }));
-                            setFnOpen(`${table.name}\u0000${calcColId(id)}`);
-                          }}>
-                          ＋ Thêm cột tính toán
-                        </button>
+                        {addCalcBtn}
                         <span style={{ flex: 1 }} />
                         <button className="ghost sm" disabled={busy} onClick={() => updatePrefs((p) => ({ ...p, calcs: { ...p.calcs, [table.name]: [] }, cols: { ...p.cols, [table.name]: {} } }))}>
                           ↺ Về mặc định
                         </button>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   <Preview table={table} columns={columns} merge={merge} totals={blocks.find((b) => b.table.name === table.name)?.totals} />
                   {table.notes.map((n) => <p key={n} className="xhint">ⓘ {n}</p>)}
@@ -629,7 +671,7 @@ const FN_CHIPS: Array<[string, string, string]> = [
  * Khung viết hàm của MỘT cột. Giữ chữ đang gõ ở state RIÊNG và chỉ báo lên hộp thoại sau khi ngừng gõ: báo lên từng
  * phím thì cả hộp thoại (bảng xem trước vài trăm ô, mọi khung nối) vẽ lại mỗi ký tự — ô soạn giật thấy rõ.
  */
-function ColFnPanel({ indent, colName, timed, others, value, disabled, calc, onCommit, onRemove }: {
+function ColFnPanel({ indent, colName, timed, others, value, disabled, calc, onCommit, onRemove, onClose }: {
   indent: number;
   colName: string;
   /** Cột đang bật 🕒 — `v` là chuỗi thời gian đã đổi. */
@@ -642,6 +684,8 @@ function ColFnPanel({ indent, colName, timed, others, value, disabled, calc, onC
   calc?: boolean;
   onCommit: (fn: AggColFn | undefined) => void;
   onRemove: () => void;
+  /** Thu gọn khung hàm (hàm vẫn giữ — chữ đang gõ được ghi lại lúc đóng). */
+  onClose: () => void;
 }) {
   const [code, setCode] = useState(value?.code ?? '');
   const [onEmpty, setOnEmpty] = useState(!!value?.onEmpty);
@@ -674,6 +718,7 @@ function ColFnPanel({ indent, colName, timed, others, value, disabled, calc, onC
             : <>Hàm cho cột <b>{colName}</b> — <code>v</code> là giá trị đang có của ô{timed ? ' (đã đổi sang thời gian)' : ''}; trả về giá trị mới.</>}{' '}
           Gõ vài chữ để có gợi ý hàm Java: <code>ceil</code>, <code>parseInt</code>, <code>format</code>, <code>Math.</code>, <code>v.</code>, <code>[</code>…
         </span>
+        <button className="chip-btn" onClick={onClose} title="Thu gọn khung hàm — hàm vẫn giữ nguyên; bấm ƒ ở cột để mở lại">▲ Thu gọn</button>
         <HelpTip label="?" title="Viết hàm cho cột — cách dùng" width={600}>
           <p>Hàm viết <b>kiểu Java</b>, chạy cho <b>từng ô</b> của cột này và ghi kết quả ra file thay cho giá trị cũ.</p>
           <table className="qv-syntax"><tbody>
@@ -736,6 +781,7 @@ function ColFnPanel({ indent, colName, timed, others, value, disabled, calc, onC
         <span style={{ flex: 1 }} />
         <button className="ghost sm" disabled={disabled || !code.trim()}
           onClick={() => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } onRemove(); }}>Bỏ hàm</button>
+        <button className="chip-btn on" onClick={onClose} title="Xong — thu gọn khung hàm, hàm vẫn giữ nguyên">✓ Xong, thu gọn</button>
       </div>
     </div>
   );

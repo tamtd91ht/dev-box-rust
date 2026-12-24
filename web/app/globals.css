@@ -13791,6 +13791,11 @@ textarea.aic-sk-desc { min-height: 56px; font-family: inherit; font-size: 13px; 
 /* Nút thu gọn / mở rộng một phần của hộp xuất (nối bảng): trông như tiêu đề mục, canh trái, chữ phụ mờ. */
 .xfold { align-self: flex-start; text-align: left; max-width: 100%; white-space: normal; font-weight: 600; }
 .xfold .xhint { font-weight: 400; }
+/* Bảng chọn cột của dòng tổng: mỗi cột một nút bật / tắt. */
+.xsum { display: flex; flex-direction: column; gap: 6px; padding-left: 22px; }
+.xsum-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.xsum-row .chip-btn { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xsum-name { font-size: 11.5px; color: var(--muted); font-weight: 600; }
 /* Dòng tổng ở bản xem trước — cùng ý với file: đậm, đỏ, nền xám, kẻ đậm phía trên; dính đáy khi cuộn. */
 .aggx-table tfoot .aggx-total td {
   position: sticky; bottom: 0; font-weight: 700; color: #e5484d;

@@ -138,6 +138,8 @@ export default function ExportDialog(props: ExportDialogProps) {
   const [joins, setJoins] = useState<JoinDraft[]>(() => draft?.joins ?? []);
   /** Phép nối vừa mở từ nút 🔗 / huy hiệu Σ — khung nối cuộn tới và mở sẵn. */
   const [focusJoin, setFocusJoin] = useState<string | null>(null);
+  /** Đang mở bảng chọn cột của dòng tổng. */
+  const [sumOpen, setSumOpen] = useState(false);
   /** Phần nối bảng đang thu gọn (nhớ giữa các lần mở). Có yêu cầu nhảy tới một phép nối thì tự mở ra. */
   const [joinsFolded, setJoinsFolded] = useState(() => { try { return localStorage.getItem('devbox.export.joinsFolded') === '1'; } catch { return false; } });
   useEffect(() => { if (focusJoin) setJoinsFolded(false); }, [focusJoin]);
@@ -761,10 +763,30 @@ export default function ExportDialog(props: ExportDialogProps) {
               <input type="checkbox" checked={sumRowOn(columns)} disabled={busy}
                 onChange={(e) => setColumns((cur) => setSumRow(cur, e.target.checked))} />
               <b>Σ Thêm dòng tổng ở cuối bảng</b>
-              <span className="xhint">{sumRowOn(columns)
-                ? `— đang cộng ${columns.filter((c) => c.sum).length} cột; bỏ / thêm bằng nút Σ ở từng cột, cột không phải số tự bỏ qua`
-                : '— cộng các cột dạng số, in đậm · đỏ · nền xám'}</span>
+              <span className="xhint">— cộng các cột dạng số, in đậm · đỏ · nền xám</span>
             </label>
+            {sumRowOn(columns) && (
+              <div className="xsum">
+                <button type="button" className="chip-btn xfold" aria-expanded={sumOpen} onClick={() => setSumOpen((v) => !v)}
+                  title="Mặc định cộng mọi cột dạng số. Mở ra để chọn đúng những cột muốn cộng.">
+                  {sumOpen ? '▾' : '▸'} Chọn cột cộng
+                  <span className="xhint"> — {columns.every((c) => c.sum !== false) ? 'mặc định: mọi cột dạng số' : `đã bỏ ${columns.filter((c) => c.sum === false).length} cột`}</span>
+                </button>
+                {sumOpen && (
+                  <div className="xsum-row">
+                    {normalizeColumns(columns).filter((c) => c.path.trim() && c.path.trim() !== NO_COLUMN_PATH).map((c) => (
+                      <button key={c.key} type="button" className={`chip-btn${c.sum !== false ? ' on' : ''}`} disabled={busy} aria-pressed={c.sum !== false}
+                        title={c.sum !== false ? 'Đang chọn cộng — bấm để bỏ. Nếu cột không phải dạng số thì tự bỏ qua khi xuất.' : 'Bấm để cộng cột này'}
+                        onClick={() => setColumns((cur) => cur.map((x) => (x.key === c.key ? { ...x, sum: x.sum === false } : x)))}>
+                        {c.sum !== false ? '✓ ' : ''}{c.header.trim() || prettyHeader(c.path.trim())}
+                      </button>
+                    ))}
+                    <button type="button" className="ghost sm" disabled={busy} title="Về mặc định: mọi cột dạng số"
+                      onClick={() => setColumns((cur) => setSumRow(cur, true))}>↺ mặc định</button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {allowJoin && (

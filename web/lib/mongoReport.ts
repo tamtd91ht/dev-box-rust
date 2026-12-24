@@ -68,7 +68,8 @@ export interface ReportColumn {
   /** Bổ sung dữ liệu cho ô: hàm tự viết + thêm chuỗi trái / phải — xem CellFill. */
   fill?: CellFill;
   /**
-   * Dòng tổng cuối bảng: true = cộng cột này, false = đã bật dòng tổng nhưng bỏ cột này, không khai = chưa bật.
+   * Dòng tổng cuối bảng: true = cộng cột này, false = bỏ cột này. Không cột nào khai = chưa bật dòng tổng; đã bật mà
+   * cột chưa khai (thêm sau) thì theo mặc định — được cộng.
    * Cột không phải dạng số (có ô nào là chữ / ngày) thì bị bỏ qua dù đã chọn.
    */
   sum?: boolean;
@@ -623,7 +624,9 @@ export async function buildReportXlsx(
   );
   // Dòng tổng: cộng dồn ngay lúc ghi ô (đúng giá trị ĐÃ định kiểu nằm trong file). Gặp ô khác rỗng mà không phải số
   // thì cột đó không phải dạng số → bỏ qua.
-  const sumCols = columns.map((c) => c.sum === true && c.path !== NO_COLUMN_PATH);
+  // Đã bật dòng tổng (có cột khai `sum`) thì cột CHƯA khai — thêm sau khi bật — cũng theo mặc định: được cộng.
+  const sumOn = columns.some((c) => c.sum !== undefined);
+  const sumCols = columns.map((c) => sumOn && c.sum !== false && c.path !== NO_COLUMN_PATH);
   const sums = columns.map(() => 0);
   const sumCount = columns.map(() => 0);
   const sumBad = columns.map(() => false);
