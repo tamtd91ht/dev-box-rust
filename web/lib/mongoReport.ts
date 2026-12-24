@@ -67,7 +67,16 @@ export interface ReportColumn {
   wrap?: boolean;
   /** Bổ sung dữ liệu cho ô: hàm tự viết + thêm chuỗi trái / phải — xem CellFill. */
   fill?: CellFill;
+  /**
+   * Dòng tổng cuối bảng: true = cộng cột này, false = đã bật dòng tổng nhưng bỏ cột này, không khai = chưa bật.
+   * Cột không phải dạng số (có ô nào là chữ / ngày) thì bị bỏ qua dù đã chọn.
+   */
+  sum?: boolean;
 }
+
+export const TOTAL_LABEL = 'Tổng cộng';
+/** Dòng tổng: chữ đỏ đậm, nền xám, kẻ đậm trên dưới — dùng chung cho mọi file xuất. */
+export const TOTAL_STYLE = { font: 'FFC00000', fill: 'FFD9D9D9', line: 'FF7F7F7F' } as const;
 
 /**
  * Bổ sung dữ liệu cho ô. Thứ tự xử lý một ô:
@@ -612,6 +621,13 @@ export async function buildReportXlsx(
   const widths = columns.map((c) =>
     c.path === NO_COLUMN_PATH ? Math.max(6, (c.header || 'STT').length + 2) : Math.max(10, (c.header || c.path).length + 4),
   );
+  // Dòng tổng: cộng dồn ngay lúc ghi ô (đúng giá trị ĐÃ định kiểu nằm trong file). Gặp ô khác rỗng mà không phải số
+  // thì cột đó không phải dạng số → bỏ qua.
+  const sumCols = columns.map((c) => c.sum === true && c.path !== NO_COLUMN_PATH);
+  const sums = columns.map(() => 0);
+  const sumCount = columns.map(() => 0);
+  const sumBad = columns.map(() => false);
+  const sumFmt: (string | undefined)[] = columns.map(() => undefined);
   docs.forEach((doc, r) => {
     const row = ws.getRow(4 + r);
     columns.forEach((c, i) => {
@@ -623,6 +639,11 @@ export async function buildReportXlsx(
         : applyAffix(typeCell(fnValues?.has(i) ? fnValues.get(i)![r] : columnInput(doc, c), c.format, c.sep, { unit: c.timeUnit, pattern: c.pattern, tz: c.tz }), c.fill);
       cell.value = typed.value;
       if (typed.numFmt) cell.numFmt = typed.numFmt;
+      if (sumCols[i] && typed.value !== null && typed.value !== '') {
+        if (typeof typed.value === 'number' && Number.isFinite(typed.value)) {
+          sums[i] += typed.value; sumCount[i] += 1; sumFmt[i] ??= typed.numFmt;
+        } else sumBad[i] = true;
+      }
       cell.font = { name: 'Calibri', size: 10.5 };
       cell.alignment = { vertical: 'middle', horizontal: typed.align, ...(c.wrap ? { wrapText: true } : {}) };
       cell.border = border;
@@ -634,6 +655,32 @@ export async function buildReportXlsx(
       widths[i] = Math.min(50, Math.max(widths[i], len + 2));
     });
   });
+
+  const totals = columns.map((_, i) => (sumCols[i] && !sumBad[i] && sumCount[i] > 0 ? Math.round(sums[i] * 1e6) / 1e6 : undefined));
+  const firstSum = totals.findIndex((t) => t !== undefined);
+  if (docs.length && firstSum >= 0) {
+    const tr = ws.getRow(4 + docs.length);
+    columns.forEach((_, i) => {
+      const cell = tr.getCell(i + 1);
+      const t = totals[i];
+      if (t !== undefined) {
+        cell.value = t;
+        cell.numFmt = sumFmt[i] ?? (Number.isInteger(t) ? '#,##0' : '#,##0.00##');
+        cell.alignment = { vertical: 'middle', horizontal: 'right' };
+        widths[i] = Math.min(50, Math.max(widths[i], t.toLocaleString('en-US').length + 3));
+      } else {
+        cell.value = i === 0 ? TOTAL_LABEL : '';
+        cell.alignment = { vertical: 'middle', horizontal: i === 0 ? 'left' : 'center' };
+      }
+      cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: TOTAL_STYLE.font } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: TOTAL_STYLE.fill } };
+      cell.border = { ...border, top: { style: 'medium' as const, color: { argb: TOTAL_STYLE.line } }, bottom: { style: 'medium' as const, color: { argb: TOTAL_STYLE.line } } };
+    });
+    // Nhãn "Tổng cộng" gộp các ô đứng trước cột tổng đầu tiên. Cột đầu tiên chính là cột tổng thì không có nhãn.
+    if (firstSum > 1) ws.mergeCells(4 + docs.length, 1, 4 + docs.length, firstSum);
+    if (firstSum > 0) widths[0] = Math.max(widths[0], firstSum > 1 ? 6 : TOTAL_LABEL.length + 2);
+    tr.height = 20;
+  }
 
   // A4 floor: a 2–3 column report must SPREAD to roughly a printable A4 width,
   // not shrink into a narrow strip. ~90 Excel width units ≈ A4 portrait line.

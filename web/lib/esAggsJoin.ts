@@ -224,6 +224,40 @@ export async function applyFnCols(
   return { ...table, rows };
 }
 
+/** Cột TÍNH TOÁN người dùng chèn thêm (vd. Thành tiền = [Đơn giá] * [Số lượng]). Tên cột và hàm nằm ở cấu hình cột. */
+export interface AggCalc {
+  id: string;
+  /** Đứng ngay sau cột có id này; không khai / không còn cột đó = cuối bảng. */
+  after?: string;
+}
+export const calcColId = (id: string) => `calc:${id}`;
+export const CALC_HEADER = 'Cột tính toán';
+
+/**
+ * Chèn các cột tính toán vào bảng (ô để trống — `applyFnCols` chạy hàm của chúng ngay sau đó, như mọi cột có hàm).
+ * `names`: tên hiện tại của mọi cột theo id (kể cả cột tính toán), `codes`: hàm của cột tính toán theo id cột.
+ * CẤP của cột tính toán = cấp sâu nhất trong các cột mà hàm nhắc tới qua [Tên cột] — nhờ vậy cột tính từ số liệu của
+ * nhóm cha được gộp ô và cộng tổng đúng như nhóm cha; không nhắc cột nào thì mỗi dòng một giá trị.
+ */
+export function addCalcCols(table: AggTable, calcs: AggCalc[], names: Record<string, string>, codes: Record<string, string | undefined>): AggTable {
+  if (!calcs.length) return table;
+  const columns = [...table.columns];
+  const deepest = Math.max(0, ...table.columns.map((c) => c.level));
+  const lastFor = new Map<string, string>();
+  for (const calc of calcs) {
+    const id = calcColId(calc.id);
+    if (columns.some((c) => c.id === id)) continue;
+    const code = codes[id] ?? '';
+    const used = table.columns.filter((c) => code.includes(`[${names[c.id] ?? c.header}]`));
+    const col: AggColumn = { id, header: CALC_HEADER, kind: 'calc', level: used.length ? Math.max(...used.map((c) => c.level)) : deepest };
+    const anchor = calc.after ? lastFor.get(calc.after) ?? calc.after : undefined;
+    const at = anchor ? columns.findIndex((c) => c.id === anchor) : -1;
+    if (at >= 0) columns.splice(at + 1, 0, col); else columns.push(col);
+    if (calc.after) lastFor.set(calc.after, id);
+  }
+  return { ...table, columns };
+}
+
 export interface AggJoinResult {
   tables: AggTable[];
   /** Theo id phép nối: số khoá khác nhau đã tra và số khoá tìm thấy. */

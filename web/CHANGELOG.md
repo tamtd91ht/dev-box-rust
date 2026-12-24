@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Xuất Excel (MongoDB · PostgreSQL · ES documents): tuỳ chọn "Σ Thêm dòng tổng ở cuối bảng".** Cùng ý và cùng định
+  dạng với dòng tổng của hộp xuất aggregations (đậm, chữ đỏ, nền xám, kẻ đậm trên dưới, nhãn "Tổng cộng" gộp các ô
+  trước cột tổng đầu tiên; nằm ngoài vùng auto-filter).
+  - Tick ô dưới bảng cột → **mọi cột dữ liệu** được chọn cộng (trừ STT); bỏ / thêm từng cột bằng nút **Σ** hiện ở mỗi
+    dòng cột. Cột **không phải dạng số** (có ô là chữ / ngày) tự bị bỏ qua lúc xuất; ô rỗng không tính.
+  - Tổng tính trên giá trị GHI VÀO FILE (sau đổi giá trị, hàm ƒ, định dạng) — cột tính toán cũng cộng được.
+  - Lựa chọn nằm ngay trong cột (`sum`) nên đi theo cấu hình đã lưu, bản nháp và lịch sử xuất.
+- **Xuất aggregations: cột tính toán.** Mục "Cột" có nút **＋ Thêm cột tính toán**: đặt tên, chọn vị trí ("sau cột…" /
+  cuối bảng), viết hàm từ các cột khác bằng `[Tên cột]`, vd. `[Đơn giá] * [Số lượng]`. Khung hàm có mẫu `A * B`,
+  `A + B`, `A / B`, `Math.round`, `%`. Cột tính toán chạy cùng bộ máy với hàm ƒ, cộng được ở dòng tổng (mặc định có),
+  tắt / đổi tên / xoá như cột thường. Cấp của nó = cấp sâu nhất của các cột hàm nhắc tới → gộp ô và cộng tổng đúng.
+  (Hộp xuất Excel của Mongo / PG đã có sẵn "cột tính toán" từ trước.)
+- **Nút thu gọn / mở rộng phần "Nối bảng"** ở hộp xuất aggregations và hộp xuất Excel: thu lại còn một dòng (số phép
+  nối, bao nhiêu đã nối, cảnh báo nếu có), khai báo và kết quả giữ nguyên; trạng thái được nhớ. Bấm 🔗 ở một cột thì
+  phần nối tự mở ra.
+  - Kiểm: `npm run check:es-aggs-join` (tổng + đọc lại file .xlsx của cả hai kiểu xuất, cột tính toán), tsc, build.
+    **Chưa kiểm trong app thật.**
 - **Xuất aggregations (Elasticsearch): tuỳ chọn "Σ Thêm dòng tổng ở cuối bảng".** Bật thì mỗi bảng có thêm MỘT dòng
   cuối cộng các cột dạng số.
   - **Chọn cột**: nút **Σ** ở từng cột (mục "Cột"). Mặc định cộng cột chỉ số / doc_count, không cộng cột nhóm và cột

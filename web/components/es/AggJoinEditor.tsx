@@ -43,9 +43,21 @@ export default function AggJoinEditor({ joins, setJoins, keyOptions, stats, skip
   };
   /** Field của bảng nối từng phép nối — để phép nối CON gợi ý field làm khoá. */
   const [fieldsOf, setFieldsOf] = useState<Record<string, SuggestOption[]>>({});
+  /** Thu gọn cả phần nối bảng (nhớ giữa các lần mở) — khai báo và kết quả nối vẫn giữ nguyên, chỉ ẩn khỏi màn hình. */
+  const [folded, setFolded] = useState(() => { try { return localStorage.getItem('devbox.es.aggjoin.folded') === '1'; } catch { return false; } });
+  const toggle = () => { const v = !folded; setFolded(v); try { localStorage.setItem('devbox.es.aggjoin.folded', v ? '1' : '0'); } catch { /* không nhớ được thì thôi */ } };
+  const found = joins.filter((j) => stats[j.id]).length;
+  const bad = joins.filter((j) => skipped[j.id]).length;
   return (
     <div className="mongo-field">
-      <span>Nối bảng — lấy thêm cột từ bảng khác theo một cột nhóm (vd. tenantId → email, nation, agency của tenant)</span>
+      <button type="button" className="chip-btn xfold" aria-expanded={!folded} onClick={toggle}
+        title={folded ? 'Mở lại phần nối bảng' : 'Thu gọn phần nối bảng để nhường chỗ cho bản xem trước (khai báo vẫn giữ nguyên)'}>
+        {folded ? '▸' : '▾'} Nối bảng{joins.length ? ` (${joins.length})` : ''}
+        {folded && joins.length > 0 && <span className="xhint"> — {found}/{joins.length} đã nối{bad ? ` · ⚠ ${bad} chưa dùng được` : ''}{busy ? ' · đang tra…' : ''}</span>}
+        {!folded && <span className="xhint"> — lấy thêm cột từ bảng khác theo một cột nhóm (vd. tenantId → email, nation, agency của tenant)</span>}
+      </button>
+      {folded && error && <span className="xerr">{error}</span>}
+      <div style={folded ? { display: 'none' } : { display: 'contents' }}>
       {joins.map((j) => (
         <JoinBox key={j.id} j={j} all={joins} keyOptions={keyOptions} disabled={disabled}
           stat={stats[j.id]} skipped={skipped[j.id]} parentFields={j.parent ? fieldsOf[j.parent] ?? [] : []}
@@ -62,6 +74,7 @@ export default function AggJoinEditor({ joins, setJoins, keyOptions, stats, skip
         {busy && <span className="xhint"><span className="spinner" aria-hidden /> {note ?? 'Đang tra bảng nối…'}</span>}
       </div>
       {error && <span className="xerr">{error}</span>}
+      </div>
     </div>
   );
 }

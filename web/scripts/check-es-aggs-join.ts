@@ -214,5 +214,78 @@ const fetch = async (jn: AggJoin, keys: unknown[], ctx: { tops: string[] }) => {
     assert.equal((await read({})).rowCount, 8, 'không cột nào cộng được → không có dòng tổng');
   }
 
+  // ── Cột tính toán: Thành tiền = [Đơn giá] * [Số lượng] ──
+  {
+    const { addCalcCols, calcColId } = await import('../lib/esAggsJoin');
+    const { aggTotals } = await import('../lib/esAggsXlsx');
+    const base = {
+      name: 'byItem', levels: 3, notes: [],
+      columns: [
+        { id: 'g', header: 'Nhóm', kind: 'key' as const, level: 1 },
+        { id: 'gt', header: 'Phí nhóm', kind: 'metric' as const, level: 1 },
+        { id: 'p', header: 'Đơn giá', kind: 'metric' as const, level: 2 },
+        { id: 'q', header: 'Số lượng', kind: 'metric' as const, level: 2 },
+      ],
+      rows: [
+        { cells: { g: 'A', gt: 10, p: 1000, q: 3 }, groups: [0, 1, 11] },
+        { cells: { g: 'A', gt: 10, p: 250.5, q: 2 }, groups: [0, 1, 12] },
+        { cells: { g: 'B', gt: 7, p: 40, q: null }, groups: [0, 2, 21] },
+      ],
+    };
+    const names = { g: 'Nhóm', gt: 'Phí nhóm', p: 'Đơn giá', q: 'Số lượng', [calcColId('c1')]: 'Thành tiền', [calcColId('c2')]: 'Phí x2', [calcColId('c3')]: 'Cuối' };
+    const codes = { [calcColId('c1')]: '[Đơn giá] * [Số lượng]', [calcColId('c2')]: '[Phí nhóm] * 2', [calcColId('c3')]: undefined };
+    const ct = addCalcCols(base, [{ id: 'c1', after: 'q' }, { id: 'c2', after: 'gt' }, { id: 'c3', after: 'khong_co' }], names, codes);
+    assert.deepEqual(ct.columns.map((c) => c.id), ['g', 'gt', 'calc:c2', 'p', 'q', 'calc:c1', 'calc:c3'], 'chèn đúng vị trí; cột neo không còn → cuối bảng');
+    assert.deepEqual(ct.columns.filter((c) => c.kind === 'calc').map((c) => c.level), [1, 2, 2], 'cấp = cấp sâu nhất của cột được nhắc tới');
+    assert.equal(addCalcCols(base, [], names, codes), base, 'không có cột tính toán → nguyên bảng');
+    const done = await applyFnCols(ct, names, Object.fromEntries(Object.entries(codes).map(([id, code]) => [id, code ? { code, onEmpty: true } : undefined])), runCellFnJob);
+    assert.deepEqual(done.rows.map((r) => r.cells['calc:c1']), [3000, 501, 0], 'A * B từng dòng (ô rỗng coi như 0, như JS)');
+    assert.deepEqual(done.rows.map((r) => r.cells['calc:c2']), [20, 20, 14]);
+    assert.deepEqual(aggTotals(done, ['calc:c1', 'calc:c2']), { 'calc:c1': 3501, 'calc:c2': 34 }, 'cột tính từ nhóm cha chỉ cộng một lần mỗi nhóm (20 + 14)');
+  }
+
+  // ── Dòng tổng của hộp xuất Excel dùng chung (Mongo · PG · ES documents) ──
+  {
+    const { buildReportXlsx, TOTAL_LABEL, NO_COLUMN_PATH } = await import('../lib/mongoReport');
+    const { setSumRow, sumRowOn, toReportColumns } = await import('../components/export/ColumnMapper');
+    const ExcelJS = (await import('exceljs')).default;
+    const docs = [{ name: 'a', price: 1000, qty: 3, code: 'x1' }, { name: 'b', price: 250.5, qty: null, code: 7 }, { name: 'c', price: 40, qty: 2, code: 9 }];
+    const cols: Array<import('../components/export/ColumnMapper').ColumnDraft> = [
+      { key: 0, header: 'STT', path: NO_COLUMN_PATH, format: 'auto' as const },
+      { key: 1, header: 'Tên', path: 'name', format: 'auto' as const },
+      { key: 2, header: 'Đơn giá', path: 'price', format: 'auto' as const },
+      { key: 3, header: 'Số lượng', path: 'qty', format: 'auto' as const },
+      { key: 4, header: 'Mã', path: 'code', format: 'auto' as const },
+    ];
+    assert.equal(sumRowOn(cols), false);
+    const on = setSumRow(cols, true);
+    assert.deepEqual(on.map((c) => c.sum), [undefined, true, true, true, true], 'bật: mọi cột dữ liệu, trừ STT');
+    assert.equal(sumRowOn(on), true);
+    assert.equal(sumRowOn(setSumRow(on, false)), false, 'tắt: xoá hẳn lựa chọn');
+    const picked = on.map((c) => (c.path === 'qty' ? { ...c, sum: false } : c));
+    assert.deepEqual(toReportColumns(picked).map((c) => c.sum), [undefined, true, true, false, true], 'giữ cả lựa chọn "bỏ cột này"');
+    const read = async (columns: typeof cols) => {
+      const blob = await buildReportXlsx({ title: 'T', target: 'db.c', rowCount: docs.length }, toReportColumns(columns), docs);
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(await blob.arrayBuffer());
+      return wb.worksheets[0];
+    };
+    const ws = await read(picked); // tiêu đề 1-2, header 3, dữ liệu 4-6, tổng 7
+    assert.equal(ws.rowCount, 7);
+    const last = ws.getRow(7);
+    assert.equal(last.getCell(1).value, TOTAL_LABEL);
+    assert.equal(last.getCell(1).isMerged && last.getCell(2).isMerged, true, 'nhãn gộp STT + Tên');
+    assert.equal(last.getCell(3).value, 1290.5, 'cộng cột số');
+    assert.equal(last.getCell(4).value ?? '', '', 'cột bị bỏ chọn');
+    assert.equal(last.getCell(5).value ?? '', '', 'cột lẫn chữ ("x1") không phải dạng số → bỏ qua');
+    for (const k of [1, 3, 5]) {
+      assert.equal(last.getCell(k).font?.bold, true);
+      assert.equal(last.getCell(k).font?.color?.argb, 'FFC00000');
+      assert.equal((last.getCell(k).fill as { fgColor?: { argb?: string } }).fgColor?.argb, 'FFD9D9D9');
+    }
+    assert.equal((await read(cols)).rowCount, 6, 'không bật → không có dòng tổng');
+    assert.equal((await read(setSumRow(cols, true).map((c) => (c.path === 'price' ? { ...c, sum: false } : c)))).getRow(7).getCell(4).value, 5, 'ô rỗng không tính');
+  }
+
   console.log('check-es-aggs-join: OK');
 })().catch((e) => { console.error(e); process.exit(1); });

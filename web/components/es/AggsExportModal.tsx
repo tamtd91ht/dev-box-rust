@@ -19,7 +19,7 @@ import { aggColumnSum, aggTotals, buildAggsXlsx, TOTAL_LABEL, type AggExportBloc
 import { reportFilename } from '@/lib/mongoReport';
 import { pickSaveTarget } from '@/lib/saveFile';
 import { fmtCount } from '@/lib/es';
-import { aggJoinProblem, applyAggJoins, applyFnCols, applyTimeCols, joinRoot, timeCell, type AggColFn, type AggJoin, type AggJoinCache, type AggJoinResult } from '@/lib/esAggsJoin';
+import { aggJoinProblem, applyAggJoins, addCalcCols, calcColId, CALC_HEADER, applyFnCols, type AggCalc, applyTimeCols, joinRoot, timeCell, type AggColFn, type AggJoin, type AggJoinCache, type AggJoinResult } from '@/lib/esAggsJoin';
 import AggJoinEditor, { type AggKeyOption } from './AggJoinEditor';
 import SuggestInput from '../SuggestInput';
 import CellFnEditor, { type CellFnEditorHandle } from '../export/CellFnEditor';
@@ -53,7 +53,7 @@ interface ColPref {
   /** Có cộng cột này ở dòng tổng không — bỏ trống = mặc định theo loại cột (chỉ số / doc_count: có). */
   sum?: boolean;
 }
-interface Prefs { merge?: boolean; /** Thêm dòng tổng ở cuối mỗi bảng. */ sum?: boolean; cols?: Record<string, Record<string, ColPref>>; joins?: AggJoin[] }
+interface Prefs { /** Cột tính toán chèn thêm, theo tên agg. */ calcs?: Record<string, AggCalc[]>; merge?: boolean; /** Thêm dòng tổng ở cuối mỗi bảng. */ sum?: boolean; cols?: Record<string, Record<string, ColPref>>; joins?: AggJoin[] }
 
 const PREF_KEY = (target: string) => `es-aggs-export:${target}`;
 function loadPrefs(target: string): Prefs {
@@ -66,9 +66,9 @@ function savePrefs(target: string, p: Prefs) {
 const PREVIEW_ROWS = 12;
 
 /** Cột này có được cộng ở dòng tổng không: người dùng chọn thì theo đó, chưa chọn thì cột số liệu có, cột nhóm / nối không. */
-const sumWanted = (c: Pick<AggColumn, 'kind'>, p?: ColPref) => p?.sum ?? (c.kind === 'metric' || c.kind === 'count');
+const sumWanted = (c: Pick<AggColumn, 'kind'>, p?: ColPref) => p?.sum ?? (c.kind === 'metric' || c.kind === 'count' || c.kind === 'calc');
 
-const KIND_LABEL: Record<AggColumn['kind'], string> = { key: 'nhóm', count: 'doc_count', metric: 'chỉ số', join: 'nối bảng' };
+const KIND_LABEL: Record<AggColumn['kind'], string> = { key: 'nhóm', count: 'doc_count', metric: 'chỉ số', join: 'nối bảng', calc: 'tính toán' };
 
 function fmtCell(v: unknown): string {
   if (v === null || v === undefined) return '';
@@ -182,10 +182,17 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
   const [fnOpen, setFnOpen] = useState<string | null>(null);
   const headerOf = (agg: string, c: AggColumn) => prefs.cols?.[agg]?.[c.id]?.header?.trim() || c.header;
   /** Bảng sau nối + đổi thời gian — đầu vào của các hàm. */
-  const timed = useMemo(() => outTables
+  const timedRaw = useMemo(() => outTables
     .filter((t) => sel.has(t.name))
     .map((t) => applyTimeCols(t, Object.fromEntries(Object.entries(prefs.cols?.[t.name] ?? {}).map(([id, p]) => [id, p.time])))),
   [outTables, sel, prefs.cols]);
+  /** + các cột tính toán (ô còn trống — hàm của chúng chạy cùng lượt với hàm của các cột khác). */
+  const timed = useMemo(() => timedRaw.map((t) => {
+    const cp = prefs.cols?.[t.name] ?? {};
+    return addCalcCols(t, prefs.calcs?.[t.name] ?? [],
+      Object.fromEntries(t.columns.map((c) => [c.id, cp[c.id]?.header?.trim() || c.header])),
+      Object.fromEntries(Object.entries(cp).map(([id, p]) => [id, p.fn?.code])));
+  }), [timedRaw, prefs.cols, prefs.calcs]);
   const hasFn = useMemo(() => timed.some((t) => t.columns.some((c) => { const p = prefs.cols?.[t.name]?.[c.id]; return !p?.off && !!p?.fn?.code.trim(); })), [timed, prefs.cols]);
   /** Kết quả chạy hàm của ĐÚNG `timed` hiện tại (`base` để nhận ra kết quả đã cũ). */
   const [fnRes, setFnRes] = useState<{ base: AggTable[]; tables: AggTable[] } | null>(null);
@@ -199,7 +206,8 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
       Promise.all(timed.map((t) => applyFnCols(
         t,
         Object.fromEntries(t.columns.map((c) => [c.id, prefs.cols?.[t.name]?.[c.id]?.header?.trim() || c.header])),
-        Object.fromEntries(t.columns.map((c) => { const p = prefs.cols?.[t.name]?.[c.id]; return [c.id, p?.off ? undefined : p?.fn]; })),
+        // Cột tính toán không có giá trị gốc → hàm của nó luôn chạy (kể cả "ô trống").
+        Object.fromEntries(t.columns.map((c) => { const p = prefs.cols?.[t.name]?.[c.id]; return [c.id, p?.off || !p?.fn ? undefined : c.kind === 'calc' ? { ...p.fn, onEmpty: true } : p.fn]; })),
         (job) => runCellFns(job),
       )))
         .then((tables) => { if (alive) setFnRes({ base: timed, tables }); })
@@ -368,7 +376,18 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                         const extra: AggColumn[] = [];
                         for (let k = at + 1; at >= 0 && k < table.columns.length && table.columns[k].kind === 'join'; k++) extra.push(table.columns[k]);
                         return [c, ...extra];
-                      }).map((c) => {
+                      }).reduce<AggColumn[]>((list, c, _i, src) => {
+                        // Lượt đầu: chép danh sách gốc; cột tính toán được chèn ở dưới (sau cột đứng ngay trước nó trong bảng).
+                        if (list.length === 0) {
+                          list.push(...src);
+                          table.columns.forEach((tc, k) => {
+                            if (tc.kind !== 'calc') return;
+                            const prev = k > 0 ? list.findIndex((x) => x.id === table.columns[k - 1].id) : -1;
+                            if (prev >= 0) list.splice(prev + 1, 0, tc); else list.push(tc);
+                          });
+                        }
+                        return list;
+                      }, []).map((c) => {
                         const p = colPref(table.name, c.id);
                         const isGroup = c.kind === 'key';
                         // Nằm dưới một nhóm đã bỏ (không tính chính cột nhóm đó — nó là công tắc bật lại).
@@ -394,7 +413,7 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                             <input className="input" value={p.header ?? header} disabled={busy || p.off || gone}
                               placeholder={header}
                               onChange={(e) => setColPref(table.name, c.id, { header: e.target.value })} />
-                            <button className={`chip-btn${p.time ? ' on' : ''}`} disabled={busy || p.off || gone} aria-expanded={tOpen}
+                            <button className={`chip-btn${p.time ? ' on' : ''}`} disabled={busy || p.off || gone || c.kind === 'calc'} aria-expanded={tOpen}
                               title={p.time ? `Đang đổi sang thời gian: ${p.time.pattern || DEFAULT_TIME_PATTERN} — bấm để sửa` : 'Đổi giá trị cột sang thời gian theo pattern (vd. 1788220800000 → 09/2026)'}
                               onClick={() => {
                                 if (!p.time) setColPref(table.name, c.id, { time: { unit: 'auto', pattern: DEFAULT_TIME_PATTERN } });
@@ -415,11 +434,33 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                               );
                             })()}
                             <span className={`aggx-kind ${c.kind}`}>{KIND_LABEL[c.kind]}{c.level > 0 ? ` · cấp ${c.level}` : ''}</span>
+                            {c.kind === 'calc' && (() => {
+                              const cid = c.id.slice('calc:'.length);
+                              const mine = prefs.calcs?.[table.name] ?? [];
+                              const setCalcs = (next: AggCalc[]) => updatePrefs((pp) => ({ ...pp, calcs: { ...pp.calcs, [table.name]: next } }));
+                              return (
+                                <>
+                                  <select className="input" style={{ flex: '0 1 170px', minWidth: 0 }} disabled={busy}
+                                    title="Vị trí của cột tính toán trong file: đứng ngay sau cột nào"
+                                    value={mine.find((x) => x.id === cid)?.after ?? ''}
+                                    onChange={(e) => setCalcs(mine.map((x) => (x.id === cid ? { ...x, after: e.target.value || undefined } : x)))}>
+                                    <option value="">ở cuối bảng</option>
+                                    {table.columns.filter((x) => x.kind !== 'calc').map((x) => <option key={x.id} value={x.id}>sau: {headerOf(table.name, x)}</option>)}
+                                  </select>
+                                  <button className="chip-btn" disabled={busy} title="Xoá cột tính toán này"
+                                    onClick={() => {
+                                      setCalcs(mine.filter((x) => x.id !== cid));
+                                      updatePrefs((pp) => { const cols = { ...pp.cols?.[table.name] }; delete cols[c.id]; return { ...pp, cols: { ...pp.cols, [table.name]: cols } }; });
+                                      if (fOpen) setFnOpen(null);
+                                    }}>✕</button>
+                                </>
+                              );
+                            })()}
                           </div>
                           {fOpen && (
                             <ColFnPanel
                               indent={6 + Math.max(0, c.level - 1) * 14 + 24}
-                              colName={headerOf(table.name, c)} timed={!!p.time} disabled={busy}
+                              colName={headerOf(table.name, c)} timed={!!p.time} disabled={busy} calc={c.kind === 'calc'}
                               others={table.columns.filter((x) => x.id !== c.id).map((x) => headerOf(table.name, x))}
                               value={p.fn}
                               onCommit={(fn) => setColPref(table.name, c.id, { fn })}
@@ -459,7 +500,18 @@ export default function AggsExportModal({ target, aggs: initial, loadFull, only,
                         );
                       })}
                       <div className="xrow" style={{ justifyContent: 'flex-end' }}>
-                        <button className="ghost sm" disabled={busy} onClick={() => updatePrefs((p) => ({ ...p, cols: { ...p.cols, [table.name]: {} } }))}>
+                        <button className="ghost sm" disabled={busy}
+                          title={'Chèn một cột MỚI tính từ các cột khác bằng một hàm, vd. Thành tiền = [Đơn giá] * [Số lượng].\nĐặt tên cột, chọn vị trí, viết hàm ở khung ƒ.'}
+                          onClick={() => {
+                            const id = Math.random().toString(36).slice(2, 8);
+                            const last = table.columns[table.columns.length - 1]?.id;
+                            updatePrefs((pp) => ({ ...pp, calcs: { ...pp.calcs, [table.name]: [...(pp.calcs?.[table.name] ?? []), { id, after: last }] } }));
+                            setFnOpen(`${table.name}\u0000${calcColId(id)}`);
+                          }}>
+                          ＋ Thêm cột tính toán
+                        </button>
+                        <span style={{ flex: 1 }} />
+                        <button className="ghost sm" disabled={busy} onClick={() => updatePrefs((p) => ({ ...p, calcs: { ...p.calcs, [table.name]: [] }, cols: { ...p.cols, [table.name]: {} } }))}>
                           ↺ Về mặc định
                         </button>
                       </div>
@@ -577,7 +629,7 @@ const FN_CHIPS: Array<[string, string, string]> = [
  * Khung viết hàm của MỘT cột. Giữ chữ đang gõ ở state RIÊNG và chỉ báo lên hộp thoại sau khi ngừng gõ: báo lên từng
  * phím thì cả hộp thoại (bảng xem trước vài trăm ô, mọi khung nối) vẽ lại mỗi ký tự — ô soạn giật thấy rõ.
  */
-function ColFnPanel({ indent, colName, timed, others, value, disabled, onCommit, onRemove }: {
+function ColFnPanel({ indent, colName, timed, others, value, disabled, calc, onCommit, onRemove }: {
   indent: number;
   colName: string;
   /** Cột đang bật 🕒 — `v` là chuỗi thời gian đã đổi. */
@@ -586,6 +638,8 @@ function ColFnPanel({ indent, colName, timed, others, value, disabled, onCommit,
   others: string[];
   value?: AggColFn;
   disabled?: boolean;
+  /** Cột TÍNH TOÁN: không có giá trị gốc (`v` rỗng) — hàm viết bằng [Tên cột] của các cột khác. */
+  calc?: boolean;
   onCommit: (fn: AggColFn | undefined) => void;
   onRemove: () => void;
 }) {
@@ -615,7 +669,9 @@ function ColFnPanel({ indent, colName, timed, others, value, disabled, onCommit,
     <div className="aggx-fn" style={{ marginLeft: indent }}>
       <div className="xrow">
         <span className="xhint" style={{ flex: 1, minWidth: 0 }}>
-          Hàm cho cột <b>{colName}</b> — <code>v</code> là giá trị đang có của ô{timed ? ' (đã đổi sang thời gian)' : ''}; trả về giá trị mới.
+          {calc
+            ? <>Cột tính toán <b>{colName}</b> — viết hàm từ các cột khác bằng <code>[Tên cột]</code>, vd. <code>[Đơn giá] * [Số lượng]</code>. Gõ <code>[</code> để chọn cột.</>
+            : <>Hàm cho cột <b>{colName}</b> — <code>v</code> là giá trị đang có của ô{timed ? ' (đã đổi sang thời gian)' : ''}; trả về giá trị mới.</>}{' '}
           Gõ vài chữ để có gợi ý hàm Java: <code>ceil</code>, <code>parseInt</code>, <code>format</code>, <code>Math.</code>, <code>v.</code>, <code>[</code>…
         </span>
         <HelpTip label="?" title="Viết hàm cho cột — cách dùng" width={600}>
@@ -649,7 +705,17 @@ function ColFnPanel({ indent, colName, timed, others, value, disabled, onCommit,
         </HelpTip>
       </div>
       <div className="export-fill-samples">
-        {FN_CHIPS.map(([label, snippet, hint]) => (
+        {(calc
+          ? [
+            ...(others.length >= 2 ? [
+              ['A * B', `[${others[others.length - 2]}] * [${others[others.length - 1]}]`, 'nhân hai cột (vd. đơn giá × số lượng)'],
+              ['A + B', `[${others[others.length - 2]}] + [${others[others.length - 1]}]`, 'cộng hai cột'],
+              ['A / B', `[${others[others.length - 1]}] == 0 ? null : [${others[others.length - 2]}] / [${others[others.length - 1]}]`, 'chia hai cột, tránh chia cho 0'],
+              ['Math.round', `Math.round([${others[others.length - 2]}] * [${others[others.length - 1]}])`, 'nhân rồi làm tròn'],
+              ['%', `String.format("%.1f%%", [${others[others.length - 2]}] * 100.0 / [${others[others.length - 1]}])`, 'tỉ lệ phần trăm (ra chữ, không cộng tổng được)'],
+            ] as Array<[string, string, string]> : []),
+          ]
+          : FN_CHIPS).map(([label, snippet, hint]) => (
           <button key={label} className="chip-btn" disabled={disabled} title={`${snippet}\n${hint}`}
             onClick={() => {
               // Ô đang trống thì điền nguyên mẫu; đã có chữ thì chèn vào chỗ con trỏ.
@@ -662,7 +728,7 @@ function ColFnPanel({ indent, colName, timed, others, value, disabled, onCommit,
         onChange={(next) => { setCode(next); schedule(); }}
         placeholder={'vd.  Math.ceil(num(v) / 60.0)\nhoặc:  if (num(v) > 1000) return "Cao";\n       return "Thấp";\n\nBấm một mẫu ở trên, hoặc gõ vài chữ để có gợi ý'} />
       <div className="xrow">
-        <label className="xchk" title="Mặc định ô trống được giữ nguyên, hàm không chạy. Bật khi hàm cần xử lý cả ô trống (vd. ghi “-”).">
+        <label className="xchk" style={calc ? { display: 'none' } : undefined} title="Mặc định ô trống được giữ nguyên, hàm không chạy. Bật khi hàm cần xử lý cả ô trống (vd. ghi “-”).">
           <input type="checkbox" checked={onEmpty} disabled={disabled || !code.trim()}
             onChange={(e) => { setOnEmpty(e.target.checked); latest.current.onEmpty = e.target.checked; flush(); }} />
           Chạy cả với ô trống

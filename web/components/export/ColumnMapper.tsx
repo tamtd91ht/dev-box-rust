@@ -130,12 +130,27 @@ export function hasDataColumn(columns: ColumnDraft[]): boolean {
   return columns.some((c) => c.path.trim() && c.path.trim() !== NO_COLUMN_PATH && (c.path !== COMPUTED_PATH || !!c.fill?.fn?.trim()));
 }
 
+/** Đang bật dòng tổng? — có cột nào đã khai `sum` (true hoặc false). */
+export function sumRowOn(columns: Pick<ReportColumn, 'sum'>[]): boolean {
+  return columns.some((c) => c.sum !== undefined);
+}
+/**
+ * Bật / tắt dòng tổng. Bật: mọi cột dữ liệu được chọn cộng (cột không phải số tự bị bỏ qua lúc xuất), bỏ bớt bằng nút
+ * Σ ở từng cột. Tắt: xoá hẳn lựa chọn.
+ */
+export function setSumRow<T extends ReportColumn>(columns: T[], on: boolean): T[] {
+  return columns.map((c) => {
+    const { sum: _s, ...rest } = c;
+    return (on && c.path.trim() !== NO_COLUMN_PATH ? { ...rest, sum: true } : rest) as T;
+  });
+}
+
 /** Draft → ReportColumn sạch để đưa vào buildReportXlsx. */
 export function toReportColumns(columns: ColumnDraft[]): ReportColumn[] {
   return normalizeColumns(columns)
     // Cột tính toán chưa viết hàm thì chưa có gì để ghi — bỏ.
     .filter((c) => c.path.trim() && (c.path !== COMPUTED_PATH || !!c.fill?.fn?.trim()))
-    .map(({ header, path, format, sep, map, timeUnit, pattern, tz, wrap, fill }) => ({
+    .map(({ header, path, format, sep, map, timeUnit, pattern, tz, wrap, fill, sum }) => ({
       header: header.trim() || (path === COMPUTED_PATH ? 'Cột tính toán' : path.trim()),
       path: path.trim(),
       format,
@@ -151,6 +166,8 @@ export function toReportColumns(columns: ColumnDraft[]): ReportColumn[] {
         ? { map: { rules: map.rules.filter((r) => r.when.trim() !== '' || r.to !== ''), fallback: map.fallback } }
         : {}),
       ...(wrap ? { wrap: true } : {}),
+      // Dòng tổng: giữ cả `false` (đã bật dòng tổng nhưng bỏ cột này); STT không bao giờ cộng.
+      ...(sum !== undefined && path.trim() !== NO_COLUMN_PATH ? { sum } : {}),
       // Bổ sung dữ liệu: giữ nguyên chuỗi trái/phải (khoảng trắng có nghĩa), bỏ phần trống.
       ...(hasFill(fill) && fill
         ? { fill: { ...(fill.prefix ? { prefix: fill.prefix } : {}), ...(fill.suffix ? { suffix: fill.suffix } : {}), ...(fill.fn?.trim() ? { fn: fill.fn } : {}), ...(fill.onEmpty ? { onEmpty: true } : {}) } }
@@ -354,6 +371,17 @@ export default function ColumnMapper(props: ColumnMapperProps) {
                   ].filter(Boolean).join('\n')}
                   onClick={() => setOpenMap((k) => (k === c.key ? null : c.key))}
                 >⋯{nRules > 0 ? ` ${nRules}` : ''}{c.wrap ? ' ↵' : ''}</button>
+                {sumRowOn(columns) && (
+                  <button
+                    className={`chip-btn${c.sum ? ' on' : ''}`}
+                    disabled={disabled || c.path === NO_COLUMN_PATH}
+                    aria-pressed={!!c.sum}
+                    title={c.path === NO_COLUMN_PATH ? 'Cột STT không cộng'
+                      : c.sum ? 'Đang cộng cột này ở dòng tổng — bấm để bỏ.\nNếu cột không phải dạng số (có ô là chữ / ngày) thì tự bỏ qua khi xuất.'
+                        : 'Cộng cột này ở dòng tổng cuối bảng'}
+                    onClick={() => patch(c.key, { sum: !c.sum })}
+                  >Σ</button>
+                )}
                 <button
                   className={`chip-btn export-fillbtn${hasFill(c.fill) ? ' on' : ''}`}
                   disabled={disabled || c.path === NO_COLUMN_PATH}

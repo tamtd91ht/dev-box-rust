@@ -4,6 +4,9 @@
 // Kiểu dáng (màu, font, khổ in) theo buildReportXlsx của lib/mongoReport để các file xuất trông như một bộ.
 
 import { mergeRuns, type AggColumn, type AggTable } from './esAggsFlatten';
+import { TOTAL_LABEL, TOTAL_STYLE } from './mongoReport';
+
+export { TOTAL_LABEL };
 
 export interface AggExportBlock {
   table: AggTable;
@@ -13,7 +16,6 @@ export interface AggExportBlock {
   totals?: Record<string, number>;
 }
 
-export const TOTAL_LABEL = 'Tổng cộng';
 
 /**
  * Tổng của một cột, hoặc null nếu cột KHÔNG phải dạng số (có ô nào khác rỗng mà không phải số, hoặc toàn ô rỗng).
@@ -62,9 +64,9 @@ const C_BLOCK_FONT = 'FF1F6F8B';
 const C_BAND_FILL = 'FFF3F7F9';
 const C_BORDER = 'FFD5DEE2';
 const C_NOTE_FONT = 'FF8A6D3B';
-const C_TOTAL_FONT = 'FFC00000';
-const C_TOTAL_FILL = 'FFD9D9D9';
-const C_TOTAL_LINE = 'FF7F7F7F';
+const C_TOTAL_FONT = TOTAL_STYLE.font;
+const C_TOTAL_FILL = TOTAL_STYLE.fill;
+const C_TOTAL_LINE = TOTAL_STYLE.line;
 
 const NUMFMT_INT = '#,##0';
 const NUMFMT_DEC = '#,##0.00##';

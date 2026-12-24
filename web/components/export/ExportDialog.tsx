@@ -35,7 +35,7 @@ import {
   type MongoExportConfig,
 } from '@/lib/mongoExportConfigs';
 import ConfigPicker, { type DraftSummary } from './ConfigPicker';
-import ColumnMapper, { FnOverlayContext, effectivePath, normalizeColumns, fieldExpr, hasDataColumn, initialColumns, prettyHeader, toReportColumns, type ColumnDraft } from './ColumnMapper';
+import ColumnMapper, { FnOverlayContext, effectivePath, normalizeColumns, fieldExpr, hasDataColumn, initialColumns, prettyHeader, toReportColumns, sumRowOn, setSumRow, type ColumnDraft } from './ColumnMapper';
 import ConfirmExportModal from './ConfirmExportModal';
 import SuggestInput, { type SuggestOption } from '../SuggestInput';
 
@@ -138,6 +138,9 @@ export default function ExportDialog(props: ExportDialogProps) {
   const [joins, setJoins] = useState<JoinDraft[]>(() => draft?.joins ?? []);
   /** Phép nối vừa mở từ nút 🔗 / huy hiệu Σ — khung nối cuộn tới và mở sẵn. */
   const [focusJoin, setFocusJoin] = useState<string | null>(null);
+  /** Phần nối bảng đang thu gọn (nhớ giữa các lần mở). Có yêu cầu nhảy tới một phép nối thì tự mở ra. */
+  const [joinsFolded, setJoinsFolded] = useState(() => { try { return localStorage.getItem('devbox.export.joinsFolded') === '1'; } catch { return false; } });
+  useEffect(() => { if (focusJoin) setJoinsFolded(false); }, [focusJoin]);
 
   // Ghi bản nháp (trễ 400ms) mỗi khi đổi tiêu đề / cột / tách dòng / phép nối; đóng hộp giữa chừng thì ghi nốt.
   const draftRef = useRef<Parameters<typeof saveExportDraft>[2] | null>(null);
@@ -752,13 +755,32 @@ export default function ExportDialog(props: ExportDialogProps) {
               statAliases={statAliases}
               onOpenStats={openStats}
             />
+            <label className="xchk" title={'Thêm MỘT dòng ở cuối bảng, cộng các cột dạng số: in đậm, chữ đỏ, nền xám.\n'
+              + 'Bật là chọn mọi cột; bỏ bớt bằng nút Σ ở từng cột. Cột không phải dạng số (có ô là chữ / ngày) thì tự bỏ qua.\n'
+              + 'Tổng tính trên giá trị ghi vào file (sau đổi giá trị, hàm ƒ, định dạng).'}>
+              <input type="checkbox" checked={sumRowOn(columns)} disabled={busy}
+                onChange={(e) => setColumns((cur) => setSumRow(cur, e.target.checked))} />
+              <b>Σ Thêm dòng tổng ở cuối bảng</b>
+              <span className="xhint">{sumRowOn(columns)
+                ? `— đang cộng ${columns.filter((c) => c.sum).length} cột; bỏ / thêm bằng nút Σ ở từng cột, cột không phải số tự bỏ qua`
+                : '— cộng các cột dạng số, in đậm · đỏ · nền xám'}</span>
+            </label>
           </div>
 
           {allowJoin && (
+            <>
+              <button type="button" className="chip-btn xfold" aria-expanded={!joinsFolded}
+                title={joinsFolded ? 'Mở lại phần nối bảng' : 'Thu gọn phần nối bảng để nhường chỗ cho các phần khác (khai báo vẫn giữ nguyên)'}
+                onClick={() => { const v = !joinsFolded; setJoinsFolded(v); try { localStorage.setItem('devbox.export.joinsFolded', v ? '1' : '0'); } catch { /* không nhớ được thì thôi */ } }}>
+                {joinsFolded ? '▸' : '▾'} Nối bảng{joins.length ? ` (${joins.length})` : ''}{joinsFolded ? ' — đang thu gọn' : ''}
+              </button>
+              <div style={joinsFolded ? { display: 'none' } : undefined}>
             <JoinEditor joins={joins} setJoins={setJoins} srcSuggestions={joinSrcSuggestions} onTargetFields={onTargetFields} onAddColumn={addJoinColumn}
-              columnPaths={validColumns.map((c) => c.path.trim())} disabled={busy} vars={vars} queryText={queryText}
-              checks={joinChecks} joinInfo={joinInfo} fnUsedAliases={Object.keys(fnUse.joins)} focusId={focusJoin} onFocused={() => setFocusJoin(null)} onApplyLookup={applyLookup}
-              statOps={statOps} onAddStats={addStats} />
+                columnPaths={validColumns.map((c) => c.path.trim())} disabled={busy} vars={vars} queryText={queryText}
+                checks={joinChecks} joinInfo={joinInfo} fnUsedAliases={Object.keys(fnUse.joins)} focusId={focusJoin} onFocused={() => setFocusJoin(null)} onApplyLookup={applyLookup}
+                statOps={statOps} onAddStats={addStats} />
+              </div>
+            </>
           )}
           {joinError && <span className="xerr">{joinError}</span>}
 

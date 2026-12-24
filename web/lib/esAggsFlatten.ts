@@ -19,7 +19,7 @@
 //   · top_hits / thứ không nhận ra                  → JSON gọn trong một ô (không đánh rơi dữ liệu)
 
 /** `join` = cột lấy từ bảng khác theo một cột nhóm (lib/esAggsJoin) — flattenAggs không bao giờ sinh ra. */
-export type AggColKind = 'key' | 'count' | 'metric' | 'join';
+export type AggColKind = 'key' | 'count' | 'metric' | 'join' | 'calc';
 
 export interface AggColumn {
   /** Khoá duy nhất trong bảng (đường dẫn agg). */
@@ -230,7 +230,7 @@ function flattenOne(name: string, node: Obj, skip?: AggSkip): AggTable {
 
   // Cột theo cấp (cha trước con), trong cùng cấp: key → doc_count → metric — thứ tự đọc tự nhiên, và là điều kiện
   // để ô gộp của cột cha nằm bên trái cột con.
-  const order: Record<AggColKind, number> = { key: 0, count: 1, metric: 2, join: 3 };
+  const order: Record<AggColKind, number> = { key: 0, count: 1, metric: 2, join: 3, calc: 4 };
   const columns = [...cols.values()]
     .map((c, i) => ({ c, i }))
     .sort((a, b) => a.c.level - b.c.level || order[a.c.kind] - order[b.c.kind] || a.i - b.i)
