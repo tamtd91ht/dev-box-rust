@@ -6425,11 +6425,35 @@ html[data-popup-over-webview] .ws-canvas { background: var(--bg-1); }
 .gp-frame { width: 100%; height: 100%; border: 0; background: #fff; }
 .gp-imgwrap { width: 100%; height: 100%; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 16px; }
 .gp-img { max-width: 100%; height: auto; border-radius: 6px; }
+/* Nút tải về là <a> nhưng phải cùng cỡ với các nút icon vuông 30px bên cạnh. */
 .gp-dl {
-  display: inline-flex; align-items: center; justify-content: center;
-  text-decoration: none; padding: 4px 10px; border-radius: 8px; color: var(--text);
+  width: 30px; height: 30px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  text-decoration: none; border-radius: 8px; color: var(--text); font-size: 15px; line-height: 1;
 }
 .gp-dl:hover { background: var(--glass-2); }
+/* Thanh hành động của bản xem trước: nút CÓ CHỮ (.gp-act) rộng theo nội dung —
+   .ws-toolbar button mặc định là ô vuông 30px chỉ vừa một icon, để chữ vào đó là
+   tràn ra đè lên nút bên cạnh. Nút icon (⟳ ⬇ ✕) giữ nguyên ô vuông, đứng sau vạch ngăn. */
+.ws-toolbar .gp-actions { gap: 6px; flex: none; }
+.ws-toolbar button.gp-act {
+  width: auto; height: 30px; padding: 0 11px; flex: none;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  font-size: 12.5px; font-weight: 500; color: var(--text);
+  background: var(--glass); border: 1px solid var(--glass-brd); border-radius: 8px;
+  box-shadow: none; transform: none;
+}
+.ws-toolbar button.gp-act:hover:not(:disabled) {
+  background: var(--glass-2); border-color: var(--glass-brd-hover); box-shadow: none; transform: none;
+}
+.ws-toolbar button.gp-act--primary {
+  color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.ws-toolbar button.gp-act--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+}
+.gp-act-sep { width: 1px; height: 18px; margin: 0 2px; background: var(--glass-brd); flex: none; }
 
 /* Google preview: thanh tab chuyển sheet (Sheets/xlsx nhiều sheet) */
 .gp-sheets { display: flex; flex-direction: column; width: 100%; height: 100%; }

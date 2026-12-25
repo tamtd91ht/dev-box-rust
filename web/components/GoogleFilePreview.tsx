@@ -284,25 +284,28 @@ export default function GoogleFilePreview({ accountId, accounts, fileId, name, w
               {canEdit ? 'xem qua API · bấm ô để sửa' : 'xem qua API · chỉ đọc'}{usedByOther ? ` · bằng ${usedAcc?.email ?? usedId}` : ''}
             </span>
           </div>
-          <div className="ws-actions">
+          {/* .ws-toolbar button mặc định là ô vuông 30px CHỈ vừa một icon — nút có chữ
+              phải mang .gp-act (rộng theo nội dung), không thì chữ tràn ra đè lên nhau. */}
+          <div className="ws-actions gp-actions">
             {edit?.canEdit && !canEdit && usedAccount && onGrantSheets && (
-              <button onClick={() => onGrantSheets(usedAccount)}
+              <button className="gp-act gp-act--primary" onClick={() => onGrantSheets(usedAccount)}
                 title={`${usedAccount.email ?? usedAccount.id} có quyền sửa file này nhưng DevBox chưa được cấp quyền Google Sheets — consent lại một lần là sửa ô được ngay ở đây`}>
-                🔓 Cấp quyền sửa Sheets
+                <span aria-hidden>🔓</span> Cấp quyền sửa Sheets
               </button>
             )}
-            {preview && (
-              <button onClick={() => setReloadKey((k) => k + 1)} title="Tải lại nội dung mới nhất từ Google">⟳</button>
-            )}
             {onOpenWeb && editUrl && (
-              <button onClick={() => onOpenWeb(editUrl)} title="Mở editor thật của Google ngay trong app — cần phiên nhúng đã đăng nhập (nút Ⓖ)">
-                ✏️ Sửa trong app
+              <button className="gp-act" onClick={() => onOpenWeb(editUrl)} title="Mở editor thật của Google ngay trong app — cần phiên nhúng đã đăng nhập (nút Ⓖ)">
+                <span aria-hidden>✏️</span> Sửa trong app
               </button>
             )}
             {editUrl && (
-              <button onClick={() => window.open(editUrl, '_blank')} title="Sửa bằng editor thật của Google trên browser ngoài">
-                ↗ Browser
+              <button className="gp-act" onClick={() => window.open(editUrl, '_blank')} title="Sửa bằng editor thật của Google trên browser ngoài">
+                <span aria-hidden>↗</span> Mở browser
               </button>
+            )}
+            <span className="gp-act-sep" aria-hidden />
+            {preview && (
+              <button onClick={() => setReloadKey((k) => k + 1)} title="Tải lại nội dung mới nhất từ Google">⟳</button>
             )}
             <a className="gp-dl" href={gDownloadUrl(usedId, fileId)} download title="Tải về máy (Docs→.docx, Sheets→.xlsx, Slides→.pdf; file thường tải nguyên gốc) — tự lưu vào thư mục Downloads">⬇</a>
             <button onClick={onClose} title="Đóng (Esc)">✕</button>
