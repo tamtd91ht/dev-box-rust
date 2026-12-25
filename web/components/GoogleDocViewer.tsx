@@ -38,7 +38,11 @@ type Status = 'loading' | 'ready' | 'failed';
 // authuser (Google tự chọn tài khoản đang đăng nhập, hoặc đưa ra trang đăng
 // nhập / xin quyền — đều là trang hiểu được), và hiện lời giải thích.
 const CANT_OPEN_RE = /không thể mở tệp tại thời điểm này|unable to open the file at this time/i;
-const READ_BODY_JS = "(document.body && document.body.innerText || '').slice(0, 800)";
+// Lấy CẢ địa chỉ thật của trang cùng lúc với chữ: did-stop-loading có thể bắn khi
+// trang CŨ còn đang hiện (ngay sau loadURL), và el.getURL() lúc đó đã trả URL mới.
+// Không có href thật thì trang lỗi cũ bị tính nhầm thành "thử lại vẫn hỏng".
+const READ_BODY_JS =
+  "JSON.stringify({ href: location.href, text: (document.body && document.body.innerText || '').slice(0, 800) })";
 
 /** Bỏ ?authuser= khỏi link Google; null nếu link không có để bỏ. */
 function dropAuthuser(raw: string): { url: string; email: string } | null {
@@ -100,12 +104,24 @@ export default function GoogleDocViewer({ name, url, active = true, onClose, onS
     const onStop = () => {
       setStatus((s) => (s === 'failed' ? s : 'ready'));
       syncNav();
-      void el.executeJavaScript(READ_BODY_JS).then((text) => {
-        if (typeof text !== 'string' || !CANT_OPEN_RE.test(text)) return;
-        let cur = url;
-        try { cur = el.getURL() || url; } catch { /* not attached */ }
-        const bare = retriedRef.current ? null : dropAuthuser(cur) ?? dropAuthuser(url);
-        if (!bare) { setCantOpen((c) => ({ kind: 'stuck', email: c?.email })); return; }
+      void el.executeJavaScript(READ_BODY_JS).then((res) => {
+        let page: { href?: unknown; text?: unknown } = {};
+        try { page = JSON.parse(String(res)) as typeof page; } catch { return; }
+        const href = typeof page.href === 'string' ? page.href : '';
+        if (typeof page.text !== 'string' || !CANT_OPEN_RE.test(page.text)) {
+          // Trang mở được (hoặc là trang khác): gỡ báo "vẫn không mở được" nếu
+          // đang treo — không thì nó nằm đè trên một tài liệu đang mở bình thường.
+          setCantOpen((c) => (c?.kind === 'stuck' ? null : c));
+          return;
+        }
+        const withUser = dropAuthuser(href);
+        if (retriedRef.current) {
+          // Còn authuser = vẫn là trang lỗi CŨ, bản thử lại chưa tải xong → chờ.
+          if (!withUser) setCantOpen((c) => ({ kind: 'stuck', email: c?.email }));
+          return;
+        }
+        const bare = withUser ?? dropAuthuser(url);
+        if (!bare) { setCantOpen({ kind: 'stuck' }); return; }
         retriedRef.current = true;
         setCantOpen({ kind: 'retried', email: bare.email });
         setStatus('loading');
@@ -257,14 +273,16 @@ export default function GoogleDocViewer({ name, url, active = true, onClose, onS
           <div className="g-viewer-hint">
             {cantOpen.kind === 'retried' ? (
               <>
-                Google không mở được file bằng tài khoản <b>{cantOpen.email || 'đã chọn'}</b> vì khung này chưa
-                đăng nhập tài khoản đó — đã thử lại bằng tài khoản đang đăng nhập ở đây. Nếu vẫn không sửa được,
-                bấm <b>Ⓖ</b> để đăng nhập đúng tài khoản rồi mở lại file.
+                Google không mở được file khi chỉ định tài khoản <b>{cantOpen.email || 'đã chọn'}</b> — đã thử lại
+                bằng tài khoản đang đăng nhập trong khung này. Nếu vẫn không sửa được, bấm <b>⎋</b> đăng xuất phiên
+                nhúng rồi <b>Ⓖ</b> đăng nhập đúng một tài khoản có quyền, và mở lại file.
               </>
             ) : (
               <>
-                Google vẫn không mở được file trong khung này. Bấm <b>Ⓖ</b> đăng nhập tài khoản có quyền với file
-                (liên kết Google ở DevBox không đăng nhập hộ khung này), rồi bấm ⟳; hoặc mở bằng trình duyệt ngoài (↗).
+                Google vẫn không mở được file trong khung này (chưa rõ nguyên nhân — thường do phiên Google nhúng bị
+                kẹt hoặc lẫn nhiều tài khoản). Bấm <b>⎋</b> đăng xuất phiên nhúng, <b>Ⓖ</b> đăng nhập lại đúng một tài
+                khoản có quyền, rồi ⟳; hoặc mở bằng trình duyệt ngoài (↗). Sửa ô Google Sheets thì không cần khung này:
+                bấm thẳng vào ô ở bản xem trước.
               </>
             )}
           </div>
