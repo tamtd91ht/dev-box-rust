@@ -564,6 +564,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Kafka: không đọc được topic nén LZ4 ("LZ4 compression not implemented")** — kafkajs chỉ có sẵn GZIP, nên topic nén kiểu
+  khác không xem / tìm được message nào; trước đây lỗi này bị giấu sau nhãn "truncated". Nay đọc được cả LZ4, Snappy và
+  ZSTD (`lib/kafkaCodecs.ts`, không thêm thư viện; ZSTD cần Node ≥ 22.15). Gửi message vẫn ở dạng không nén.
+  - Đã đọc thử topic LZ4 thật. Snappy và ZSTD mới kiểm bằng dữ liệu mẫu (`npm run check:kafka-codecs`).
 - **Kafka: xem message báo "truncated (chạm giới hạn)" mà không rõ vì sao, và thiếu message khi partition đổi leader** —
   lượt đọc dùng mãi metadata cũ và nuốt lỗi broker, nên phần đọc từ broker đó mất lặng lẽ. Nay gặp lỗi thì làm mới
   metadata rồi đọc tiếp đúng chỗ dở (tối đa 3 lượt); không đọc được gì thì báo lỗi thật thay vì danh sách trống.

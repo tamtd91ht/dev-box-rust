@@ -31,6 +31,7 @@ import { getServers, lookup as dnsLookup } from 'dns';
 import { Resolver as PromiseResolver } from 'dns/promises';
 import { Kafka, logLevel, type Admin } from 'kafkajs';
 import type { KafkaConnection } from '@/lib/kafkaConnections';
+import { registerKafkaCodecs } from '@/lib/kafkaCodecs';
 import { balanceOf, sortBalance, type KafkaPcRow } from '@/lib/kafkaBalance';
 import { decodeMembers, memberLabel, type RawGroupMember } from '@/lib/kafkaMembers';
 
@@ -1956,6 +1957,7 @@ const { createLogger: createKafkaLogger, LEVELS: KAFKA_LOG_LEVELS } = require('k
 const kafkaLoggerConsole = require('kafkajs/src/loggers/console');
 const createKafkaSocketFactory = require('kafkajs/src/network/socketFactory');
 const KAFKA_ISOLATION = require('kafkajs/src/protocol/isolationLevel');
+registerKafkaCodecs(require('kafkajs/src/protocol/message/compression'));
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 export interface Range {
