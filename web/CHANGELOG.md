@@ -25,6 +25,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     script báo ô được bấm. `lib/xlsxHtml.ts` gắn `data-a` cho từng ô và lọc giá trị căn lề / cỡ chữ lấy từ file.
   - **Nút "🔗 Liên kết lại" luôn có** trên chip tài khoản đang chọn (trước chỉ hiện khi liên kết đã chết): xin lại
     toàn bộ quyền bất cứ lúc nào. Tài khoản thiếu quyền sửa Sheets có thêm dòng nhắc kèm nút ngay dưới thanh công cụ.
+  - **"✏️ Sửa trong app" gặp trang "Rất tiếc, không thể mở tệp tại thời điểm này"**: Google trả trang này khi link kèm
+    `authuser=<email>` mà khung nhúng chưa đăng nhập đúng email đó. `GoogleDocViewer` nay nhận ra trang (theo câu chữ
+    vi/en), tự thử lại một lần không kèm `authuser` và hiện lời giải thích kèm hướng dẫn bấm Ⓖ. Chưa kiểm trong app thật.
   - **Chưa kiểm trong app thật và chưa ghi thử lên Google** (token trên máy chưa có scope mới, phải consent lại). Đã
     kiểm: `tsc`, và HTML sinh ra có đúng địa chỉ ô (ô gộp, cột AB, tên sheet có ký tự lạ).
 - **Xuất Excel: GỘP Ô THEO NHÓM (khoá `mergeBy`)** — hộp xuất dùng chung (MongoDB · PostgreSQL · ES documents). Dành cho

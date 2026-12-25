@@ -30,6 +30,29 @@ const CHROME_UA =
 
 type Status = 'loading' | 'ready' | 'failed';
 
+// TRANG "KHÔNG THỂ MỞ TỆP TẠI THỜI ĐIỂM NÀY": Google trả trang này (HTTP 200, nên
+// did-fail-load không bắn) khi link mang ?authuser=<email> mà phiên nhúng CHƯA
+// đăng nhập đúng email đó — thường là chưa bấm Ⓖ đăng nhập, hoặc đăng nhập một
+// tài khoản khác với tài khoản đã liên kết. Trang không nói gì về nguyên nhân,
+// nên viewer tự nhận ra nó theo câu chữ (vi/en), thử lại MỘT lần không kèm
+// authuser (Google tự chọn tài khoản đang đăng nhập, hoặc đưa ra trang đăng
+// nhập / xin quyền — đều là trang hiểu được), và hiện lời giải thích.
+const CANT_OPEN_RE = /không thể mở tệp tại thời điểm này|unable to open the file at this time/i;
+const READ_BODY_JS = "(document.body && document.body.innerText || '').slice(0, 800)";
+
+/** Bỏ ?authuser= khỏi link Google; null nếu link không có để bỏ. */
+function dropAuthuser(raw: string): { url: string; email: string } | null {
+  try {
+    const u = new URL(raw);
+    const email = u.searchParams.get('authuser');
+    if (email === null) return null;
+    u.searchParams.delete('authuser');
+    return { url: u.toString(), email };
+  } catch {
+    return null;
+  }
+}
+
 interface Props {
   /** Display name (file/folder name) for the toolbar. */
   name: string;
@@ -54,6 +77,11 @@ export default function GoogleDocViewer({ name, url, active = true, onClose, onS
   const [canBack, setCanBack] = useState(false);
   const [canForward, setCanForward] = useState(false);
   const [onLoginPage, setOnLoginPage] = useState(false);
+  /** Google từ chối mở file: 'retried' = đã tự thử lại không kèm authuser (email
+   *  là tài khoản bị từ chối); 'stuck' = thử lại rồi vẫn không mở được. */
+  const [cantOpen, setCantOpen] = useState<{ kind: 'retried' | 'stuck'; email?: string } | null>(null);
+  /** Chỉ tự thử lại một lần cho mỗi viewer — không thì lặp vô hạn. */
+  const retriedRef = useRef(false);
 
   useEffect(() => {
     const el = ref.current;
@@ -72,6 +100,17 @@ export default function GoogleDocViewer({ name, url, active = true, onClose, onS
     const onStop = () => {
       setStatus((s) => (s === 'failed' ? s : 'ready'));
       syncNav();
+      void el.executeJavaScript(READ_BODY_JS).then((text) => {
+        if (typeof text !== 'string' || !CANT_OPEN_RE.test(text)) return;
+        let cur = url;
+        try { cur = el.getURL() || url; } catch { /* not attached */ }
+        const bare = retriedRef.current ? null : dropAuthuser(cur) ?? dropAuthuser(url);
+        if (!bare) { setCantOpen((c) => ({ kind: 'stuck', email: c?.email })); return; }
+        retriedRef.current = true;
+        setCantOpen({ kind: 'retried', email: bare.email });
+        setStatus('loading');
+        void el.loadURL(bare.url);
+      }).catch(() => { /* guest chưa sẵn sàng / trang chặn — bỏ qua */ });
     };
     const onFail = (e: Event) => {
       const ev = e as unknown as { errorCode: number; errorDescription: string; isMainFrame: boolean };
@@ -92,6 +131,7 @@ export default function GoogleDocViewer({ name, url, active = true, onClose, onS
       el.removeEventListener('did-navigate-in-page', syncNav);
       el.removeEventListener('did-fail-load', onFail as EventListener);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- url của một viewer không đổi (key theo tài liệu)
   }, []);
 
   // Electron bug: hủy <webview> đang giữ focus xong, host page vẫn tưởng guest
@@ -212,6 +252,23 @@ export default function GoogleDocViewer({ name, url, active = true, onClose, onS
             <button onClick={onClose} title="Đóng (Esc)">✕</button>
           </div>
         </div>
+
+        {cantOpen && !onLoginPage && (
+          <div className="g-viewer-hint">
+            {cantOpen.kind === 'retried' ? (
+              <>
+                Google không mở được file bằng tài khoản <b>{cantOpen.email || 'đã chọn'}</b> vì khung này chưa
+                đăng nhập tài khoản đó — đã thử lại bằng tài khoản đang đăng nhập ở đây. Nếu vẫn không sửa được,
+                bấm <b>Ⓖ</b> để đăng nhập đúng tài khoản rồi mở lại file.
+              </>
+            ) : (
+              <>
+                Google vẫn không mở được file trong khung này. Bấm <b>Ⓖ</b> đăng nhập tài khoản có quyền với file
+                (liên kết Google ở DevBox không đăng nhập hộ khung này), rồi bấm ⟳; hoặc mở bằng trình duyệt ngoài (↗).
+              </>
+            )}
+          </div>
+        )}
 
         {onLoginPage && (
           <div className="g-viewer-hint">
