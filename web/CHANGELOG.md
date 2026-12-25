@@ -564,6 +564,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Kafka: xem message báo "truncated (chạm giới hạn)" mà không rõ vì sao, và thiếu message khi partition đổi leader** —
+  lượt đọc dùng mãi metadata cũ và nuốt lỗi broker, nên phần đọc từ broker đó mất lặng lẽ. Nay gặp lỗi thì làm mới
+  metadata rồi đọc tiếp đúng chỗ dở (tối đa 3 lượt); không đọc được gì thì báo lỗi thật thay vì danh sách trống.
+  - Nhãn nói đúng lý do: đủ số kết quả / đủ số message được quét / hết thời gian / partition nào không đọc được và lỗi gì.
+    Kết quả vừa khít giới hạn mà đã đọc hết thì không còn báo thiếu.
+  - Thời gian tối đa cho một lượt "Xem" tăng từ 10 lên 30 giây.
+  - Tìm message: giao diện chờ tới 180 giây (trước 60), vì server được quét tới 120 giây — trước đây topic lớn báo
+    timeout trước khi server kịp trả kết quả.
+  - Kiểm bằng `npm run check:kafka-scan` (cluster giả). Chưa kiểm trên Kafka thật, chưa xem nhãn trong app.
 - **Office › Excel: bật / tắt Wrap Text rồi lưu, mở lại file thì dòng vẫn cao như cũ (chữ bị che, trông như wrap chưa lưu).**
   Cờ wrap vẫn vào file, nhưng chiều cao dòng thì không: khi wrap, Univer giãn dòng bằng chiều cao tự động (`ah`), còn
   bước so bản chụp (`lib/sheetUniverDiff`) chỉ nhìn chiều cao đặt tay (`h`). Giờ so và ghi đúng chiều cao đang hiển thị.

@@ -51,13 +51,15 @@ const PEEK_MAX = 200;
 const SEARCH_CHUNK_PER_PARTITION = 2_000;
 /** Total wall-clock budget for one search. Overridable via
  *  KAFKA_SEARCH_DEADLINE_MS — raise it when scanning heavy topics over a slow
- *  link; the chunked newest-first walk keeps every extra second productive. */
+ *  link; the chunked newest-first walk keeps every extra second productive.
+ *  Nâng quá ~140s thì nâng cả SEARCH_TIMEOUT_MS ở lib/kafka.ts. */
 const SEARCH_DEADLINE_MS = Math.max(10_000, Number(process.env.KAFKA_SEARCH_DEADLINE_MS) || 120_000);
 /** Default / hard cap for a pending-messages sample — it is for eyeballing, not draining. */
 const PENDING_DEFAULT = 5;
 const PENDING_MAX = 50;
-/** Wall-clock budget for a peek consume loop. */
-const PEEK_TIMEOUT_MS = 10_000;
+/** Wall-clock budget for a peek consume loop. Chỉ là trần: đọc xong là trả ngay.
+ *  Phải dưới timeout 60s của kafkaAction (lib/kafka.ts). */
+const PEEK_TIMEOUT_MS = 30_000;
 /** Bytes of a message value materialized for keyword matching AND returned to the
  *  UI. Sized to hold a full Kafka message (broker default message.max.bytes ≈ 1 MB)
  *  so the viewer shows the complete value — only a value larger than this hard cap
@@ -170,12 +172,27 @@ export interface PreviewMessage {
   valueTruncated: boolean;
 }
 
+/** Vì sao một lượt đọc dừng trước khi phủ hết phần cần đọc. */
+export type TruncatedReason =
+  /** Đủ số kết quả tối đa. */
+  | 'matches'
+  /** Đủ số message được phép quét. */
+  | 'scanned'
+  /** Hết thời gian cho phép. */
+  | 'timeout'
+  /** Có partition không đọc được (broker lỗi, đang đổi leader…). */
+  | 'error';
+
 export interface MessagePage {
   messages: PreviewMessage[];
   /** Messages examined (not matched). */
   scanned: number;
-  /** True when a bound (MAX_SCAN / MAX_MATCHES / timeout) stopped the read early. */
+  /** True when some wanted partition was not read to the end — see truncatedReason. */
   truncated: boolean;
+  truncatedReason?: TruncatedReason;
+  /** Partition chưa đọc hết, và lỗi broker cuối cùng nếu có. */
+  missingPartitions?: number[];
+  readError?: string;
   /** Optional human note (e.g. the time window mapped to an empty offset range). */
   note?: string;
 }
@@ -1758,7 +1775,7 @@ export async function peekMessages(conn: KafkaConnection, topic: string, limit: 
   });
   // Newest first, then trim to the requested count.
   page.messages.sort((a, b) => b.timestamp - a.timestamp || Number(b.offset) - Number(a.offset));
-  return { messages: page.messages.slice(0, n), scanned: page.scanned, truncated: page.truncated };
+  return { ...page, messages: page.messages.slice(0, n) };
 }
 
 /**
@@ -1798,9 +1815,8 @@ export async function peekPending(
   const messages = page.messages.sort((a, b) => Number(a.offset) - Number(b.offset)).slice(0, n);
   return {
     ...base,
+    ...page,
     messages,
-    scanned: page.scanned,
-    truncated: page.truncated && messages.length < end - startOffset,
     note: startOffset > committed
       ? `Offset group đang đứng (${committed}) đã bị retention xoá — ${startOffset - committed} message chưa xử lý đã mất; đang xem từ offset còn lại sớm nhất.`
       : undefined,
@@ -1888,10 +1904,10 @@ export async function searchMessages(
   });
 
   page.messages.sort((a, b) => b.timestamp - a.timestamp || Number(b.offset) - Number(a.offset));
-  const note = page.truncated && page.messages.length === 0
+  const note = page.truncated && page.truncatedReason !== 'error' && page.messages.length === 0
     ? `Đã quét ${page.scanned.toLocaleString('vi-VN')} message (ưu tiên phần MỚI nhất của cửa sổ) mà chưa gặp keyword — cửa sổ chưa được phủ hết. Thu hẹp khoảng thời gian để quét trọn vùng nghi ngờ.`
     : undefined;
-  return { messages: page.messages, scanned: page.scanned, truncated: page.truncated, ...(note ? { note } : {}) };
+  return { ...page, ...(note ? { note } : {}) };
 }
 
 /** Produce ONE message to a topic (the only write op). Audit-logged. */
@@ -1942,14 +1958,14 @@ const createKafkaSocketFactory = require('kafkajs/src/network/socketFactory');
 const KAFKA_ISOLATION = require('kafkajs/src/protocol/isolationLevel');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
-interface Range {
+export interface Range {
   partition: number;
   start: number;
   /** exclusive end offset. */
   end: number;
 }
 
-interface ConsumeOpts {
+export interface ConsumeOpts {
   /** Byte-level match on the RAW buffers — decode happens only for matches, so a
    *  scan over tens of thousands of large values never allocates their strings. */
   filter: ((key: Buffer | null, value: Buffer | null) => boolean) | null;
@@ -1962,15 +1978,21 @@ interface ConsumeOpts {
   chunk?: number;
 }
 
-/** consumeRange's result: a page + which partitions were fully covered. */
-type ScanResult = MessagePage & { donePartitions: number[] };
+/** Vị trí đọc của một partition: [base, hi) là chunk hiện tại, `next` là con trỏ
+ *  fetch trong đó, `floor` là đầu range. Chunk lùi dần từ cuối range về đầu. */
+interface Walk { floor: number; hi: number; base: number; next: number }
 
 /** Shared tallies across the per-broker loops of one scan. */
 interface ScanState {
   matches: PreviewMessage[];
   scanned: number;
-  done: Set<number>;
+  /** Partition chưa đọc hết. Giữ qua các lượt thử lại nên đọc tiếp đúng chỗ, không trùng message. */
+  walks: Map<number, Walk>;
 }
+
+/** Số lượt đọc tối đa khi broker báo lỗi — mỗi lượt sau làm mới metadata trước. */
+const SCAN_ATTEMPTS = 3;
+const SCAN_RETRY_DELAY_MS = 300;
 
 // Fetch sizing: modest per-request cap keeps each decode burst short (the event
 // loop also serves the UI); per-broker loops run in parallel so aggregate
@@ -2041,58 +2063,97 @@ async function getRawCluster(conn: KafkaConnection): Promise<any> {
  * covered. Per-broker loops run in parallel; with `opts.chunk` each partition is
  * walked backward chunk by chunk (newest data first).
  */
-async function consumeRange(conn: KafkaConnection, topic: string, ranges: Range[], opts: ConsumeOpts): Promise<ScanResult> {
-  const wanted = ranges.filter((r) => r.end > r.start);
-  if (wanted.length === 0) return { messages: [], scanned: 0, truncated: false, donePartitions: [] };
+async function consumeRange(conn: KafkaConnection, topic: string, ranges: Range[], opts: ConsumeOpts): Promise<MessagePage> {
+  if (!ranges.some((r) => r.end > r.start)) return { messages: [], scanned: 0, truncated: false };
+  return scanRanges(await getRawCluster(conn), topic, ranges, opts);
+}
 
-  const cluster = await getRawCluster(conn);
-  await cluster.addTargetTopic(topic); // registers + refreshes metadata when new
-  let meta = cluster.findTopicPartitionMetadata(topic) as Array<{ partitionId: number; leader: number }>;
-  if (!meta || meta.length === 0) {
-    await cluster.refreshMetadata();
-    meta = cluster.findTopicPartitionMetadata(topic) ?? [];
+/**
+ * Phần lõi của consumeRange, nhận sẵn cluster (tách ra để kiểm được bằng script).
+ *
+ * Broker báo lỗi (partition vừa đổi leader, socket đứt…) thì làm mới metadata rồi
+ * đọc tiếp phần còn thiếu. Không đọc được gì cả → ném lỗi thật; chỉ thiếu một
+ * phần → trả phần đã đọc kèm lý do.
+ */
+export async function scanRanges(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  cluster: any,
+  topic: string,
+  ranges: Range[],
+  opts: ConsumeOpts,
+): Promise<MessagePage> {
+  const state: ScanState = { matches: [], scanned: 0, walks: new Map() };
+  for (const r of ranges) {
+    if (r.end <= r.start) continue;
+    const chunk = opts.chunk && opts.chunk > 0 ? opts.chunk : r.end - r.start;
+    const base = Math.max(r.start, r.end - chunk);
+    state.walks.set(r.partition, { floor: r.start, hi: r.end, base, next: base });
   }
-  const leaderByP = new Map(meta.map((m) => [m.partitionId, m.leader]));
-
-  // Group the wanted ranges by their partition's leader broker.
-  const byNode = new Map<number, Range[]>();
-  for (const r of wanted) {
-    const node = leaderByP.get(r.partition);
-    if (node == null) continue; // unknown partition → left un-done, flagged by truncated
-    const arr = byNode.get(node) ?? [];
-    arr.push(r);
-    byNode.set(node, arr);
-  }
-
+  const total = state.walks.size;
   const deadline = Date.now() + opts.timeoutMs;
-  const state: ScanState = { matches: [], scanned: 0, done: new Set() };
+  const capped = () => state.matches.length >= opts.maxMatches || state.scanned >= opts.maxScan;
+  let lastError: Error | null = null;
 
-  await Promise.all(
-    [...byNode.entries()].map(([nodeId, parts]) =>
-      nodeScanLoop(cluster, nodeId, topic, parts, opts, state, deadline).catch((e) => {
-        if (process.env.KAFKA_SEARCH_DEBUG) {
-          // eslint-disable-next-line no-console
-          console.log(`KAFKA_SEARCH_DEBUG node ${nodeId} loop failed: ${(e as Error).message}`);
-        }
-      }),
-    ),
-  );
+  await cluster.addTargetTopic(topic); // registers + refreshes metadata when new
+  // Metadata quá hạn mà làm mới không được thì vẫn thử với bản đang có.
+  await cluster.refreshMetadataIfNecessary().catch(() => {});
 
-  if (process.env.KAFKA_SEARCH_DEBUG) {
-    // eslint-disable-next-line no-console
-    console.log(
-      `KAFKA_SEARCH_DEBUG scan: partitions=${wanted.length} done=${state.done.size} scanned=${state.scanned} matches=${state.matches.length}`,
+  for (let attempt = 0; attempt < SCAN_ATTEMPTS; attempt += 1) {
+    if (attempt > 0) {
+      // Bầu leader mới mất một nhịp — hỏi lại ngay thường vẫn nhận leader cũ.
+      await new Promise((resolve) => { setTimeout(resolve, SCAN_RETRY_DELAY_MS * attempt); });
+      try {
+        await cluster.refreshMetadata();
+      } catch (e) {
+        lastError = e as Error;
+        continue;
+      }
+    }
+    const errors: Error[] = [];
+    const meta = (cluster.findTopicPartitionMetadata(topic) ?? []) as Array<{ partitionId: number; leader: number }>;
+    const leaderByP = new Map(meta.map((m) => [m.partitionId, m.leader]));
+
+    // Group the remaining partitions by their leader broker.
+    const byNode = new Map<number, number[]>();
+    for (const p of state.walks.keys()) {
+      const node = leaderByP.get(p);
+      if (node == null || node < 0) {
+        errors.push(new Error(`partition ${p} hiện không có leader`));
+        continue;
+      }
+      byNode.set(node, [...(byNode.get(node) ?? []), p]);
+    }
+    await Promise.all(
+      [...byNode.entries()].map(([nodeId, parts]) =>
+        nodeScanLoop(cluster, nodeId, topic, parts, opts, state, deadline, capped).catch((e) => {
+          errors.push(new Error(`broker ${nodeId}: ${(e as Error).message}`));
+        }),
+      ),
     );
+    lastError = errors[0] ?? null;
+    if (process.env.KAFKA_SEARCH_DEBUG) {
+      // eslint-disable-next-line no-console
+      console.log(
+        `KAFKA_SEARCH_DEBUG scan #${attempt + 1}: partitions=${total} left=${state.walks.size} scanned=${state.scanned} matches=${state.matches.length} errors=${errors.map((e) => e.message).join(' | ') || '-'}`,
+      );
+    }
+    if (!lastError || capped() || Date.now() >= deadline) break;
   }
 
+  const page = { messages: state.matches, scanned: state.scanned };
+  if (state.walks.size === 0) return { ...page, truncated: false };
+  const reason: TruncatedReason = state.matches.length >= opts.maxMatches
+    ? 'matches'
+    : state.scanned >= opts.maxScan ? 'scanned' : lastError ? 'error' : 'timeout';
+  if (reason === 'error' && state.scanned === 0 && state.walks.size === total) {
+    throw new Error(`Không đọc được message của topic ${topic} — ${lastError!.message}`);
+  }
   return {
-    messages: state.matches,
-    scanned: state.scanned,
-    truncated:
-      state.matches.length >= opts.maxMatches ||
-      state.scanned >= opts.maxScan ||
-      state.done.size < wanted.length,
-    donePartitions: [...state.done],
+    ...page,
+    truncated: true,
+    truncatedReason: reason,
+    missingPartitions: [...state.walks.keys()].sort((a, b) => a - b),
+    ...(reason === 'error' ? { readError: lastError!.message } : {}),
   };
 }
 
@@ -2100,28 +2161,23 @@ async function consumeRange(conn: KafkaConnection, topic: string, ranges: Range[
  * Drain one broker's share of the scan: repeatedly Fetch all its partitions at
  * explicit offsets, walking each partition's range (backward in chunks when
  * opts.chunk is set) until covered, a bound trips, or the deadline passes.
+ * Partition đọc xong thì bị gỡ khỏi state.walks; broker báo lỗi thì ném ra cho
+ * scanRanges thử lại.
  */
 async function nodeScanLoop(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   cluster: any,
   nodeId: number,
   topic: string,
-  parts: Range[],
+  parts: number[],
   opts: ConsumeOpts,
   state: ScanState,
   deadline: number,
+  capped: () => boolean,
 ): Promise<void> {
-  // Per-partition walk: [base, hi) is the current chunk, `next` the fetch cursor
-  // inside it, `floor` the range start. Chunks step from the range end downward.
-  interface Walk { floor: number; hi: number; base: number; next: number }
   const walks = new Map<number, Walk>();
-  for (const r of parts) {
-    const chunk = opts.chunk && opts.chunk > 0 ? opts.chunk : r.end - r.start;
-    const base = Math.max(r.start, r.end - chunk);
-    walks.set(r.partition, { floor: r.start, hi: r.end, base, next: base });
-  }
+  for (const p of parts) walks.set(p, state.walks.get(p)!);
   const broker = await cluster.findBroker({ nodeId });
-  const capped = () => state.matches.length >= opts.maxMatches || state.scanned >= opts.maxScan;
 
   while (walks.size > 0 && !capped() && Date.now() < deadline) {
     const resp = await broker.fetch({
@@ -2147,10 +2203,8 @@ async function nodeScanLoop(
         const w = walks.get(p);
         if (!w) continue;
         if ((pr.errorCode ?? 0) !== 0) {
-          // OFFSET_OUT_OF_RANGE (retention passed us) / NOT_LEADER (moved mid-
-          // scan): give this partition up — `truncated` reports partial coverage.
-          walks.delete(p);
-          continue;
+          // Thường kafkajs đã tự ném khi có partition lỗi; đây là lưới chặn.
+          throw new Error(`partition ${p} lỗi fetch (mã ${pr.errorCode})`);
         }
         const hw = Number(pr.highWatermark);
         // READ_COMMITTED: the broker serves data only up to the last stable
@@ -2185,7 +2239,7 @@ async function nodeScanLoop(
         if (Number.isFinite(served) && served <= w.next) w.next = w.hi;
         if (w.next >= w.hi) {
           if (w.base <= w.floor) {
-            state.done.add(p);
+            state.walks.delete(p);
             walks.delete(p);
           } else {
             // Step down to the next (older) chunk.

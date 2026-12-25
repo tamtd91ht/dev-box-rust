@@ -1520,6 +1520,18 @@ function oneLine(value: string | null): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
+/** Nói rõ vì sao danh sách message chưa đầy đủ, và làm gì tiếp. */
+function truncatedText(page: MessagePage): string {
+  const missing = page.missingPartitions?.length ?? 0;
+  switch (page.truncatedReason) {
+    case 'matches': return `Chỉ hiện ${fmtInt(page.messages.length)} kết quả — còn nữa, thu hẹp thời gian hoặc keyword để xem tiếp`;
+    case 'scanned': return 'Đã quét đủ số message cho phép — thu hẹp khoảng thời gian để quét hết';
+    case 'timeout': return `Hết thời gian đọc, còn ${missing} partition chưa đọc hết — giảm số message hoặc khoảng thời gian`;
+    case 'error': return `Không đọc hết ${missing} partition — ${page.readError ?? 'broker báo lỗi'}`;
+    default: return 'Chưa đọc hết';
+  }
+}
+
 function MessageList({
   page,
   loading,
@@ -1540,7 +1552,15 @@ function MessageList({
     <div className="kafka-msg-wrap">
       <div className="kafka-meta">
         {mode === 'search' ? 'Tìm thấy' : 'Peek'} {page.messages.length} · đã quét {fmtInt(page.scanned)}
-        {page.truncated && <span className="badge" style={{ color: 'var(--err)', marginLeft: 6 }}>truncated (chạm giới hạn)</span>}
+        {page.truncated && (
+          <span
+            className="badge"
+            style={{ color: page.truncatedReason === 'error' ? 'var(--err)' : 'var(--warn)', marginLeft: 6 }}
+            title={page.missingPartitions?.length ? `Partition chưa đọc hết: ${page.missingPartitions.join(', ')}` : undefined}
+          >
+            {truncatedText(page)}
+          </span>
+        )}
       </div>
       {page.note && <p className="empty">{page.note}</p>}
       {page.messages.length === 0 && !page.note && <p className="empty">Không có message khớp.</p>}

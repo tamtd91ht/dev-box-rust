@@ -37,6 +37,7 @@
     "check:kafka-diagnose": "tsx scripts/check-kafka-diagnose.ts",
     "check:kafka-balance": "tsx scripts/check-kafka-balance.ts",
     "check:kafka-stall": "tsx scripts/check-kafka-stall.ts",
+    "check:kafka-scan": "tsx scripts/check-kafka-scan.ts",
     "check:channel-health": "tsx scripts/check-channel-health.ts",
     "check:incidents": "tsx scripts/check-incidents.ts",
     "check:checks": "tsx scripts/check-checks.ts",

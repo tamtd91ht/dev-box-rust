@@ -120,10 +120,25 @@ export interface PreviewMessage {
   valueTruncated: boolean;
 }
 
+/** Vì sao một lượt đọc dừng trước khi phủ hết phần cần đọc. */
+export type TruncatedReason =
+  /** Đủ số kết quả tối đa. */
+  | 'matches'
+  /** Đủ số message được phép quét. */
+  | 'scanned'
+  /** Hết thời gian cho phép. */
+  | 'timeout'
+  /** Có partition không đọc được (broker lỗi, đang đổi leader…). */
+  | 'error';
+
 export interface MessagePage {
   messages: PreviewMessage[];
   scanned: number;
   truncated: boolean;
+  truncatedReason?: TruncatedReason;
+  /** Partition chưa đọc hết, và lỗi broker cuối cùng nếu có. */
+  missingPartitions?: number[];
+  readError?: string;
   /** Optional human note (e.g. the time window mapped to an empty offset range). */
   note?: string;
 }
@@ -175,12 +190,18 @@ export async function mutateKafkaConnection(
 
 // ── Kafka operations ────────────────────────────────────────────────────────────
 
+/** Đọc message/offset trên topic lớn được phép lâu hơn CRUD config. */
+const ACTION_TIMEOUT_MS = 60_000;
+/** Phải dài hơn SEARCH_DEADLINE_MS của server (lib/kafkaClient.ts, mặc định 120s) cộng phần tra offset
+ *  và lượt fetch đang dở — ngắn hơn thì UI bỏ cuộc trước khi server kịp trả phần đã tìm được. */
+const SEARCH_TIMEOUT_MS = 180_000;
+
 /** POST one Kafka action. Throws Error(message) on failure (surfaces Kafka error). */
-async function kafkaAction<T>(action: string, params: Record<string, unknown>): Promise<T> {
+async function kafkaAction<T>(action: string, params: Record<string, unknown>, timeoutMs = ACTION_TIMEOUT_MS): Promise<T> {
   const r = await apiFetch('/api/kafka', {
     method: 'POST',
     body: JSON.stringify({ action, ...params }),
-    timeoutMs: 60000, // đọc message/offset trên topic lớn được phép lâu hơn CRUD config
+    timeoutMs,
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok || (data as { ok?: boolean }).ok === false) {
@@ -416,7 +437,7 @@ export function searchKafkaMessages(
   connectionId: string,
   input: { topic: string; fromMs: number; toMs: number; keyword: string },
 ): Promise<MessagePage> {
-  return kafkaAction<MessagePage>('search', { connectionId, ...input });
+  return kafkaAction<MessagePage>('search', { connectionId, ...input }, SEARCH_TIMEOUT_MS);
 }
 
 export function produceKafkaMessage(
