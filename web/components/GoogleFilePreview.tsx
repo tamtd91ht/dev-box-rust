@@ -38,7 +38,8 @@ const CELL_RE = /^[A-Z]{1,3}[1-9]\d{0,6}$/;
  *  ô đang chọn / thay chữ ô vừa lưu. Không tự ghi gì cả. */
 const EDIT_SCRIPT = `<style>
   td[data-a]{cursor:cell}
-  td.sel{outline:2px solid #1a73e8;outline-offset:-2px}
+  td[data-a]:hover{box-shadow:inset 0 0 0 1px #a8c7fa}
+  td.sel,td.sel:hover{outline:2px solid #1a73e8;outline-offset:-2px;box-shadow:none}
 </style><script>(function(){
   var sel=null;
   function find(a){return /^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(a)?document.querySelector('td[data-a="'+a+'"]'):null;}
@@ -97,6 +98,7 @@ export default function GoogleFilePreview({ accountId, accounts, fileId, name, w
 
   // ── Sửa ô ──
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const [sel, setSel] = useState<Sel | null>(null);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
@@ -192,7 +194,7 @@ export default function GoogleFilePreview({ accountId, accounts, fileId, name, w
       if (cur.sel && cur.sel.a === d.a) return;
       // Đang gõ dở ô khác: KHÔNG tự lưu (ghi ngoài ý muốn) và không lặng lẽ bỏ.
       if (cur.sel && cur.sel.orig !== null && cur.draft !== cur.sel.orig) {
-        setFxMsg({ kind: 'warn', text: `Ô ${cur.sel.a} chưa lưu — Enter để lưu, Esc để bỏ rồi mới chọn ô khác.` });
+        setFxMsg({ kind: 'warn', text: `${cur.sel.a} chưa lưu — Enter lưu hoặc Esc bỏ trước khi chọn ô khác` });
         return;
       }
       selectCell(d.a, typeof d.text === 'string' ? d.text : '');
@@ -223,13 +225,34 @@ export default function GoogleFilePreview({ accountId, accounts, fileId, name, w
       (editsRef.current[sheetIdx] ??= {})[a] = text;
       post({ type: 'set', a, text });
       setSel({ a, orig: draft });
-      setFxMsg({ kind: 'ok', text: `Đã lưu ${a}. Ô có công thức phụ thuộc chưa tính lại ở đây — bấm ⟳.` });
+      setFxMsg({ kind: 'ok', text: `✓ Đã lưu ${a} · công thức phụ thuộc: bấm ⟳ để tính lại` });
     } catch (e) {
       setFxMsg({ kind: 'err', text: (e as Error).message });
     } finally {
       setSaving(false);
     }
   };
+
+  /** Có thay đổi chưa lưu (và đã biết nội dung gốc để so). */
+  const dirty = !!sel && sel.orig !== null && draft !== sel.orig;
+
+  // Nội dung gốc về tới là đưa con trỏ vào thanh công thức ngay — bấm ô rồi gõ
+  // luôn, không phải bấm thêm lần nữa (tiêu điểm đang nằm trong khung bảng).
+  const loadedCell = sel && sel.orig !== null ? sel.a : null;
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!loadedCell || !el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [loadedCell]);
+
+  // Ô nhiều dòng: thanh tự cao lên theo nội dung (tối đa ~5 dòng), không có tay kéo.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
+  }, [draft, canEdit]);
 
   const changeSheet = (i: number) => {
     setSheetIdx(i); setSel(null); setDraft(''); setFxMsg(null);
@@ -322,14 +345,26 @@ export default function GoogleFilePreview({ accountId, accounts, fileId, name, w
                 </div>
               )}
               {canEdit && (
-                <div className="gp-fx">
-                  <span className="gp-fx-addr" title="Ô đang chọn">{sel?.a ?? '—'}</span>
+                /* Thanh công thức kiểu bảng tính: [ô] ✕ ✓ fx [nội dung]. Nền trắng liền
+                   với tab sheet đang chọn và với bảng bên dưới. ✕ ✓ đứng yên một chỗ
+                   (mờ khi chưa có gì để lưu) — không nhảy bố cục khi bắt đầu gõ. */
+                <div className={`gp-fx${sel ? ' is-editing' : ''}`}>
+                  <span className="gp-fx-addr" title="Ô đang chọn">{sel?.a ?? ''}</span>
+                  <button type="button" className="gp-fx-btn gp-fx-cancel" onClick={cancelEdit}
+                    disabled={!sel || saving} title="Bỏ (Esc)" aria-label="Bỏ thay đổi">✕</button>
+                  <button type="button" className="gp-fx-btn gp-fx-ok" onClick={() => void save()}
+                    disabled={!dirty || saving} title="Lưu vào Google Sheets (Enter)" aria-label="Lưu ô">
+                    {saving ? <span className="spinner" aria-hidden /> : '✓'}
+                  </button>
+                  <span className="gp-fx-glyph" aria-hidden>fx</span>
                   <textarea
+                    ref={inputRef}
                     className="gp-fx-input"
                     rows={1}
+                    spellCheck={false}
                     value={draft}
                     disabled={!sel || sel.orig === null || saving}
-                    placeholder={sel ? (sel.orig === null ? 'Đang lấy nội dung gốc của ô…' : '') : 'Bấm một ô trong bảng để sửa'}
+                    placeholder={sel ? (sel.orig === null ? 'Đang lấy nội dung ô…' : '') : 'Bấm một ô trong bảng để sửa'}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
                       // Chặn lan ra window: Esc ở đây là bỏ sửa, không phải đóng cả panel.
@@ -339,15 +374,14 @@ export default function GoogleFilePreview({ accountId, accounts, fileId, name, w
                     }}
                     title="Enter = lưu · Shift+Enter = xuống dòng trong ô · Esc = bỏ. Gõ như trong Sheets: =SUM(A1:A3) là công thức, để trống là xoá ô."
                   />
-                  <button className="sm" onClick={() => void save()}
-                    disabled={!sel || sel.orig === null || saving || draft === sel.orig}>
-                    {saving ? <span className="spinner" aria-hidden /> : '💾'} Lưu
-                  </button>
-                  <button className="ghost sm" onClick={cancelEdit} disabled={!sel || saving}>Bỏ</button>
+                  {fxMsg && fxMsg.kind !== 'err' ? (
+                    <span className={`gp-fx-note gp-fx-note--${fxMsg.kind}`} title={fxMsg.text}>{fxMsg.text}</span>
+                  ) : dirty ? (
+                    <span className="gp-fx-note">Enter lưu · Esc bỏ</span>
+                  ) : null}
                 </div>
               )}
-              {canEdit && fxMsg && <div className={`gp-fx-msg gp-fx-msg--${fxMsg.kind}`}>{fxMsg.text}</div>}
-              {!canEdit && fxMsg && <div className="gp-fx-msg gp-fx-msg--err">{fxMsg.text}</div>}
+              {fxMsg?.kind === 'err' && <div className="gp-fx-err" role="alert">{fxMsg.text}</div>}
               <iframe
                 ref={frameRef}
                 className="gp-frame"

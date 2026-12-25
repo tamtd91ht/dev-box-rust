@@ -23,6 +23,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     vừa sửa không tự tính lại trong bản xem trước — nút **⟳** mới để tải lại.
   - Bảng vẫn nằm trong iframe sandbox; khi sửa được thì thêm `allow-scripts` (không `allow-same-origin`) cho một
     script báo ô được bấm. `lib/xlsxHtml.ts` gắn `data-a` cho từng ô và lọc giá trị căn lề / cỡ chữ lấy từ file.
+  - Thanh sửa ô làm lại theo kiểu thanh công thức của bảng tính: `[ô] ✕ ✓ fx [nội dung]`, nền trắng liền với bảng,
+    nút phẳng thay cho nút gradient của app; bấm ô là con trỏ vào thanh luôn; ô nhiều dòng thì thanh tự cao lên. Mới xem
+    bằng bản mô phỏng tĩnh (4 trạng thái), chưa xem trong app thật.
   - **Nút "🔗 Liên kết lại" luôn có** trên chip tài khoản đang chọn (trước chỉ hiện khi liên kết đã chết): xin lại
     toàn bộ quyền bất cứ lúc nào. Tài khoản thiếu quyền sửa Sheets có thêm dòng nhắc kèm nút ngay dưới thanh công cụ.
   - **"✏️ Sửa trong app" gặp trang "Rất tiếc, không thể mở tệp tại thời điểm này"**: Google trả trang này khi link kèm
