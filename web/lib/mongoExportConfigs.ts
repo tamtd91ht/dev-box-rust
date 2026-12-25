@@ -24,6 +24,10 @@ export interface MongoExportConfig {
   columns: ReportColumn[];
   /** Field list được tách thành nhiều dòng (chỉ màn hình bật tính năng này mới dùng). */
   explode?: string;
+  /** Khoá nhóm để GỘP Ô (path, kể cả "~b.x") — rỗng / vắng = không gộp. Cột nào gộp: `columns[].merge`. */
+  mergeBy?: string[];
+  /** Gom các dòng cùng khoá lại liền nhau trước khi xuất (giữ thứ tự xuất hiện). */
+  mergeGather?: boolean;
   /** Các phép nối cột sang bảng/index khác (cột dùng field code "~alias.field"). */
   joins?: JoinDraft[];
   /** true = mục lịch sử app tự ghi khi xuất; vắng = cấu hình người dùng lưu. */
@@ -36,7 +40,7 @@ export interface MongoExportConfig {
 }
 
 /** Phần nội dung (không gồm tên / thời điểm) — để so "đã sửa chưa" và gộp lịch sử trùng. */
-export type ExportConfigBody = Pick<MongoExportConfig, 'target' | 'title' | 'columns' | 'explode' | 'joins'>;
+export type ExportConfigBody = Pick<MongoExportConfig, 'target' | 'title' | 'columns' | 'explode' | 'joins' | 'mergeBy' | 'mergeGather'>;
 
 function isConfig(v: unknown): v is MongoExportConfig {
   if (!v || typeof v !== 'object') return false;
@@ -64,6 +68,8 @@ const newId = () => `xc_${Math.random().toString(36).slice(2, 10)}${Date.now().t
 export function configSignature(c: ExportConfigBody): string {
   return JSON.stringify({
     t: c.target, h: c.title.trim(), c: c.columns, e: c.explode || '', j: c.joins?.length ? c.joins : [],
+    // Chỉ thêm khoá khi có gộp ô — cấu hình cũ giữ nguyên chữ ký.
+    ...(c.mergeBy?.length ? { m: c.mergeBy, g: !!c.mergeGather } : {}),
   });
 }
 
@@ -89,6 +95,7 @@ export function upsertExportConfig(input: ExportConfigBody & { id?: string; name
   const body = {
     name: input.name.trim(), target: input.target, title: input.title, columns: input.columns,
     explode: input.explode || undefined, joins: input.joins?.length ? input.joins : undefined,
+    mergeBy: input.mergeBy?.length ? input.mergeBy : undefined, mergeGather: input.mergeBy?.length && input.mergeGather ? true : undefined,
   };
   let id: string;
   if (at >= 0) {
@@ -138,6 +145,7 @@ export function recordExportHistory(
   list.push({
     id, name: opts.name?.trim() || body.title.trim() || body.target, target: body.target, title: body.title, columns: body.columns,
     explode: body.explode || undefined, joins: body.joins?.length ? body.joins : undefined,
+    mergeBy: body.mergeBy?.length ? body.mergeBy : undefined, mergeGather: body.mergeBy?.length && body.mergeGather ? true : undefined,
     auto: true, createdAt: now, usedAt: now, ...rowsPatch,
   });
   // Vượt trần thì bỏ mục LỊCH SỬ lâu nhất không dùng — cấu hình đã lưu không bị đụng tới.

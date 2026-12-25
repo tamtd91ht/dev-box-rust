@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Xuất Excel: GỘP Ô THEO NHÓM (khoá `mergeBy`)** — hộp xuất dùng chung (MongoDB · PostgreSQL · ES documents). Dành cho
+  dữ liệu phẳng mà mỗi dòng là một phần tử con của đối tượng cha lặp lại (vd. mỗi dòng một cặp tenant – provider).
+  - Dưới bảng cột có **"⊞ Gộp ô theo"**: chọn một hay nhiều cột làm khoá nhóm (kể cả cột nối `~b.x`). Có khoá thì hiện
+    hàng **"Cột gộp theo nhóm"** để tick từng cột (cột khoá tự được tick) và ô **"Gom các dòng cùng khoá lại liền nhau"**.
+  - Quy tắc: chỉ các dòng LIỀN NHAU cùng khoá mới chung nhóm; khoá so bằng giá trị gốc; hai nhóm khác nhau trùng giá trị
+    (cùng Agency) không gộp sang nhau; khoá rỗng không gộp; nhóm một dòng không tạo vùng gộp; ô gộp lấy dòng đầu, căn
+    giữa dọc. **STT đếm và gộp theo nhóm.** Cột gộp có Σ thì **cộng một lần mỗi nhóm**.
+  - "Gom" không sắp a-b-c: nhóm xếp theo lần xuất hiện đầu tiên của khoá, thứ tự trong nhóm giữ nguyên.
+  - Cảnh báo kèm thông báo kết quả: cột gộp có giá trị lệch trong nhóm (tên cột + số nhóm), và khoá nằm ở nhiều đoạn
+    rời nhau khi không bật gom. File có ô gộp không bật auto-filter.
+  - Lưu theo cấu hình / bản nháp / lịch sử (`mergeBy`, `mergeGather`, `columns[].merge`); cấu hình cũ không có các khoá
+    này cho ra file y như trước. Không chọn khoá mà đang tách dòng thì vẫn gộp theo bản ghi cha như cũ (ô gộp giờ căn
+    giữa dọc thay vì căn trên).
+  - **Trợ lý "✨ Gợi ý cấu hình" sinh được** `mergeBy` / `mergeGather` / `merge` từng cột (vd. "gộp theo tenant"); cột gộp
+    mà thiếu khoá thì báo lỗi, không tự đoán; khoá `~x.…` chỉ nhận phép nối đã khai.
+  - So với bản đề xuất gốc: bỏ `sttByGroup` và `repeatInsteadOfMerge` (để trống khoá = lặp giá trị), cho phép gộp + Σ.
+  - Kiểm trong `npm run check:export-ai` (đọc lại file .xlsx). **Chưa kiểm trong app thật, chưa gọi model thật.**
 - **Xuất Excel: tách dòng theo list + GỘP Ô các cột của bản ghi cha** (MongoDB find / aggregate · ES documents — nơi có
   "Tách list thành nhiều dòng"). Vd. kết quả aggregate `{tenant_id, total, providers: [{provider, count}]}`: bật tách
   dòng theo `providers`, khai cột `tenant_id`, `total`, `providers.provider`, `providers.count` → mỗi provider một dòng,

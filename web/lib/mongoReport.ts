@@ -73,6 +73,11 @@ export interface ReportColumn {
    * Cột không phải dạng số (có ô nào là chữ / ngày) thì bị bỏ qua dù đã chọn.
    */
   sum?: boolean;
+  /**
+   * Gộp ô theo NHÓM (khoá nhóm khai ở cấu hình xuất — `mergeBy`): các dòng liền nhau cùng khoá thành một ô ở cột này,
+   * lấy giá trị dòng đầu. Chỉ có nghĩa khi có khoá nhóm. Cột gộp mà bật `sum` thì cộng MỘT lần mỗi nhóm.
+   */
+  merge?: boolean;
 }
 
 export const TOTAL_LABEL = 'Tổng cộng';
@@ -174,7 +179,61 @@ export interface ReportMeta {
    * ô (STT đánh theo bản ghi, dải màu theo bản ghi, dòng tổng chỉ cộng một lần mỗi bản ghi). Có gộp thì không bật
    * auto-filter (Excel lọc sai trên ô gộp).
    */
-  merge?: { groups: number[]; childPath: string };
+  merge?: {
+    groups: number[];
+    /** Chế độ TÁCH DÒNG: field list đã tách — cột không nằm dưới nó và đồng nhất trong bản ghi thì tự gộp. */
+    childPath?: string;
+    /**
+     * Chế độ KHOÁ NHÓM (`groupRowsByKey`): chỉ gộp cột có `merge: true` (và STT), kể cả khi giá trị trong nhóm lệch
+     * nhau — khi đó lấy dòng đầu và báo qua `onMismatch` (tên cột → số nhóm lệch).
+     */
+    explicit?: boolean;
+    onMismatch?: (cols: Array<{ header: string; groups: number }>) => void;
+  };
+}
+
+/** Khoá so nhóm của một giá trị gốc (trước format / map / fn): ObjectId, ngày… đã được collectByPath mở gói. */
+function keyPart(v: unknown): string {
+  if (v === null || v === undefined || v === '') return '';
+  if (typeof v === 'string') return `s:${v}`;
+  if (typeof v === 'number' || typeof v === 'boolean') return `p:${String(v)}`;
+  try { return `j:${JSON.stringify(v)}`; } catch { return `j:${String(v)}`; }
+}
+
+/**
+ * Chia dòng thành NHÓM theo khoá `mergeBy` (một hay nhiều field, kể cả field của phép nối "~b.x") để gộp ô.
+ *   · Chỉ các dòng LIỀN NHAU cùng khoá mới chung nhóm — không tự đổi thứ tự dữ liệu, trừ khi `gather` bật.
+ *   · `gather`: gom các dòng cùng khoá lại liền nhau, nhóm xếp theo lần xuất hiện ĐẦU TIÊN của khoá, thứ tự các dòng
+ *     trong nhóm giữ nguyên (ổn định) — không sắp theo a-b-c, để giữ thứ tự mà query đã sắp.
+ *   · Khoá rỗng (MỌI field đều null / "") không gộp: mỗi dòng một nhóm riêng.
+ * `split` = số khoá bị tách thành nhiều đoạn rời nhau (chỉ > 0 khi không gom) — để cảnh báo người dùng.
+ */
+export function groupRowsByKey<T>(rows: T[], mergeBy: string[], gather: boolean): { rows: T[]; groups: number[]; split: number } {
+  const paths = mergeBy.map((x) => x.trim()).filter(Boolean);
+  if (!paths.length) return { rows, groups: rows.map((_, i) => i), split: 0 };
+  const keyOf = (row: T): string => {
+    const parts = paths.map((path) => keyPart(collectByPath(row, path)));
+    return parts.every((x) => x === '') ? '' : parts.join('\u0001');
+  };
+  let keys = rows.map(keyOf);
+  let out = rows;
+  if (gather) {
+    const first = new Map<string, number>();
+    const rank = keys.map((k, i) => { if (k === '') return i; if (!first.has(k)) first.set(k, i); return first.get(k)!; });
+    const order = rows.map((_, i) => i).sort((a, b) => rank[a] - rank[b] || a - b);
+    out = order.map((i) => rows[i]);
+    keys = order.map((i) => keys[i]);
+  }
+  const groups: number[] = [];
+  const runsOf = new Map<string, number>();
+  let g = -1;
+  keys.forEach((k, i) => {
+    if (i === 0 || k === '' || k !== keys[i - 1]) { g += 1; if (k !== '') runsOf.set(k, (runsOf.get(k) ?? 0) + 1); }
+    groups.push(g);
+  });
+  let split = 0;
+  for (const n of runsOf.values()) if (n > 1) split += 1;
+  return { rows: out, groups, split };
 }
 
 // ── Value extraction ──────────────────────────────────────────────────────────
@@ -645,9 +704,15 @@ export async function buildReportXlsx(
   // Gộp ô theo bản ghi cha (sau tách dòng).
   const grp = meta.merge && meta.merge.groups.length === docs.length ? meta.merge.groups : null;
   const childPath = meta.merge?.childPath ?? '';
+  const explicit = !!grp && !!meta.merge?.explicit;
   const isChild = columns.map((c) => !!childPath && (c.path === childPath || c.path.startsWith(`${childPath}.`)));
-  /** Cột còn "gộp được": chưa gặp bản ghi nào mà các dòng của nó có giá trị KHÁC nhau ở cột này. */
-  const uniform = columns.map((c, i) => !!grp && !isChild[i]);
+  /**
+   * Cột gộp. Chế độ tách dòng: cột không thuộc list và chưa gặp bản ghi nào có giá trị KHÁC nhau giữa các dòng con (gặp
+   * thì thôi gộp). Chế độ khoá nhóm: đúng các cột người dùng chọn + STT, lệch thì vẫn gộp và đếm số nhóm lệch.
+   */
+  const uniform = columns.map((c, i) => !!grp && (explicit ? c.merge === true || c.path === NO_COLUMN_PATH : !isChild[i]));
+  const misGroups = columns.map(() => 0);
+  const misHere = columns.map(() => false);
   const firstVal: unknown[] = columns.map(() => null);
   const sumsOnce = columns.map(() => 0);
   const runs: Array<[number, number]> = [];
@@ -657,6 +722,7 @@ export async function buildReportXlsx(
   docs.forEach((doc, r) => {
     const head = !grp || r === 0 || grp[r] !== grp[r - 1];
     if (grp && head && r > 0) { if (r - 1 > runStart) runs.push([runStart, r - 1]); runStart = r; band ^= 1; }
+    if (explicit && head) misHere.fill(false);
     const row = ws.getRow(4 + r);
     columns.forEach((c, i) => {
       const cell = row.getCell(i + 1);
@@ -675,7 +741,10 @@ export async function buildReportXlsx(
       }
       if (uniform[i]) {
         if (head) firstVal[i] = cellKey(typed.value);
-        else if (firstVal[i] !== cellKey(typed.value)) uniform[i] = false;
+        else if (firstVal[i] !== cellKey(typed.value)) {
+          if (!explicit) uniform[i] = false;
+          else if (!misHere[i]) { misHere[i] = true; misGroups[i] += 1; }
+        }
       }
       cell.font = { name: 'Calibri', size: 10.5 };
       cell.alignment = { vertical: 'middle', horizontal: typed.align, ...(c.wrap ? { wrapText: true } : {}) };
@@ -698,9 +767,13 @@ export async function buildReportXlsx(
       for (const [a, b] of runs) {
         ws.mergeCells(4 + a, i + 1, 4 + b, i + 1);
         const cell = ws.getCell(4 + a, i + 1);
-        cell.alignment = { ...(cell.alignment ?? {}), vertical: 'top' };
+        cell.alignment = { ...(cell.alignment ?? {}), vertical: 'middle' };
       }
     });
+  }
+  if (explicit && meta.merge?.onMismatch) {
+    const bad = columns.map((c, i) => ({ header: c.header || c.path, groups: misGroups[i] })).filter((x) => x.groups > 0);
+    if (bad.length) meta.merge.onMismatch(bad);
   }
   // Cột đã gộp (giá trị của bản ghi cha lặp trên các dòng con) chỉ cộng MỘT lần mỗi bản ghi.
   const totals = columns.map((_, i) => (sumCols[i] && !sumBad[i] && sumCount[i] > 0 ? Math.round((grp && uniform[i] ? sumsOnce[i] : sums[i]) * 1e6) / 1e6 : undefined));

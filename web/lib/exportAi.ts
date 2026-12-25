@@ -71,6 +71,10 @@ export interface AiReportSuggestion {
   /** Tiêu đề báo cáo mới; rỗng = giữ tiêu đề đang có. */
   title: string;
   columns: ReportColumn[];
+  /** Khoá nhóm gộp ô: vắng = giữ khoá đang có; [] = tắt gộp ô. Cột nào gộp nằm ở `columns[].merge`. */
+  mergeBy?: string[];
+  /** Gom các dòng cùng khoá lại liền nhau (vắng = giữ nguyên). */
+  mergeGather?: boolean;
   note: string;
 }
 
@@ -82,7 +86,7 @@ export interface ReportAiContext {
   /** Tên ngắn các phép nối ĐÃ KHAI (cột được phép dùng `~tên_ngắn.field`). Trợ lý không tự khai phép nối. */
   aliases: string[];
   /** Cấu hình đang có trong hộp. */
-  current: { title: string; columns: ReportColumn[] };
+  current: { title: string; columns: ReportColumn[]; mergeBy?: string[]; mergeGather?: boolean };
   /** Giá trị mẫu (rỗng khi không bật gửi giá trị mẫu). */
   samples: string;
 }
@@ -101,6 +105,7 @@ function columnForModel(c: ReportColumn): Record<string, unknown> {
     ...(c.map?.rules.length ? { map: c.map } : {}),
     ...(c.fill?.fn?.trim() ? { fn: c.fill.fn } : {}),
     ...(c.sum !== undefined ? { sum: c.sum } : {}),
+    ...(c.merge ? { merge: true } : {}),
   };
 }
 
@@ -111,11 +116,13 @@ export function buildReportQuestion(ask: string, ctx: ReportAiContext): string {
     `<field_cua_nguon>\n${fields}\n</field_cua_nguon>`,
     ctx.aliases.length ? `Phép nối đã khai (được dùng field của chúng bằng path "~tên_ngắn.field"): ${ctx.aliases.map((a) => `~${a}`).join(', ')}` : 'Chưa có phép nối nào — KHÔNG dùng path bắt đầu bằng "~".',
     ctx.samples ? `<gia_tri_mau>\n${ctx.samples}\n</gia_tri_mau>` : '',
-    `<cau_hinh_hien_tai>\n${JSON.stringify({ title: ctx.current.title, columns: ctx.current.columns.map(columnForModel) })}\n</cau_hinh_hien_tai>`,
+    `<cau_hinh_hien_tai>\n${JSON.stringify({ title: ctx.current.title, ...(ctx.current.mergeBy?.length ? { mergeBy: ctx.current.mergeBy, mergeGather: !!ctx.current.mergeGather } : {}), columns: ctx.current.columns.map(columnForModel) })}\n</cau_hinh_hien_tai>`,
     `Trả về DUY NHẤT một object JSON (không markdown, không giải thích ngoài JSON):
 {"title": "tiêu đề báo cáo (bỏ khoá này nếu không đổi)",
  "columns": [ … TOÀN BỘ các cột của file theo đúng thứ tự, kể cả cột đang có mà người dùng không bảo bỏ … ],
  "sumRow": true|false (bỏ khoá này nếu người dùng không nhắc tới dòng tổng),
+ "mergeBy": ["tenant_id"] (GỘP Ô THEO NHÓM — xem dưới; bỏ khoá này nếu không đổi, [] = tắt gộp ô),
+ "mergeGather": true|false (gom các dòng cùng khoá lại liền nhau; bỏ khoá này nếu không đổi),
  "note": "một câu tiếng Việt: đã làm gì, giả định gì"}
 Mỗi cột là một object:
 - {"stt": true, "header": "STT"} — cột số thứ tự.
@@ -125,7 +132,9 @@ Mỗi cột là một object:
 - Đổi giá trị cố định: thêm "map": {"rules": [{"when": "true", "to": "Đang hoạt động"}], "fallback": "Ngừng hoạt động"} ("fallback" = mọi giá trị còn lại; bỏ đi thì giữ nguyên giá trị gốc).
 - Biến đổi bằng hàm: thêm "fn": "…" — trong hàm, v là giá trị của chính field đó, tên trần (vd. price) là field khác của dòng, [Tên cột] là ô của cột khác trong file.
 - CỘT TÍNH TOÁN (không lấy từ field nào): {"header": "Thành tiền", "fn": "price * quantity"} — không có "path".
-- "sum": true|false — có cộng cột này ở dòng tổng không (chỉ có nghĩa khi "sumRow" là true; cột không phải số tự bị bỏ qua).`,
+- "sum": true|false — có cộng cột này ở dòng tổng không (chỉ có nghĩa khi "sumRow" là true; cột không phải số tự bị bỏ qua).
+- "merge": true — gộp ô cột này theo nhóm (chỉ có nghĩa khi có "mergeBy").
+GỘP Ô THEO NHÓM: dùng khi mỗi dòng là một phần tử CON của một đối tượng cha lặp lại trên nhiều dòng (vd. mỗi dòng là một cặp tenant – provider). "mergeBy" là path của field định danh đối tượng cha (một hay nhiều path, được dùng cả "~tên_ngắn.field" của phép nối đã khai); các dòng LIỀN NHAU cùng khoá thành một nhóm. Đặt "merge": true cho những cột thuộc về đối tượng cha (mã, tên, email… — giống nhau trong cả nhóm), KHÔNG đặt cho cột của phần tử con. Cột STT tự đếm và gộp theo nhóm. Cột gộp có "sum" thì chỉ cộng một lần mỗi nhóm. Có cột "merge" thì BẮT BUỘC có "mergeBy". Chỉ đặt "mergeGather": true khi người dùng nói dữ liệu chưa sắp theo khoá.`,
     FN_GUIDE,
     'Ưu tiên cách đơn giản nhất: đổi vài giá trị cố định thì dùng "map", định dạng ngày thì dùng "pattern" — chỉ dùng "fn" khi hai cách đó không làm được.',
     CHAT_RULE,
@@ -162,7 +171,7 @@ function parseTime(o: Record<string, unknown>, where: string): TimeOpts | undefi
 }
 
 /** Kiểm cấu hình model trả về cho hộp xuất Excel. `note` có thêm cảnh báo field không thấy trong danh sách. */
-export function parseReportSuggestion(input: unknown, ctx: Pick<ReportAiContext, 'fields' | 'aliases'>): AiReportSuggestion {
+export function parseReportSuggestion(input: unknown, ctx: Pick<ReportAiContext, 'fields' | 'aliases'> & { /** Khoá gộp ô đang có trong hộp — để nhận cột "merge" khi trợ lý không nhắc lại khoá. */ mergeBy?: string[] }): AiReportSuggestion {
   if (!isObj(input) || !Array.isArray(input.columns)) throw new Error('Trợ lý không trả về danh sách cột ("columns") — thử hỏi lại.');
   if (!input.columns.length) throw new Error('Cấu hình trợ lý trả về không có cột nào.');
   if (input.columns.length > MAX_COLS) throw new Error(`Cấu hình có ${input.columns.length} cột — tối đa ${MAX_COLS}.`);
@@ -205,6 +214,7 @@ export function parseReportSuggestion(input: unknown, ctx: Pick<ReportAiContext,
       ...(map && path ? { map } : {}),
       ...(fn ? { fill: { fn, ...(path ? {} : { onEmpty: true }) } } : {}),
       ...(typeof c.sum === 'boolean' ? { sum: c.sum } : {}),
+      ...(c.merge === true ? { merge: true } : {}),
     };
   });
   // Dòng tổng: bật mà không chọn cột nào → mặc định mọi cột; tắt → bỏ hết lựa chọn; không nhắc → giữ đúng model trả.
@@ -212,11 +222,28 @@ export function parseReportSuggestion(input: unknown, ctx: Pick<ReportAiContext,
   let cols = columns;
   if (input.sumRow === false) cols = columns.map(({ sum: _s, ...rest }) => rest);
   else if (input.sumRow === true) cols = columns.map((c) => (data(c) ? { ...c, sum: c.sum ?? !columns.some((x) => x.sum === true) } : c));
+  // Gộp ô theo nhóm: khoá phải là path hợp lệ; "~x.…" chỉ của phép nối đã khai; cột gộp mà không có khoá là lỗi (không tự đoán).
+  let mergeBy: string[] | undefined;
+  if (Array.isArray(input.mergeBy)) {
+    if (input.mergeBy.length > 5) throw new Error('Khoá gộp ô ("mergeBy") tối đa 5 field.');
+    mergeBy = [...new Set(input.mergeBy.map((k, i) => {
+      const path = typeof k === 'string' ? k.trim() : '';
+      if (!path || path.length > 200 || !PATH_RE.test(path)) throw new Error(`Khoá gộp ô thứ ${i + 1} không phải path hợp lệ.`);
+      if (path.startsWith('~') && !ctx.aliases.includes(path.slice(1).split('.')[0])) throw new Error(`Khoá gộp ô "${path}" dùng phép nối chưa khai.`);
+      if (!path.startsWith('~') && !known.has(path) && !knownPrefix(path)) unknown.push(path);
+      return path;
+    }))];
+  }
+  const effective = mergeBy ?? ctx.mergeBy ?? [];
+  if (!effective.length) {
+    if (cols.some((c) => c.merge) && mergeBy === undefined) throw new Error('Cấu hình có cột gộp ô ("merge") nhưng thiếu khoá nhóm ("mergeBy") — hỏi lại và nói rõ gộp theo field nào.');
+    cols = cols.map(({ merge: _m, ...rest }) => rest);
+  }
   const note = [
     str(input.note, 600),
     unknown.length ? `⚠ Không thấy trong danh sách field: ${[...new Set(unknown)].slice(0, 8).join(', ')} — kiểm lại chính tả trước khi xuất.` : '',
   ].filter(Boolean).join('\n');
-  return { title: str(input.title, 120), columns: cols, note };
+  return { title: str(input.title, 120), columns: cols, ...(mergeBy ? { mergeBy } : {}), ...(typeof input.mergeGather === 'boolean' ? { mergeGather: input.mergeGather } : {}), note };
 }
 
 /** Bản đọc được của cấu hình (hiện trong thẻ trả lời của hộp chat). */
@@ -229,6 +256,7 @@ export function describeReportSuggestion(s: AiReportSuggestion): string {
       c.map ? `đổi: ${c.map.rules.map((r) => `${r.when || '(trống)'} → ${r.to || '(trống)'}`).join(', ')}${c.map.fallback ? `, còn lại → ${c.map.fallback}` : ''}` : '',
       c.fill?.fn ? `ƒ ${c.fill.fn.replace(/\s+/g, ' ')}` : '',
       sumOn && c.sum === true ? 'Σ cộng' : '',
+      c.merge ? '⊞ gộp theo nhóm' : '',
     ].filter(Boolean);
     return `${String(i + 1).padStart(2, ' ')}. ${c.header || src}  ←  ${src}${bits.length ? `\n      ${bits.join(' · ')}` : ''}`;
   });
@@ -236,6 +264,8 @@ export function describeReportSuggestion(s: AiReportSuggestion): string {
     s.title ? `Tiêu đề: ${s.title}` : '',
     ...lines,
     sumOn ? 'Dòng tổng ở cuối bảng: CÓ' : '',
+    s.mergeBy === undefined ? '' : s.mergeBy.length ? `Gộp ô theo: ${s.mergeBy.join(' + ')}` : 'Gộp ô theo nhóm: TẮT',
+    s.mergeGather === undefined ? '' : `Gom các dòng cùng khoá lại liền nhau: ${s.mergeGather ? 'CÓ' : 'không'}`,
   ].filter(Boolean).join('\n');
 }
 

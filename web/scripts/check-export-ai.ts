@@ -145,5 +145,77 @@ void (async () => {
   assert.deepEqual([4, 5, 6].map((r) => flat.getCell(r, 1).value), [1, 2, 3], 'không gộp: STT theo dòng');
   assert.equal(flat.getCell(10, 3).value, 5 + 5 + 4 + 9 + 9 + 9, 'không gộp: cộng mọi dòng như cũ');
   assert.ok(flat.autoFilter);
+
+  // ── Gộp ô theo KHOÁ NHÓM (dữ liệu phẳng: mỗi dòng một cặp tenant – provider) ──
+  const { groupRowsByKey } = await import('../lib/mongoReport');
+  const flatRows = [
+    { tenant_id: 'T1', email: 'a@x', agency: 'AG', provider: 'mobi', total: 6, quota: 100 },
+    { tenant_id: 'T1', email: 'a@x', agency: 'AG', provider: 'viettel', total: 7, quota: 100 },
+    { tenant_id: 'T1', email: 'KHAC', agency: 'AG', provider: 'vina', total: 8, quota: 100 },
+    { tenant_id: 'T2', email: 'b@x', agency: 'AG', provider: 'mobi', total: 21, quota: 50 },
+    { tenant_id: 'T2', email: 'b@x', agency: 'AG', provider: 'vina', total: 2, quota: 50 },
+    { tenant_id: null, email: '', agency: 'AG', provider: 'p', total: 1, quota: 1 },
+    { tenant_id: null, email: '', agency: 'AG', provider: 'q', total: 1, quota: 1 },
+    { tenant_id: 'T3', email: 'c@x', agency: 'AG', provider: 'mobi', total: 4, quota: 10 },
+    { tenant_id: 'T1', email: 'a@x', agency: 'AG', provider: 'late', total: 1, quota: 100 },
+  ];
+  const kg = groupRowsByKey(flatRows, ['tenant_id'], false);
+  assert.deepEqual(kg.groups, [0, 0, 0, 1, 1, 2, 3, 4, 5], 'liền nhau cùng khoá = một nhóm; khoá rỗng mỗi dòng một nhóm');
+  assert.equal(kg.split, 1, 'T1 nằm ở hai đoạn rời nhau → cảnh báo');
+  assert.equal(kg.rows, flatRows, 'không gom thì không đổi thứ tự');
+  const gathered = groupRowsByKey(flatRows, ['tenant_id'], true);
+  assert.deepEqual(gathered.rows.map((r) => r.provider), ['mobi', 'viettel', 'vina', 'late', 'mobi', 'vina', 'p', 'q', 'mobi'], 'gom: nhóm theo lần xuất hiện đầu, thứ tự trong nhóm giữ nguyên');
+  assert.equal(gathered.split, 0);
+  assert.deepEqual(groupRowsByKey(flatRows, [], false).groups.length, 9, 'không khoá → mỗi dòng một nhóm');
+  assert.deepEqual(groupRowsByKey([{ a: 1, b: null }, { a: 1, b: null }, { a: 1, b: 2 }], ['a', 'b'], false).groups, [0, 0, 1], 'khoá nhiều field');
+  const kcols = [
+    { header: 'STT', path: NO_COLUMN_PATH, format: 'number' as const },
+    { header: 'Tenant', path: 'tenant_id', format: 'auto' as const, merge: true, sum: false },
+    { header: 'Email', path: 'email', format: 'auto' as const, merge: true, sum: false },
+    { header: 'Agency', path: 'agency', format: 'auto' as const, merge: true, sum: false },
+    { header: 'Provider', path: 'provider', format: 'auto' as const, sum: false },
+    { header: 'Sản lượng', path: 'total', format: 'auto' as const, sum: true },
+    { header: 'Hạn mức', path: 'quota', format: 'auto' as const, merge: true, sum: true },
+  ];
+  let bad: Array<{ header: string; groups: number }> = [];
+  const kblob = await buildReportXlsx({ title: 'T', target: 'db.c', rowCount: 9, merge: { groups: kg.groups, explicit: true, onMismatch: (b) => { bad = b; } } }, kcols, kg.rows);
+  const kwb = new ExcelJS.Workbook();
+  await kwb.xlsx.load(await kblob.arrayBuffer());
+  const k = kwb.worksheets[0]; // dữ liệu 4-12, tổng 13
+  assert.equal(k.getCell(6, 2).master.address, 'B4', 'T1 gộp 3 dòng');
+  assert.equal(k.getCell(8, 2).master.address, 'B7', 'T2 gộp 2 dòng');
+  assert.equal(k.getCell(7, 4).master.address, 'D7', 'hai tenant cùng Agency KHÔNG gộp sang nhau');
+  assert.equal(k.getCell(6, 4).master.address, 'D4');
+  assert.equal(k.getCell(9, 2).isMerged || k.getCell(10, 2).isMerged, false, 'khoá rỗng không gộp');
+  assert.equal(k.getCell(11, 2).isMerged, false, 'nhóm một dòng không tạo vùng gộp');
+  assert.equal(k.getCell(5, 5).isMerged, false, 'cột không chọn thì không gộp');
+  assert.equal(k.getCell(4, 2).alignment?.vertical, 'middle');
+  assert.deepEqual([4, 7, 9, 10, 11, 12].map((r) => k.getCell(r, 1).value), [1, 2, 3, 4, 5, 6], 'STT theo nhóm');
+  assert.equal(k.getCell(6, 3).master.address, 'C4', 'giá trị lệch vẫn gộp, lấy dòng đầu');
+  assert.equal(k.getCell(4, 3).value, 'a@x');
+  assert.deepEqual(bad, [{ header: 'Email', groups: 1 }], 'cảnh báo tên cột + số nhóm lệch');
+  assert.equal(k.getCell(13, 6).value, 51, 'cột không gộp: cộng mọi dòng');
+  assert.equal(k.getCell(13, 7).value, 100 + 50 + 1 + 1 + 10 + 100, 'cột gộp có Σ: cộng một lần mỗi nhóm');
+  assert.equal(k.autoFilter, undefined);
+
+  // Trợ lý: mergeBy + merge
+  const mctx = { fields: [{ path: 'tenant_id' }, { path: 'provider' }, { path: 'total' }], aliases: ['b'] };
+  const ms = parseReportSuggestion({ mergeBy: ['tenant_id', '~b.email'], mergeGather: true, columns: [{ stt: true }, { path: 'tenant_id', merge: true }, { path: '~b.email', merge: true }, { path: 'provider' }, { path: 'total', sum: true }], sumRow: true }, mctx);
+  assert.deepEqual(ms.mergeBy, ['tenant_id', '~b.email']);
+  assert.equal(ms.mergeGather, true);
+  assert.deepEqual(ms.columns.map((c) => !!c.merge), [false, true, true, false, false]);
+  assert.match(describeReportSuggestion(ms), /Gộp ô theo: tenant_id \+ ~b\.email/);
+  assert.throws(() => parseReportSuggestion({ columns: [{ path: 'tenant_id', merge: true }] }, mctx), /thiếu khoá nhóm/, 'cột gộp mà không có khoá → lỗi, không tự đoán');
+  assert.equal(parseReportSuggestion({ columns: [{ path: 'tenant_id', merge: true }] }, { ...mctx, mergeBy: ['tenant_id'] }).columns[0].merge, true, 'hộp đã có khoá thì nhận');
+  assert.equal(parseReportSuggestion({ mergeBy: [], columns: [{ path: 'tenant_id', merge: true }] }, mctx).columns[0].merge, undefined, 'mergeBy [] = tắt, bỏ cờ gộp');
+  assert.throws(() => parseReportSuggestion({ mergeBy: ['~zz.id'], columns: [{ path: 'total' }] }, mctx), /phép nối chưa khai/);
+  assert.throws(() => parseReportSuggestion({ mergeBy: ['a b; drop'], columns: [{ path: 'total' }] }, mctx), /path hợp lệ/);
+  assert.match(buildReportQuestion('gộp theo tenant', { target: 'db.c', ...mctx, samples: '', current: { title: 'T', columns: ms.columns, mergeBy: ['tenant_id'] } }), /"mergeBy":\["tenant_id"\]/);
+
+  // Cấu hình cũ không có gộp ô giữ nguyên chữ ký
+  const { configSignature } = await import('../lib/mongoExportConfigs');
+  const baseCfg = { target: 'db.c', title: 'T', columns: [{ header: 'A', path: 'a', format: 'auto' as const }] };
+  assert.equal(configSignature(baseCfg), configSignature({ ...baseCfg, mergeBy: [] }));
+  assert.notEqual(configSignature(baseCfg), configSignature({ ...baseCfg, mergeBy: ['a'] }));
   console.log('check-export-ai: OK');
 })().catch((e) => { console.error(e); process.exit(1); });

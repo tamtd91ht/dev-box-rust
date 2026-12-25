@@ -15,7 +15,7 @@
 
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { buildReportXlsx, explodeRows, reportFilename, columnInput, MAX_EXPORT_ROWS, NO_COLUMN_PATH, COMPUTED_PATH } from '@/lib/mongoReport';
+import { buildReportXlsx, explodeRows, groupRowsByKey, reportFilename, columnInput, MAX_EXPORT_ROWS, NO_COLUMN_PATH, COMPUTED_PATH } from '@/lib/mongoReport';
 import { runCellFns } from '@/lib/cellFn';
 import { planColumnFns } from '@/lib/colFns';
 import { fnRefs, mergeFnRefs } from '@/lib/cellFnCore';
@@ -145,6 +145,16 @@ export default function ExportDialog(props: ExportDialogProps) {
   const [focusJoin, setFocusJoin] = useState<string | null>(null);
   /** Đang mở bảng chọn cột của dòng tổng. */
   const [sumOpen, setSumOpen] = useState(false);
+  /** Gộp ô theo nhóm: khoá nhóm (path) + có gom các dòng cùng khoá lại liền nhau không. Cột nào gộp nằm ở `columns[].merge`. */
+  const [mergeBy, setMergeByRaw] = useState<string[]>(() => draft?.mergeBy ?? []);
+  const [mergeGather, setMergeGather] = useState(() => !!draft?.mergeGather);
+  /** Đổi khoá nhóm: cột TRÙNG khoá mới thêm thì tự tick gộp; bỏ hết khoá thì bỏ luôn cờ gộp của mọi cột. */
+  const setMergeBy = (next: string[]) => {
+    const added = next.filter((k) => !mergeBy.includes(k));
+    setMergeByRaw(next);
+    if (!next.length) setColumns((cur) => (cur.some((c) => c.merge) ? cur.map(({ merge: _m, ...c }) => c) : cur));
+    else if (added.length) setColumns((cur) => cur.map((c) => (added.includes(c.path.trim()) ? { ...c, merge: true } : c)));
+  };
   /** Phần nối bảng đang thu gọn (nhớ giữa các lần mở). Có yêu cầu nhảy tới một phép nối thì tự mở ra. */
   const [joinsFolded, setJoinsFolded] = useState(() => { try { return localStorage.getItem('devbox.export.joinsFolded') === '1'; } catch { return false; } });
   useEffect(() => { if (focusJoin) setJoinsFolded(false); }, [focusJoin]);
@@ -154,10 +164,10 @@ export default function ExportDialog(props: ExportDialogProps) {
   useEffect(() => {
     if (!draftKey) return;
     // `key` của cột chỉ là khoá React — không lưu (nạp lại thì đánh số mới).
-    draftRef.current = { title, columns: columns.map(({ key: _k, ...c }) => c), explodeOn, explodePath, joins };
+    draftRef.current = { title, columns: columns.map(({ key: _k, ...c }) => c), explodeOn, explodePath, joins, mergeBy, mergeGather };
     const t = setTimeout(() => { if (draftRef.current) saveExportDraft(draftKey, target, draftRef.current); draftRef.current = null; }, 400);
     return () => clearTimeout(t);
-  }, [draftKey, target, title, columns, explodeOn, explodePath, joins]);
+  }, [draftKey, target, title, columns, explodeOn, explodePath, joins, mergeBy, mergeGather]);
   useEffect(() => () => {
     if (draftKey && draftRef.current) saveExportDraft(draftKey, target, draftRef.current);
   }, [draftKey, target]);
@@ -259,6 +269,7 @@ export default function ExportDialog(props: ExportDialogProps) {
     const paths = [...new Set([
       ...validColumns.map((c) => c.path).filter((p) => !isJoinPath(p)),
       ...(explode ? [explode] : []),
+      ...mergeBy,
       // Khoá "~b.x" (nối chuỗi) là field của phép nối b, không phải của dữ liệu này.
       ...usedJoins.map((j) => j.sourceField).filter((p) => !isJoinPath(p.trim())),
       ...fnUse.fields,
@@ -272,7 +283,7 @@ export default function ExportDialog(props: ExportDialogProps) {
         : [...new Set([...mine.map((s) => s!.rest.split('.')[0]), ...(fromFn ?? []).map((f) => f.split('.')[0])])];
     }
     return { paths, need };
-  }, [validColumns, explode, usedJoins, fnUse]);
+  }, [validColumns, explode, usedJoins, fnUse, mergeBy]);
 
   // DÒNG MẪU cho ô xem trước của hàm: 5 dòng đầu của đúng tập sẽ xuất, đã nối dữ liệu biến / tab. Chỉ tải khi có
   // khung hàm đang mở (wantSample), và tải lại khi field / phép nối cần đổi.
@@ -484,7 +495,8 @@ export default function ExportDialog(props: ExportDialogProps) {
   const currentBody = useMemo<ExportConfigBody>(() => ({
     target, title, columns: toReportColumns(columns),
     explode: explode || undefined, joins: allowJoin && joins.length ? joins : undefined,
-  }), [target, title, columns, explode, allowJoin, joins]);
+    ...(mergeBy.length ? { mergeBy, ...(mergeGather ? { mergeGather: true } : {}) } : {}),
+  }), [target, title, columns, explode, allowJoin, joins, mergeBy, mergeGather]);
   const currentSig = useMemo(() => configSignature(currentBody), [currentBody]);
   const active = activeId ? configs.find((c) => c.id === activeId) ?? null : null;
   const dirty = active ? configSignature(active) !== currentSig : hasDataColumn(columns);
@@ -518,12 +530,14 @@ export default function ExportDialog(props: ExportDialogProps) {
     setConfigs(r.list);
   };
 
-  const fill = (c: Pick<MongoExportConfig, 'title' | 'columns' | 'explode' | 'joins'>) => {
+  const fill = (c: Pick<MongoExportConfig, 'title' | 'columns' | 'explode' | 'joins' | 'mergeBy' | 'mergeGather'>) => {
     setTitle(c.title || defaultTitle);
     setColumns(c.columns.length ? withKeys(c.columns) : initialColumns());
     setExplodeOn(allowExplode ? !!c.explode : false);
     setExplodePath(allowExplode ? c.explode ?? '' : '');
     setJoins(allowJoin ? c.joins ?? [] : []);
+    setMergeByRaw(c.mergeBy ?? []);
+    setMergeGather(!!c.mergeGather);
     setFocusJoin(null);
     setError(null);
   };
@@ -589,9 +603,16 @@ export default function ExportDialog(props: ExportDialogProps) {
 
       // Tách dòng sau khi tải xong: trần MAX_EXPORT_ROWS áp cho số dòng RA (sau tách), không phải số bản ghi.
       const records = fetched.rows.length;
-      const { rows, capped: explodeCapped, exploded, groups } = explode
+      const ex = explode
         ? explodeRows(fetched.rows, explode, MAX_EXPORT_ROWS)
         : { rows: fetched.rows, capped: false, exploded: 0, groups: [] as number[] };
+      const { capped: explodeCapped, exploded } = ex;
+      // Gộp ô theo khoá nhóm (sau tách dòng, trước khi chạy hàm của cột — hàm phải thấy đúng thứ tự dòng cuối cùng).
+      const keyed = mergeBy.length ? groupRowsByKey(ex.rows, mergeBy, mergeGather) : null;
+      const rows = keyed ? keyed.rows : ex.rows;
+      const groups = keyed ? keyed.groups : ex.groups;
+      const mergeWarn: string[] = [];
+      if (keyed?.split) mergeWarn.push(`${keyed.split.toLocaleString('en-US')} khoá nhóm nằm ở nhiều đoạn rời nhau nên không gộp được hết — bật "Gom các dòng cùng khoá" hoặc sort theo khoá trong query`);
       const capped = fetched.capped || explodeCapped;
       const notes = [
         explode ? `tách theo ${explode} từ ${records.toLocaleString('en-US')} bản ghi` : '',
@@ -620,7 +641,9 @@ export default function ExportDialog(props: ExportDialogProps) {
           target,
           rowCount: rows.length,
           note: notes.length ? notes.join('   ·   ') : undefined,
-          ...(explode && explodeMerge && exploded > 0 ? { merge: { groups, childPath: explode } } : {}),
+          ...(keyed
+            ? { merge: { groups, explicit: true, onMismatch: (bad: Array<{ header: string; groups: number }>) => mergeWarn.push(`cột gộp có giá trị lệch trong nhóm (đã lấy dòng đầu): ${bad.map((b) => `${b.header} — ${b.groups} nhóm`).join(', ')}`) } }
+            : explode && explodeMerge && exploded > 0 ? { merge: { groups, childPath: explode } } : {}),
         },
         reportCols,
         rows,
@@ -630,7 +653,8 @@ export default function ExportDialog(props: ExportDialogProps) {
       await save.write(blob);
       // Ghi lịch sử: cùng nội dung với cấu hình nào thì chỉ cập nhật thời điểm + số dòng của mục đó.
       try { recordExportHistory(currentBody, { rows: rows.length }); } catch { /* lịch sử là phụ */ }
-      onDone(rows.length, save.picked ? save.name : `${save.name} (thư mục Downloads)`);
+      // Cảnh báo gộp ô đi kèm thông báo kết quả (không ghi vào file).
+      onDone(rows.length, `${save.picked ? save.name : `${save.name} (thư mục Downloads)`}${mergeWarn.length ? ` · ⚠ ${mergeWarn.join('; ')}` : ''}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -741,7 +765,7 @@ export default function ExportDialog(props: ExportDialogProps) {
           {joinDefaults && (() => {
             // Field của nguồn (không gồm field của bảng nối) + kiểu nếu màn hình có gợi ý kiểu.
             const aiFields = fieldSuggestions.map((f) => (typeof f === 'string' ? { path: f } : { path: f.value, type: f.hint }));
-            const aiCtx = { fields: aiFields, aliases };
+            const aiCtx = { fields: aiFields, aliases, mergeBy };
             return (
               <AiQueryButton<AiReportSuggestion>
                 stack={joinDefaults.kind}
@@ -760,7 +784,7 @@ export default function ExportDialog(props: ExportDialogProps) {
                 applyLabel="Dùng cấu hình này"
                 wording={{
                   button: '✨ Gợi ý cấu hình', heading: 'Gợi ý cấu hình xuất', noun: 'cấu hình xuất', resultKeys: ['columns'],
-                  intro: 'Mô tả file cần xuất, trợ lý khai các cột: tên cột, định dạng, đổi giá trị, hàm, cột tính toán, dòng tổng. Hỏi tiếp để sửa — “bỏ cột…”, “đổi tên…”. Trợ lý không khai nối bảng.',
+                  intro: 'Mô tả file cần xuất, trợ lý khai các cột: tên cột, định dạng, đổi giá trị, hàm, cột tính toán, dòng tổng, gộp ô theo nhóm. Hỏi tiếp để sửa — “bỏ cột…”, “đổi tên…”. Trợ lý không khai nối bảng.',
                 }}
                 buildQuestion={async (ask, samples) => {
                   let sampleText = '';
@@ -770,11 +794,11 @@ export default function ExportDialog(props: ExportDialogProps) {
                       sampleText = sampleValuesText(got.rows.slice(0, 5).map((r) => ({ json: JSON.stringify(r) })));
                     } catch { /* không lấy được mẫu → vẫn gợi ý được bằng tên field */ }
                   }
-                  return buildReportQuestion(ask, { target, ...aiCtx, samples: sampleText, current: { title, columns: toReportColumns(columns) } });
+                  return buildReportQuestion(ask, { target, ...aiCtx, samples: sampleText, current: { title, columns: toReportColumns(columns), mergeBy, mergeGather } });
                 }}
                 parse={(o) => { const sug = parseReportSuggestion(o, aiCtx); return { code: describeReportSuggestion(sug), note: sug.note, payload: sug }; }}
                 apply={(sug) => {
-                  const prev = { title, columns };
+                  const prev = { title, columns, mergeBy, mergeGather };
                   // Giữ các thiết lập trợ lý không biết tới (phân cách, wrap, thêm trái / phải) của cột cùng field.
                   const pool = [...columns];
                   setColumns(sug.columns.map((c, i) => {
@@ -784,7 +808,10 @@ export default function ExportDialog(props: ExportDialogProps) {
                     return { ...c, key: i, ...(old?.sep ? { sep: old.sep } : {}), ...(old?.wrap ? { wrap: true } : {}), ...(Object.keys(fill).length ? { fill } : {}) };
                   }));
                   if (sug.title) setTitle(sug.title);
-                  return { what: `${sug.columns.length} cột vào hộp xuất`, state: 'chưa xuất', undo: () => { setColumns(prev.columns); setTitle(prev.title); } };
+                  // Khoá gộp ô: ghi thẳng (không qua setMergeBy — cờ gộp của từng cột đã do trợ lý khai).
+                  if (sug.mergeBy) setMergeByRaw(sug.mergeBy);
+                  if (sug.mergeGather !== undefined) setMergeGather(sug.mergeGather);
+                  return { what: `${sug.columns.length} cột vào hộp xuất`, state: 'chưa xuất', undo: () => { setColumns(prev.columns); setTitle(prev.title); setMergeByRaw(prev.mergeBy); setMergeGather(prev.mergeGather); } };
                 }}
               />
             );
@@ -841,7 +868,53 @@ export default function ExportDialog(props: ExportDialogProps) {
                     ))}
                     <button type="button" className="ghost sm" disabled={busy} title="Về mặc định: mọi cột dạng số"
                       onClick={() => setColumns((cur) => setSumRow(cur, true))}>↺ mặc định</button>
+                    {/* ── Gộp ô theo nhóm ── */}
+            {(() => {
+              const dataCols = normalizeColumns(columns).filter((c) => c.path.trim() && c.path.trim() !== NO_COLUMN_PATH);
+              const keyChoices = [...new Set(dataCols.map((c) => c.path.trim()).filter((x) => x !== COMPUTED_PATH && !mergeBy.includes(x)))];
+              const nameOf = (path: string) => { const c = dataCols.find((x) => x.path.trim() === path); return c?.header.trim() ? `${c.header.trim()} (${path})` : path; };
+              return (
+                <div className="xsum" style={{ paddingLeft: 0 }}>
+                  <div className="xsum-row">
+                    <b title={'Các dòng LIỀN NHAU có cùng khoá là một nhóm; ở những cột bạn chọn, cả nhóm gộp thành một ô (lấy giá trị dòng đầu).\n'
+                      + 'Vd. mỗi dòng là một cặp tenant – provider: gộp theo tenant_id, tick các cột Tenant ID / Email / Domain.\n'
+                      + 'STT đếm theo nhóm. Cột gộp mà có cộng ở dòng tổng thì cộng một lần mỗi nhóm. File có ô gộp không bật auto-filter.'}>⊞ Gộp ô theo</b>
+                    {mergeBy.map((k) => (
+                      <span key={k} className="chip-btn on" style={{ cursor: 'default' }}>
+                        {nameOf(k)}{' '}
+                        <button type="button" className="tp-chip-x" disabled={busy} title="Bỏ khoá này" onClick={() => setMergeBy(mergeBy.filter((x) => x !== k))}>✕</button>
+                      </span>
+                    ))}
+                    <select className="input" style={{ flex: '0 1 240px', width: 'auto', minWidth: 0 }} value="" disabled={busy || keyChoices.length === 0}
+                      title="Khoá nhóm: chọn trong các cột đang khai (vd. tenant_id). Chọn thêm lần nữa để khoá gồm nhiều field."
+                      onChange={(e) => { if (e.target.value) setMergeBy([...mergeBy, e.target.value]); }}>
+                      <option value="">{mergeBy.length ? '＋ thêm field vào khoá…' : 'không gộp — chọn field làm khoá nhóm…'}</option>
+                      {keyChoices.map((k) => <option key={k} value={k}>{nameOf(k)}</option>)}
+                    </select>
+                    {mergeBy.length > 0 && (
+                      <label className="xchk" title={'Dữ liệu chưa sắp theo khoá thì cùng một khoá có thể nằm ở nhiều chỗ và không gộp được hết.\nBật: gom các dòng cùng khoá lại liền nhau; nhóm xếp theo lần xuất hiện đầu tiên, thứ tự trong nhóm giữ nguyên.'}>
+                        <input type="checkbox" checked={mergeGather} disabled={busy} onChange={(e) => setMergeGather(e.target.checked)} />
+                        Gom các dòng cùng khoá lại liền nhau
+                      </label>
+                    )}
                   </div>
+                  {mergeBy.length > 0 && (
+                    <div className="xsum-row">
+                      <span className="xsum-name">Cột gộp theo nhóm:</span>
+                      {dataCols.map((c) => (
+                        <button key={c.key} type="button" className={`chip-btn${c.merge ? ' on' : ''}`} disabled={busy} aria-pressed={!!c.merge}
+                          title={c.merge ? 'Đang gộp theo nhóm — bấm để bỏ (mỗi dòng một ô)' : 'Bấm để gộp cột này theo nhóm. Chỉ nên gộp cột có CÙNG giá trị trong cả nhóm — lệch thì lấy dòng đầu và có cảnh báo sau khi xuất.'}
+                          onClick={() => setColumns((cur) => cur.map((x) => (x.key === c.key ? { ...x, merge: !x.merge } : x)))}>
+                          {c.merge ? '✓ ' : ''}{c.header.trim() || prettyHeader(c.path.trim())}
+                        </button>
+                      ))}
+                      <span className="xhint">STT tự gộp và đếm theo nhóm.</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
                 )}
               </div>
             )}

@@ -150,7 +150,7 @@ export function toReportColumns(columns: ColumnDraft[]): ReportColumn[] {
   return normalizeColumns(columns)
     // Cột tính toán chưa viết hàm thì chưa có gì để ghi — bỏ.
     .filter((c) => c.path.trim() && (c.path !== COMPUTED_PATH || !!c.fill?.fn?.trim()))
-    .map(({ header, path, format, sep, map, timeUnit, pattern, tz, wrap, fill, sum }) => ({
+    .map(({ header, path, format, sep, map, timeUnit, pattern, tz, wrap, fill, sum, merge }) => ({
       header: header.trim() || (path === COMPUTED_PATH ? 'Cột tính toán' : path.trim()),
       path: path.trim(),
       format,
@@ -168,6 +168,8 @@ export function toReportColumns(columns: ColumnDraft[]): ReportColumn[] {
       ...(wrap ? { wrap: true } : {}),
       // Dòng tổng: giữ cả `false` (đã bật dòng tổng nhưng bỏ cột này); STT không bao giờ cộng.
       ...(sum !== undefined && path.trim() !== NO_COLUMN_PATH ? { sum } : {}),
+      // Gộp ô theo nhóm — chỉ mang cờ bật (STT tự gộp theo nhóm, không cần cờ).
+      ...(merge && path.trim() !== NO_COLUMN_PATH ? { merge: true } : {}),
       // Bổ sung dữ liệu: giữ nguyên chuỗi trái/phải (khoảng trắng có nghĩa), bỏ phần trống.
       ...(hasFill(fill) && fill
         ? { fill: { ...(fill.prefix ? { prefix: fill.prefix } : {}), ...(fill.suffix ? { suffix: fill.suffix } : {}), ...(fill.fn?.trim() ? { fn: fill.fn } : {}), ...(fill.onEmpty ? { onEmpty: true } : {}) } }

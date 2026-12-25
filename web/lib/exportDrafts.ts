@@ -25,6 +25,9 @@ export interface ExportDraft {
   explodeOn: boolean;
   explodePath: string;
   joins: JoinDraft[];
+  /** Khoá nhóm gộp ô + có gom dòng cùng khoá không (vắng ở bản nháp cũ = không gộp). */
+  mergeBy?: string[];
+  mergeGather?: boolean;
   /** Lần sửa cuối (ms) — để bỏ nguồn cũ nhất khi vượt MAX_TARGETS_PER_TAB. */
   at: number;
 }
@@ -56,6 +59,8 @@ export function loadExportDraft(tabKey: string, target: string): ExportDraft | n
     explodeOn: !!d.explodeOn,
     explodePath: typeof d.explodePath === 'string' ? d.explodePath : '',
     joins: Array.isArray(d.joins) ? d.joins : [],
+    mergeBy: Array.isArray(d.mergeBy) ? d.mergeBy.filter((x): x is string => typeof x === 'string') : [],
+    mergeGather: !!d.mergeGather,
     at: typeof d.at === 'number' ? d.at : 0,
   };
 }
