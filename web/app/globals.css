@@ -5270,6 +5270,8 @@ html[data-popup-over-webview] .ws-canvas { background: var(--bg-1); }
   font-size: 10px; padding: 4px 8px 4px 0;
 }
 .g-acc-x:hover { color: var(--err); }
+/* Nút liên kết lại trên chip: không phải thao tác nguy hiểm nên không đỏ khi rê. */
+.g-acc-relink:hover { color: var(--text); }
 /* Liên kết Google của tài khoản này đã hết hiệu lực (refresh_token bị thu hồi /
    hết hạn). Tô viền cảnh báo để thấy ngay trên chip — có 3-4 tài khoản thì đỡ
    phải bấm vào từng cái mới biết cái nào chết. */

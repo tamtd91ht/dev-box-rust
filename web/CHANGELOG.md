@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     vừa sửa không tự tính lại trong bản xem trước — nút **⟳** mới để tải lại.
   - Bảng vẫn nằm trong iframe sandbox; khi sửa được thì thêm `allow-scripts` (không `allow-same-origin`) cho một
     script báo ô được bấm. `lib/xlsxHtml.ts` gắn `data-a` cho từng ô và lọc giá trị căn lề / cỡ chữ lấy từ file.
+  - **Nút "🔗 Liên kết lại" luôn có** trên chip tài khoản đang chọn (trước chỉ hiện khi liên kết đã chết): xin lại
+    toàn bộ quyền bất cứ lúc nào. Tài khoản thiếu quyền sửa Sheets có thêm dòng nhắc kèm nút ngay dưới thanh công cụ.
   - **Chưa kiểm trong app thật và chưa ghi thử lên Google** (token trên máy chưa có scope mới, phải consent lại). Đã
     kiểm: `tsc`, và HTML sinh ra có đúng địa chỉ ô (ô gộp, cột AB, tên sheet có ký tự lạ).
 - **Xuất Excel: GỘP Ô THEO NHÓM (khoá `mergeBy`)** — hộp xuất dùng chung (MongoDB · PostgreSQL · ES documents). Dành cho

@@ -1153,7 +1153,7 @@ export default function GoogleWorkspace() {
             <span className="office-point">👥 Nhiều tài khoản</span>
             <span className="office-point">🏠 My Drive · 👥 Shared Drives</span>
             <span className="office-point">＋ Tạo Docs · Sheets · thư mục</span>
-            <span className="office-point">🛡 Không sửa được file cũ</span>
+            <span className="office-point">✏️ Sửa ô Sheets ngay trong app</span>
           </div>
           <button className="office-cta" onClick={() => void addAccount()} disabled={waiting}>
             {waiting ? <span className="spinner" aria-hidden /> : 'Ⓖ'} {waiting ? 'Đang chờ đăng nhập…' : 'Đăng nhập Google'}
@@ -1182,6 +1182,15 @@ export default function GoogleWorkspace() {
   const active = st.accounts.find((a) => a.id === activeId) ?? st.accounts[0];
   const curSec = secTabs.find((t) => t.key === activeSec) ?? secTabs[0];
   const curDoc = docs.find((d) => d.key === activeDoc) ?? null;
+
+  /**
+   * "🔗 Liên kết lại" LUÔN có trên chip tài khoản đang chọn — xin lại toàn bộ
+   * quyền bất cứ lúc nào (thiếu quyền mới, lỡ bỏ tick một ô ở màn hình Google,
+   * hay chỉ muốn lấy token mới), không phải đợi liên kết chết mới thấy nút.
+   * Mốc dừng poll = quyền đang THIẾU; đủ hết rồi thì chỉ cần liên kết còn sống.
+   */
+  const relinkUntil = (a: GoogleAccount): 'write' | 'valid' | 'sheets' =>
+    a.invalid ? 'valid' : a.canEditSheets !== true ? 'sheets' : a.canWrite !== true ? 'write' : 'valid';
 
   return (
     <div className="panel sheet-panel">
@@ -1216,6 +1225,12 @@ export default function GoogleWorkspace() {
                     vào mới biết — có nhiều tài khoản thì đó là khác biệt lớn. */}
                 {a.invalid ? '⚠' : 'Ⓖ'} {accLabel(a, st.accounts)}
               </button>
+              {a.id === active.id && (
+                <button className="g-acc-x g-acc-relink" onClick={() => void reconsent(a, relinkUntil(a))} disabled={waiting}
+                  title={`Liên kết lại ${a.email ?? a.id} — xin lại quyền (Drive · tạo file · sửa Sheets) và lấy token mới. Lối tắt và link đã ghim giữ nguyên.`}>
+                  🔗
+                </button>
+              )}
               {a.id === active.id && (
                 <button className="g-acc-x" onClick={() => void removeAccount(a)} title={`Đăng xuất ${a.email ?? a.id}`}>✕</button>
               )}
@@ -1267,6 +1282,21 @@ export default function GoogleWorkspace() {
           </span>
           <button className="sm" onClick={() => void reconsent(active, 'write')} disabled={waiting}>
             {waiting ? <span className="spinner" aria-hidden /> : '🔓'} Cấp quyền lại
+          </button>
+        </div>
+      )}
+
+      {/* Thiếu quyền sửa Sheets: tài khoản liên kết từ trước khi có tính năng sửa
+          ô. Không có dòng này thì nút cấp quyền chỉ hiện khi đã mở một Sheets. */}
+      {!active.invalid && active.canRead !== false && active.canEditSheets !== true && (
+        <div className="g-scope-warn">
+          <span aria-hidden>✏️</span>
+          <span style={{ flex: 1 }}>
+            <b>{active.email ?? active.id}</b> chưa cấp quyền <b>sửa Google Sheets</b> — hiện chỉ xem được.
+            Liên kết lại và <b>tick ô quyền Google Sheets</b> ở màn hình Google để sửa ô ngay trong app.
+          </span>
+          <button className="sm" onClick={() => void reconsent(active, 'sheets')} disabled={waiting}>
+            {waiting ? <span className="spinner" aria-hidden /> : '🔗'} Liên kết lại
           </button>
         </div>
       )}
