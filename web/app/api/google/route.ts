@@ -27,6 +27,11 @@
 //     'docLinkRename' { id, name }               → { ok, result: GoogleDocLink[] }
 //     'docLinkPin'    { id, pinned }             → { ok, result: GoogleDocLink[] }
 //     'docLinkTouch'  { id }                     → { ok, result: GoogleDocLink[] }
+//   Sửa ô Google Sheets ngay trong bản xem trước (cần scope spreadsheets):
+//     'sheetCell'     { accountId, fileId, sheet, cell }        → { ok, result: { raw } }
+//                       Nội dung GỐC của ô (công thức ra công thức).
+//     'sheetUpdate'   { accountId, fileId, sheet, cell, value } → { ok, result: { text } }
+//                       Ghi MỘT ô (USER_ENTERED); trả chữ hiển thị sau khi ghi.
 // (Tab Links dán link web chung — xem /api/links.)
 //
 // LỖI LIÊN KẾT HẾT HIỆU LỰC: mọi action đụng Drive có thể trả
@@ -35,10 +40,10 @@
 // nút "🔗 Liên kết lại" (consent lại vào đúng tài khoản đó, giữ nguyên accountId
 // nên lối tắt/link đã ghim không mất) thay vì đổ ra lỗi thô của Google.
 //
-// QUYỀN: scope drive.readonly (duyệt mọi thứ) + drive.file (TẠO mới, và chỉ sửa
-// được file do DevBox tạo). Lệnh ghi duy nhất ở đây là files.create — không có
-// update/delete, nên tài liệu cũ của người dùng không có đường nào bị sửa. Sửa
-// nội dung vẫn mở UI của Google trên browser.
+// QUYỀN: scope drive.readonly (duyệt mọi thứ) + drive.file (TẠO mới) +
+// spreadsheets (sửa ô Sheets). Lệnh ghi ở đây chỉ có hai: files.create, và
+// 'sheetUpdate' ghi ĐÚNG MỘT Ô của một Google Sheets. Không có xoá, không ghi
+// vùng, không đụng Docs/Slides/file thường — sửa những thứ đó vẫn mở UI Google.
 // Gated by GOOGLE_TOOL_ENABLED (403 when off).
 
 import { NextResponse, type NextRequest } from 'next/server';
@@ -48,6 +53,7 @@ import {
   downloadContent, exportContent, listDrives, createInFolder, type DriveFile,
 } from '@/lib/googleDrive';
 import { xlsxToSheets } from '@/lib/xlsxHtml';
+import { readCellRaw, writeCell } from '@/lib/googleSheets';
 import { listRoots, addRoot, removeRoot, renameRoot } from '@/lib/googleRoots';
 import {
   listDocLinks, addDocLink, removeDocLink, renameDocLink, pinDocLink, touchDocLink,
@@ -229,6 +235,19 @@ export async function POST(req: NextRequest) {
         result = owner;
         break;
       }
+      case 'sheetCell':
+        result = await readCellRaw(
+          needAccount(), String(body.fileId ?? ''), String(body.sheet ?? ''), String(body.cell ?? ''),
+        );
+        break;
+      case 'sheetUpdate':
+        // typeof chứ không String(): thiếu value mà ghi "undefined" vào ô thì tệ
+        // hơn nhiều so với báo lỗi.
+        if (typeof body.value !== 'string') throw new Error('Thiếu value (chuỗi; rỗng = xoá ô).');
+        result = await writeCell(
+          needAccount(), String(body.fileId ?? ''), String(body.sheet ?? ''), String(body.cell ?? ''), body.value,
+        );
+        break;
       case 'docLinkRemove':
         result = await removeDocLink(String(body.id ?? ''));
         break;
@@ -265,7 +284,10 @@ export async function POST(req: NextRequest) {
 // browser) → tải nội dung qua API bằng token drive.readonly rồi render.
 //
 //   GET ?preview&accountId=&fileId=  → JSON descriptor:
-//       { kind: 'sheets', name, sheets: [{name, html}] }  (Sheets/xlsx — tab mỗi sheet)
+//       { kind: 'sheets', name, sheets: [{name, html}], edit? }  (Sheets/xlsx — tab mỗi sheet)
+//           edit = { fileId, canEdit } CHỈ có với Google Sheets gốc: fileId là id
+//           thật (đã giải shortcut) để gọi 'sheetCell'/'sheetUpdate'; canEdit là
+//           quyền của chính tài khoản này trên file. xlsx thì không có → chỉ xem.
 //       { kind: 'html',   name, html }               (Docs → HTML; text → <pre>)
 //       { kind: 'iframe', name, src }                 (PDF, Slides→PDF)
 //       { kind: 'img',    name, src }                 (ảnh)
@@ -303,7 +325,10 @@ async function buildPreview(accountId: string, fileId: string): Promise<unknown>
 
   if (mimeType === MIME.sheet) {
     const { buf } = await exportContent(accountId, id, MIME_XLSX);
-    return { kind: 'sheets', name, sheets: await xlsxToSheets(buf) };
+    return {
+      kind: 'sheets', name, sheets: await xlsxToSheets(buf),
+      edit: { fileId: id, canEdit: meta.capabilities?.canEdit === true },
+    };
   }
   if (mimeType === MIME_XLSX || mimeType === 'application/vnd.ms-excel') {
     const { buf } = await downloadContent(accountId, id);

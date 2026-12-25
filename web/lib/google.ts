@@ -12,6 +12,9 @@ export interface GoogleAccount {
   canWrite?: boolean;
   /** Duyệt được Drive chưa (đã có drive.readonly). */
   canRead?: boolean;
+  /** Sửa được ô Google Sheets chưa (đã có spreadsheets). Tài khoản liên kết từ
+   *  trước khi có tính năng sửa ô sẽ là false → UI mời cấp quyền lại. */
+  canEditSheets?: boolean;
   /**
    * Liên kết đã hết hiệu lực: refresh_token bị Google từ chối (hết hạn, bị thu
    * hồi, đổi mật khẩu). Tài khoản VẪN còn trong danh sách để không mất lối tắt
@@ -156,7 +159,12 @@ export function withAuthuser(url: string, email?: string): string {
 
 /** Descriptor xem trước file private qua API (không cần webview login). */
 export type GPreview =
-  | { kind: 'sheets'; name: string; sheets: { name: string; html: string }[] }
+  | {
+      kind: 'sheets'; name: string; sheets: { name: string; html: string }[];
+      /** Chỉ có với Google Sheets gốc (xlsx thì không): id thật của bảng tính +
+       *  tài khoản đang đọc có quyền sửa file hay không. */
+      edit?: { fileId: string; canEdit: boolean };
+    }
   | { kind: 'html'; name: string; html: string }
   | { kind: 'iframe'; name: string; src: string }
   | { kind: 'img'; name: string; src: string }
@@ -170,6 +178,14 @@ export async function gPreview(accountId: string, fileId: string): Promise<GPrev
   }
   return (data as { result: GPreview }).result;
 }
+
+/** Nội dung GỐC của một ô (công thức ra công thức) — lấy trước khi cho sửa. */
+export const gSheetCell = (accountId: string, fileId: string, sheet: string, cell: string) =>
+  googleAction<{ raw: string }>('sheetCell', { accountId, fileId, sheet, cell });
+
+/** Ghi MỘT ô như gõ tay trong Sheets ('' = xoá ô). Trả chữ hiển thị sau khi ghi. */
+export const gSheetUpdate = (accountId: string, fileId: string, sheet: string, cell: string, value: string) =>
+  googleAction<{ text: string }>('sheetUpdate', { accountId, fileId, sheet, cell, value });
 
 /** URL stream nội dung file inline (nguồn cho iframe/img). */
 export const gContentUrl = (accountId: string, fileId: string) =>

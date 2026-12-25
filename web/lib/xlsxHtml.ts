@@ -26,6 +26,17 @@ const MAX_COLS = 80;
 // LƯU Ý: cell.text của exceljs KHÔNG phải lúc nào cũng là string — ô richText/
 // hyperlink/formula-error có thể trả object ("s.replace is not a function").
 // Ép String() ở đây để một ô "lạ" không đánh sập preview cả file.
+/** Số cột (1-based) → chữ cột A1: 1→A, 27→AA. */
+function colLetter(n: number): string {
+  let s = '';
+  for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+  return s;
+}
+
+/** Giá trị căn lề hợp lệ. Lấy từ file nên phải lọc: nó đi thẳng vào thuộc tính
+ *  style, và trang này có thể chạy script (bản sửa ô) — không để file chèn HTML. */
+const H_ALIGN = new Set(['center', 'right', 'justify']);
+
 const esc = (s: unknown) =>
   String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -52,7 +63,7 @@ function cellStyle(cell: ExcelJS.Cell): string {
   if (font?.italic) css.push('font-style:italic');
   if (font?.underline) css.push('text-decoration:underline');
   if (font?.strike) css.push('text-decoration:line-through');
-  if (font?.size && font.size !== 11) css.push(`font-size:${font.size}pt`);
+  if (typeof font?.size === 'number' && Number.isFinite(font.size) && font.size !== 11) css.push(`font-size:${font.size}pt`);
   const fc = argbCss(typeof font?.color === 'object' ? font.color.argb : undefined);
   if (fc) css.push(`color:${fc}`);
 
@@ -63,7 +74,7 @@ function cellStyle(cell: ExcelJS.Cell): string {
   }
 
   const al = cell.alignment;
-  if (al?.horizontal && al.horizontal !== 'left') css.push(`text-align:${al.horizontal}`);
+  if (al?.horizontal && H_ALIGN.has(al.horizontal)) css.push(`text-align:${al.horizontal}`);
   else if (typeof cell.value === 'number' || (cell.value && typeof cell.value === 'object' && 'result' in cell.value && typeof cell.value.result === 'number')) {
     css.push('text-align:right'); // số không căn lề tường minh → căn phải như Sheets
   }
@@ -120,7 +131,9 @@ function sheetToHtml(ws: ExcelJS.Worksheet): string {
       const span = spans.get(`${r}:${c}`);
       const spanAttr = span ? `${span.cs > 1 ? ` colspan="${span.cs}"` : ''}${span.rs > 1 ? ` rowspan="${span.rs}"` : ''}` : '';
       const style = cellStyle(cell);
-      cells.push(`<td${spanAttr}${style ? ` style="${style}"` : ''}>${esc(text)}</td>`);
+      // data-a = địa chỉ A1 của ô (ô gộp: ô góc trên-trái) — bản sửa ô dùng nó để
+      // biết người dùng bấm vào ô nào.
+      cells.push(`<td data-a="${colLetter(c)}${r}"${spanAttr}${style ? ` style="${style}"` : ''}>${esc(text)}</td>`);
     }
     rows.push(`<tr>${cells.join('')}</tr>`);
   }

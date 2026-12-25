@@ -13,9 +13,55 @@
 // có file account này thấy, account kia không. Fail với account đang chọn →
 // tự thử lần lượt các account còn lại; account nào đọc được thì dùng (hiện
 // ghi chú). Chỉ để XEM — nút ✏️ mở editor thật.
+//
+// NGOẠI LỆ — SỬA Ô GOOGLE SHEETS: Google Sheets gốc (không phải .xlsx) mà tài
+// khoản có quyền sửa VÀ đã cấp scope `spreadsheets` thì hiện thanh sửa ô phía
+// trên bảng: bấm một ô → thanh nạp nội dung GỐC của ô (công thức ra công thức,
+// hỏi lại Google chứ không tin bản export) → Enter ghi qua Sheets API.
+//   · Bảng vẫn nằm trong iframe sandbox, nhưng thêm allow-scripts để chạy một
+//     đoạn script nhỏ báo ô nào được bấm (postMessage). KHÔNG allow-same-origin:
+//     trang trong khung không đụng được app, và tin nó gửi ra chỉ CHỌN ô — ghi
+//     luôn cần người dùng bấm Enter/Lưu ở thanh sửa của app.
+//   · Mỗi lần ghi đúng một ô. Ô khác phụ thuộc ô vừa sửa (công thức) không tự
+//     tính lại trong bản xem trước — bấm ⟳ để tải lại.
 
-import { useEffect, useState } from 'react';
-import { gPreview, gDownloadUrl, withAuthuser, type GPreview, type GoogleAccount } from '@/lib/google';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  gPreview, gDownloadUrl, gSheetCell, gSheetUpdate, withAuthuser,
+  type GPreview, type GoogleAccount,
+} from '@/lib/google';
+
+/** Địa chỉ một ô — kiểm lại mọi thứ khung gửi ra trước khi dùng. */
+const CELL_RE = /^[A-Z]{1,3}[1-9]\d{0,6}$/;
+
+/** Gắn vào cuối HTML của sheet khi được phép sửa: báo ô được bấm, nhận lệnh tô
+ *  ô đang chọn / thay chữ ô vừa lưu. Không tự ghi gì cả. */
+const EDIT_SCRIPT = `<style>
+  td[data-a]{cursor:cell}
+  td.sel{outline:2px solid #1a73e8;outline-offset:-2px}
+</style><script>(function(){
+  var sel=null;
+  function find(a){return /^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(a)?document.querySelector('td[data-a="'+a+'"]'):null;}
+  function mark(td){if(sel)sel.classList.remove('sel');sel=td;if(td)td.classList.add('sel');}
+  document.addEventListener('click',function(e){
+    var td=e.target&&e.target.closest?e.target.closest('td[data-a]'):null;
+    if(!td)return;
+    parent.postMessage({src:'gp-sheet',type:'cell',a:td.getAttribute('data-a'),text:td.textContent||''},'*');
+  });
+  window.addEventListener('message',function(e){
+    if(e.source!==parent)return;
+    var d=e.data||{};
+    if(d.type==='sel')mark(d.a?find(d.a):null);
+    if(d.type==='set'){var td=find(d.a);if(td)td.textContent=String(d.text);}
+  });
+})();</script>`;
+
+/** Ô đang chọn trên thanh sửa. */
+interface Sel {
+  a: string;
+  /** Nội dung gốc lúc nạp — null = đang hỏi Google, chưa cho gõ. */
+  orig: string | null;
+}
 
 interface Props {
   /** Account đang chọn trên toolbar — thử đầu tiên. */
@@ -34,9 +80,11 @@ interface Props {
   /** Mở editor thật NGAY TRONG APP (webview) — cần phiên nhúng đã đăng nhập
    *  Google (nút Ⓖ trong viewer). Absent khi chạy browser thường. */
   onOpenWeb?: (editUrl: string) => void;
+  /** Mời tài khoản này cấp scope `spreadsheets` (consent lại). Absent = ẩn nút. */
+  onGrantSheets?: (account: GoogleAccount) => void;
 }
 
-export default function GoogleFilePreview({ accountId, accounts, fileId, name, webViewLink, active = true, onClose, onOpenWeb }: Props) {
+export default function GoogleFilePreview({ accountId, accounts, fileId, name, webViewLink, active = true, onClose, onOpenWeb, onGrantSheets }: Props) {
   const [preview, setPreview] = useState<GPreview | null>(null);
   const [err, setErr] = useState<string | null>(null);
   /** Account thực sự đọc được file (có thể khác account đang chọn). */
@@ -44,10 +92,31 @@ export default function GoogleFilePreview({ accountId, accounts, fileId, name, w
   /** Đang thử account thứ mấy (hiện trạng thái khi fallback). */
   const [tryingEmail, setTryingEmail] = useState<string | null>(null);
   const [sheetIdx, setSheetIdx] = useState(0);
+  /** Bấm ⟳ → tải lại nội dung (công thức phụ thuộc ô vừa sửa mới tính lại). */
+  const [reloadKey, setReloadKey] = useState(0);
+
+  // ── Sửa ô ──
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const [sel, setSel] = useState<Sel | null>(null);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [fxMsg, setFxMsg] = useState<{ kind: 'ok' | 'err' | 'warn'; text: string } | null>(null);
+  /** Ô đã lưu trong phiên này, theo sheet — khung tải lại (đổi tab sheet) thì
+   *  HTML quay về bản export cũ, phải phát lại các ô đã sửa. */
+  const editsRef = useRef<Record<number, Record<string, string>>>({});
+  /** Bản mới nhất cho listener message (đăng ký một lần). */
+  const live = useRef({ sel, draft, saving });
+  live.current = { sel, draft, saving };
+  const lastFile = useRef(fileId);
 
   useEffect(() => {
     let alive = true;
-    setPreview(null); setErr(null); setSheetIdx(0); setUsedId(accountId);
+    setPreview(null); setErr(null); setUsedId(accountId);
+    // Đổi FILE mới về sheet đầu; tải lại cùng file thì đứng nguyên sheet đang xem.
+    if (lastFile.current !== fileId) { lastFile.current = fileId; setSheetIdx(0); }
+    // Nội dung sắp tải là bản mới nhất của Google → các ô đã sửa nằm sẵn trong đó.
+    editsRef.current = {};
+    setSel(null); setDraft(''); setFxMsg(null);
 
     (async () => {
       // Account đang chọn trước, rồi tới các account còn lại.
@@ -79,7 +148,92 @@ export default function GoogleFilePreview({ accountId, accounts, fileId, name, w
     })();
 
     return () => { alive = false; };
-  }, [accountId, accounts, fileId]);
+  }, [accountId, accounts, fileId, reloadKey]);
+
+  const edit = preview?.kind === 'sheets' ? preview.edit : undefined;
+  const usedAccount = accounts.find((a) => a.id === usedId);
+  /** Sửa được ngay: Sheets gốc + tài khoản có quyền sửa file + đã có scope. */
+  const canEdit = !!edit?.canEdit && usedAccount?.canEditSheets === true;
+  const sheetName = preview?.kind === 'sheets' ? preview.sheets[sheetIdx]?.name ?? '' : '';
+
+  const post = useCallback((msg: Record<string, unknown>) => {
+    frameRef.current?.contentWindow?.postMessage(msg, '*');
+  }, []);
+
+  /** Chọn một ô: tô trong khung, rồi hỏi Google nội dung GỐC của nó. */
+  const selectCell = useCallback((a: string, shown: string) => {
+    if (!edit) return;
+    setSel({ a, orig: null }); setDraft(shown); setFxMsg(null);
+    post({ type: 'sel', a });
+    gSheetCell(usedId, edit.fileId, sheetName, a).then(
+      ({ raw }) => {
+        // Người dùng có thể đã bấm sang ô khác trong lúc chờ.
+        if (live.current.sel?.a !== a) return;
+        setSel({ a, orig: raw }); setDraft(raw);
+      },
+      (e) => {
+        if (live.current.sel?.a !== a) return;
+        setSel(null); post({ type: 'sel', a: '' });
+        setFxMsg({ kind: 'err', text: (e as Error).message });
+      },
+    );
+  }, [edit, usedId, sheetName, post]);
+
+  // Khung báo ô được bấm.
+  useEffect(() => {
+    if (!canEdit) return;
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== frameRef.current?.contentWindow) return;
+      const d = e.data as { src?: unknown; type?: unknown; a?: unknown; text?: unknown } | null;
+      if (!d || d.src !== 'gp-sheet' || d.type !== 'cell') return;
+      if (typeof d.a !== 'string' || !CELL_RE.test(d.a)) return;
+      const cur = live.current;
+      if (cur.saving) return;
+      if (cur.sel && cur.sel.a === d.a) return;
+      // Đang gõ dở ô khác: KHÔNG tự lưu (ghi ngoài ý muốn) và không lặng lẽ bỏ.
+      if (cur.sel && cur.sel.orig !== null && cur.draft !== cur.sel.orig) {
+        setFxMsg({ kind: 'warn', text: `Ô ${cur.sel.a} chưa lưu — Enter để lưu, Esc để bỏ rồi mới chọn ô khác.` });
+        return;
+      }
+      selectCell(d.a, typeof d.text === 'string' ? d.text : '');
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [canEdit, selectCell]);
+
+  /** Khung vừa tải (lần đầu / đổi tab sheet): phát lại ô đã sửa + ô đang chọn. */
+  const onFrameLoad = () => {
+    if (!canEdit) return;
+    for (const [a, text] of Object.entries(editsRef.current[sheetIdx] ?? {})) post({ type: 'set', a, text });
+    if (sel) post({ type: 'sel', a: sel.a });
+  };
+
+  const cancelEdit = () => {
+    setSel(null); setDraft(''); setFxMsg(null);
+    post({ type: 'sel', a: '' });
+  };
+
+  const save = async () => {
+    if (!edit || !sel || sel.orig === null || saving) return;
+    if (draft === sel.orig) { setFxMsg({ kind: 'ok', text: 'Không có gì thay đổi.' }); return; }
+    const { a } = sel;
+    setSaving(true); setFxMsg(null);
+    try {
+      const { text } = await gSheetUpdate(usedId, edit.fileId, sheetName, a, draft);
+      (editsRef.current[sheetIdx] ??= {})[a] = text;
+      post({ type: 'set', a, text });
+      setSel({ a, orig: draft });
+      setFxMsg({ kind: 'ok', text: `Đã lưu ${a}. Ô có công thức phụ thuộc chưa tính lại ở đây — bấm ⟳.` });
+    } catch (e) {
+      setFxMsg({ kind: 'err', text: (e as Error).message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const changeSheet = (i: number) => {
+    setSheetIdx(i); setSel(null); setDraft(''); setFxMsg(null);
+  };
 
   // Esc đóng panel.
   useEffect(() => {
@@ -104,10 +258,19 @@ export default function GoogleFilePreview({ accountId, accounts, fileId, name, w
             <span className={`ws-dot ws-dot--${preview ? 'ready' : 'loading'}`} />
             <span className="ws-title-text" title={title}>{title}</span>
             <span className="small" style={{ color: 'var(--muted)', marginLeft: 8 }}>
-              xem qua API · chỉ đọc{usedByOther ? ` · bằng ${usedAcc?.email ?? usedId}` : ''}
+              {canEdit ? 'xem qua API · bấm ô để sửa' : 'xem qua API · chỉ đọc'}{usedByOther ? ` · bằng ${usedAcc?.email ?? usedId}` : ''}
             </span>
           </div>
           <div className="ws-actions">
+            {edit?.canEdit && !canEdit && usedAccount && onGrantSheets && (
+              <button onClick={() => onGrantSheets(usedAccount)}
+                title={`${usedAccount.email ?? usedAccount.id} có quyền sửa file này nhưng DevBox chưa được cấp quyền Google Sheets — consent lại một lần là sửa ô được ngay ở đây`}>
+                🔓 Cấp quyền sửa Sheets
+              </button>
+            )}
+            {preview && (
+              <button onClick={() => setReloadKey((k) => k + 1)} title="Tải lại nội dung mới nhất từ Google">⟳</button>
+            )}
             {onOpenWeb && editUrl && (
               <button onClick={() => onOpenWeb(editUrl)} title="Mở editor thật của Google ngay trong app — cần phiên nhúng đã đăng nhập (nút Ⓖ)">
                 ✏️ Sửa trong app
@@ -152,16 +315,46 @@ export default function GoogleFilePreview({ accountId, accounts, fileId, name, w
                   {preview.sheets.map((s, i) => (
                     <button key={`${i}-${s.name}`} role="tab" aria-selected={i === sheetIdx}
                       className={`gp-sheettab${i === sheetIdx ? ' on' : ''}`}
-                      onClick={() => setSheetIdx(i)}>
+                      onClick={() => changeSheet(i)}>
                       {s.name}
                     </button>
                   ))}
                 </div>
               )}
+              {canEdit && (
+                <div className="gp-fx">
+                  <span className="gp-fx-addr" title="Ô đang chọn">{sel?.a ?? '—'}</span>
+                  <textarea
+                    className="gp-fx-input"
+                    rows={1}
+                    value={draft}
+                    disabled={!sel || sel.orig === null || saving}
+                    placeholder={sel ? (sel.orig === null ? 'Đang lấy nội dung gốc của ô…' : '') : 'Bấm một ô trong bảng để sửa'}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      // Chặn lan ra window: Esc ở đây là bỏ sửa, không phải đóng cả panel.
+                      e.stopPropagation();
+                      if (e.key === 'Enter' && !e.shiftKey && !e.altKey) { e.preventDefault(); void save(); }
+                      else if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
+                    }}
+                    title="Enter = lưu · Shift+Enter = xuống dòng trong ô · Esc = bỏ. Gõ như trong Sheets: =SUM(A1:A3) là công thức, để trống là xoá ô."
+                  />
+                  <button className="sm" onClick={() => void save()}
+                    disabled={!sel || sel.orig === null || saving || draft === sel.orig}>
+                    {saving ? <span className="spinner" aria-hidden /> : '💾'} Lưu
+                  </button>
+                  <button className="ghost sm" onClick={cancelEdit} disabled={!sel || saving}>Bỏ</button>
+                </div>
+              )}
+              {canEdit && fxMsg && <div className={`gp-fx-msg gp-fx-msg--${fxMsg.kind}`}>{fxMsg.text}</div>}
+              {!canEdit && fxMsg && <div className="gp-fx-msg gp-fx-msg--err">{fxMsg.text}</div>}
               <iframe
+                ref={frameRef}
                 className="gp-frame"
-                sandbox=""
-                srcDoc={preview.sheets[sheetIdx]?.html ?? ''}
+                // allow-scripts CHỈ khi sửa được, và không bao giờ kèm allow-same-origin.
+                sandbox={canEdit ? 'allow-scripts' : ''}
+                onLoad={onFrameLoad}
+                srcDoc={(preview.sheets[sheetIdx]?.html ?? '') + (canEdit ? EDIT_SCRIPT : '')}
                 title={`${title} — ${preview.sheets[sheetIdx]?.name ?? ''}`}
               />
             </div>

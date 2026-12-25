@@ -24,8 +24,11 @@
 // Không có nút đó thì cách duy nhất là gỡ tài khoản rồi thêm lại — mất hết.
 //
 // SCOPE: drive.readonly (duyệt mọi thứ đã có) + drive.file (TẠO mới; Google chỉ
-// cho sửa/xoá đúng những file do app này tạo, nên tài liệu cũ của người dùng
-// không thể bị DevBox làm hỏng). Sửa nội dung vẫn mở UI của Google.
+// cho sửa/xoá đúng những file do app này tạo) + spreadsheets (SỬA Ô của Google
+// Sheets ngay trong bản xem trước — người dùng yêu cầu rõ, 2026-12-25). Với
+// spreadsheets, token GHI ĐƯỢC mọi Google Sheets mà tài khoản có quyền sửa: giới
+// hạn "DevBox không thể làm hỏng tài liệu cũ" từ đây chỉ còn đúng cho Docs/Slides
+// và file thường. Đường ghi duy nhất là lib/googleSheets.ts (một ô mỗi lệnh).
 //
 // `scope` được lưu lại vì đó là scope Google THỰC SỰ cấp — tài khoản đăng nhập
 // từ trước khi có tính năng tạo mới chỉ có readonly, và UI phải biết điều đó để
@@ -66,6 +69,15 @@ const DRIVE_READ_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
  * thấy file cũ); thiếu file thì không tạo được gì.
  */
 const DRIVE_WRITE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+/**
+ * SỬA Ô Google Sheets qua Sheets API (lib/googleSheets.ts).
+ *
+ * Scope này cho đọc/ghi MỌI bảng tính mà tài khoản có quyền sửa — rộng hơn hẳn
+ * `drive.file`. Google không có scope hẹp hơn cho "sửa sheet có sẵn", nên đây là
+ * cái giá của việc sửa ô ngay trong DevBox. Code chỉ dùng nó cho values.get /
+ * values.update trên MỘT ô; không có lệnh xoá sheet, xoá hàng hay batch.
+ */
+const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 /** Tab Mail — IMAP/SMTP qua XOAUTH2. Google KHÔNG có scope hẹp hơn cho IMAP:
  *  https://mail.google.com/ là scope duy nhất mail server chấp nhận. */
 const MAIL_SCOPE = 'https://mail.google.com/';
@@ -77,7 +89,7 @@ export type GoogleFeature = 'drive' | 'mail';
 
 /** Một feature có thể cần NHIỀU scope (drive = duyệt + tạo). */
 const FEATURE_SCOPES: Record<GoogleFeature, string[]> = {
-  drive: [DRIVE_READ_SCOPE, DRIVE_WRITE_SCOPE],
+  drive: [DRIVE_READ_SCOPE, DRIVE_WRITE_SCOPE, SHEETS_SCOPE],
   mail: [MAIL_SCOPE],
 };
 
@@ -355,6 +367,26 @@ export async function getDriveWriteToken(accountId: string): Promise<string> {
   return getAccessToken(accountId);
 }
 
+/** Tài khoản này đã cấp quyền sửa Google Sheets (`spreadsheets`) chưa? */
+export async function hasSheetsScope(accountId: string): Promise<boolean> {
+  const store = await readStore();
+  const acc = store.accounts.find((a) => a.id === accountId);
+  return (acc?.scope ?? '').split(' ').includes(SHEETS_SCOPE);
+}
+
+/** Token cho Sheets API. Chặn sớm với lời hướng dẫn, thay vì để Google trả 403
+ *  "insufficient authentication scopes" — tài khoản liên kết từ trước khi có
+ *  tính năng sửa ô đều thiếu scope này và phải consent lại một lần. */
+export async function getSheetsToken(accountId: string): Promise<string> {
+  if (!(await hasSheetsScope(accountId))) {
+    throw new Error(
+      'Tài khoản này chưa cấp quyền sửa Google Sheets. Bấm "🔓 Cấp quyền sửa Sheets" để consent lại, ' +
+        'và nhớ TICK ô quyền Google Sheets ở màn hình Google.',
+    );
+  }
+  return getAccessToken(accountId);
+}
+
 /** Tìm tài khoản Google đã đăng nhập theo địa chỉ email (khớp không phân biệt
  *  hoa/thường). Dùng khi tab Mail muốn tái sử dụng phiên đã có. */
 export async function findAccountByEmail(email: string): Promise<GoogleAccountInfo | undefined> {
@@ -384,6 +416,8 @@ export interface GoogleAccountInfo {
   canWrite?: boolean;
   /** Duyệt được Drive chưa (đã có drive.readonly). */
   canRead?: boolean;
+  /** Sửa được ô Google Sheets chưa (đã có spreadsheets). */
+  canEditSheets?: boolean;
   /** refresh_token đã chết → cần bấm "Liên kết lại" (không cần gỡ tài khoản). */
   invalid?: boolean;
   /** Google báo gì (vd. "invalid_grant Token has been expired or revoked"). */
@@ -408,6 +442,7 @@ export async function status(): Promise<GoogleStatus> {
         scopes,
         canWrite: scopes.includes(DRIVE_WRITE_SCOPE),
         canRead: scopes.includes(DRIVE_READ_SCOPE),
+        canEditSheets: scopes.includes(SHEETS_SCOPE),
         invalid: a.invalid === true,
         invalidReason: a.invalidReason,
       };

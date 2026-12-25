@@ -1,7 +1,8 @@
 // Server-only Google Drive REST v3 client for the Google tab. No SDK — the
 // calls we need are plain GETs with a bearer token (googleapis would add
-// ~30 MB of deps for this). Read-only by scope AND by code: only files.list /
-// files.get / files.export are ever called.
+// ~30 MB of deps for this). File này chỉ ĐỌC (files.list / files.get /
+// files.export) và TẠO MỚI (files.create). Sửa ô Google Sheets nằm riêng ở
+// lib/googleSheets.ts.
 //
 // downloadContent/exportContent phục vụ API-PREVIEW: file private không mở
 // được trong <webview> (Google chặn đăng nhập embedded browser) → tải nội
@@ -18,6 +19,8 @@ export interface DriveFile {
   starred?: boolean;
   owners?: { displayName?: string; emailAddress?: string }[];
   shortcutDetails?: { targetId?: string; targetMimeType?: string };
+  /** Quyền của CHÍNH tài khoản đang gọi trên file này (share chỉ-xem → false). */
+  capabilities?: { canEdit?: boolean };
 }
 
 export interface DriveList {
@@ -31,7 +34,7 @@ export const MIME = {
   sheet: 'application/vnd.google-apps.spreadsheet',
 } as const;
 
-const FILE_FIELDS = 'id,name,mimeType,modifiedTime,webViewLink,starred,owners(displayName,emailAddress),shortcutDetails';
+const FILE_FIELDS = 'id,name,mimeType,modifiedTime,webViewLink,starred,owners(displayName,emailAddress),shortcutDetails,capabilities(canEdit)';
 
 async function driveGet<T>(accountId: string, pathname: string, params: Record<string, string>): Promise<T> {
   const token = await getAccessToken(accountId);

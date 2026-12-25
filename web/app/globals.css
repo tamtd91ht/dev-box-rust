@@ -6440,6 +6440,24 @@ html[data-popup-over-webview] .ws-canvas { background: var(--bg-1); }
   background: transparent; color: var(--muted); font-size: 12px;
 }
 .gp-sheettab:hover { background: var(--glass-2); color: var(--text); }
+/* Thanh sửa ô Google Sheets (GoogleFilePreview) — kiểu thanh công thức. */
+.gp-fx {
+  flex: none; display: flex; align-items: flex-start; gap: 6px; padding: 5px 8px;
+  background: var(--bg-1, var(--bg)); border-bottom: 1px solid var(--glass-brd);
+}
+.gp-fx-addr {
+  flex: none; min-width: 52px; padding: 4px 6px; text-align: center; border-radius: 6px;
+  font: 12px/1.4 ui-monospace, Consolas, monospace; color: var(--muted); background: var(--glass-2);
+}
+.gp-fx-input {
+  flex: 1; min-width: 0; min-height: 26px; max-height: 120px; resize: vertical; padding: 4px 8px;
+  font: 12.5px/1.4 ui-monospace, Consolas, monospace;
+}
+.gp-fx-msg { flex: none; padding: 4px 10px; font-size: 12px; white-space: pre-wrap; border-bottom: 1px solid var(--glass-brd); }
+.gp-fx-msg--ok { color: var(--ok, #2e7d32); }
+.gp-fx-msg--warn { color: var(--warn); }
+.gp-fx-msg--err { color: var(--err, #d93025); }
+.gp-sheets > .gp-frame { flex: 1; min-height: 0; }
 .gp-sheettab.on {
   background: #fff; color: #1a73e8; font-weight: 600;
   box-shadow: 0 -1px 0 var(--glass-brd) inset;

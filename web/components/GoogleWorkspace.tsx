@@ -815,7 +815,7 @@ export default function GoogleWorkspace() {
    * poll chạy hết lượt rồi im và người dùng tưởng treo.
    */
   const [pendingReconsent, setPendingReconsent] =
-    useState<{ id: string; until: 'write' | 'valid' } | null>(null);
+    useState<{ id: string; until: 'write' | 'valid' | 'sheets' } | null>(null);
   /** Tài liệu đang mở (mỗi cái một tab) + tab đang xem. Rỗng = không che gì,
    *  thấy danh sách file bên dưới. */
   const [docs, setDocs] = useState<DocTab[]>([]);
@@ -1006,9 +1006,10 @@ export default function GoogleWorkspace() {
    * Khác `pollForNewAccount`: consent lại cho tài khoản CŨ không làm số tài
    * khoản tăng, nên điều kiện dừng phải là cờ của chính nó đổi —
    *   'write' → `canWrite` bật (vừa cấp quyền tạo file),
+   *   'sheets' → `canEditSheets` bật (vừa cấp quyền sửa ô Google Sheets),
    *   'valid' → `invalid` tắt (liên kết đã sống lại).
    */
-  const pollForReconsent = (accountId: string, until: 'write' | 'valid') => {
+  const pollForReconsent = (accountId: string, until: 'write' | 'valid' | 'sheets') => {
     setWaiting(true);
     if (pollRef.current) clearInterval(pollRef.current);
     let tries = 0;
@@ -1016,7 +1017,9 @@ export default function GoogleWorkspace() {
       tries += 1;
       const s = await refreshStatus();
       const a = s?.accounts.find((x) => x.id === accountId);
-      const done = until === 'write' ? a?.canWrite === true : a?.invalid !== true;
+      const done = until === 'write' ? a?.canWrite === true
+        : until === 'sheets' ? a?.canEditSheets === true
+        : a?.invalid !== true;
       if (done || tries > 60) {
         if (pollRef.current) clearInterval(pollRef.current);
         setWaiting(false);
@@ -1038,7 +1041,7 @@ export default function GoogleWorkspace() {
    * để chắc chắn token mới gắn vào ĐÚNG tài khoản đang xem (không có hint thì
    * người dùng dễ chọn nhầm sang account khác, xác thực xong vẫn báo lỗi cũ).
    */
-  const reconsent = async (a: GoogleAccount, until: 'write' | 'valid') => {
+  const reconsent = async (a: GoogleAccount, until: 'write' | 'valid' | 'sheets') => {
     setErr(null);
     try {
       const { url } = await gAuthUrl(a.email);
@@ -1360,6 +1363,7 @@ export default function GoogleWorkspace() {
                 name={d.name}
                 webViewLink={d.webViewLink}
                 onClose={() => closeDoc(d.key)}
+                onGrantSheets={(a) => void reconsent(a, 'sheets')}
                 onOpenWeb={
                   typeof window !== 'undefined' && window.workspace?.isDesktop
                     ? (editUrl) => {

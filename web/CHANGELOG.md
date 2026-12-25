@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Tab Google: sửa ô Google Sheets ngay trong bản xem trước** — trước đây liên kết xong chỉ XEM được, sửa phải mở
+  editor của Google. Nay bấm một ô trong bảng → thanh sửa phía trên nạp nội dung GỐC của ô (công thức ra công thức) →
+  Enter để lưu (Shift+Enter xuống dòng, Esc bỏ). Gõ như trong Sheets: `=SUM(A1:A3)` thành công thức, để trống là xoá ô.
+  - Xin thêm scope **`spreadsheets`** (`lib/googleAuth.ts`). **Đổi mô hình an toàn:** token nay ghi được mọi Google
+    Sheets mà tài khoản có quyền sửa, không còn giới hạn "chỉ file DevBox tạo" như `drive.file`. Code chỉ có một đường
+    ghi: `lib/googleSheets.ts`, mỗi lệnh đúng MỘT ô (action `sheetCell` / `sheetUpdate` của `/api/google`); không
+    có xoá, không ghi vùng.
+  - Tài khoản đã liên kết từ trước thiếu scope này → thanh công cụ của bản xem trước hiện **"🔓 Cấp quyền sửa Sheets"**
+    (consent lại, giữ nguyên accountId). Cần bật **Google Sheets API** trong project Google Cloud và thêm scope vào
+    OAuth consent screen — thiếu thì lỗi nói rõ phải làm gì.
+  - Chỉ Google Sheets gốc và chỉ khi tài khoản có quyền Editor trên file (`capabilities.canEdit`); `.xlsx` trên Drive
+    vẫn chỉ xem. Đang gõ dở một ô mà bấm ô khác thì không tự lưu, cũng không lặng lẽ bỏ. Ô có công thức phụ thuộc ô
+    vừa sửa không tự tính lại trong bản xem trước — nút **⟳** mới để tải lại.
+  - Bảng vẫn nằm trong iframe sandbox; khi sửa được thì thêm `allow-scripts` (không `allow-same-origin`) cho một
+    script báo ô được bấm. `lib/xlsxHtml.ts` gắn `data-a` cho từng ô và lọc giá trị căn lề / cỡ chữ lấy từ file.
+  - **Chưa kiểm trong app thật và chưa ghi thử lên Google** (token trên máy chưa có scope mới, phải consent lại). Đã
+    kiểm: `tsc`, và HTML sinh ra có đúng địa chỉ ô (ô gộp, cột AB, tên sheet có ký tự lạ).
 - **Xuất Excel: GỘP Ô THEO NHÓM (khoá `mergeBy`)** — hộp xuất dùng chung (MongoDB · PostgreSQL · ES documents). Dành cho
   dữ liệu phẳng mà mỗi dòng là một phần tử con của đối tượng cha lặp lại (vd. mỗi dòng một cặp tenant – provider).
   - Dưới bảng cột có **"⊞ Gộp ô theo"**: chọn một hay nhiều cột làm khoá nhóm (kể cả cột nối `~b.x`). Có khoá thì hiện
